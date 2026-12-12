@@ -20,15 +20,16 @@ const nextConfig = {
         ignoreBuildErrors: true
     },
     async rewrites() {
-        const API_URL = process.env.API_URL || 'https://cafe-chaska-api.onrender.com';
+        const EXTERNAL_API_URL = process.env.EXTERNAL_API_URL;
+        if (!EXTERNAL_API_URL) return [];
         return [
             {
                 source: '/api/:path*',
-                destination: `${API_URL}/api/:path*`, // Proxy to Backend
+                destination: `${EXTERNAL_API_URL}/api/:path*`,
             },
             {
                 source: '/uploads/:path*',
-                destination: `${API_URL}/uploads/:path*`, // Proxy to Uploads
+                destination: `${EXTERNAL_API_URL}/uploads/:path*`,
             }
         ];
     },

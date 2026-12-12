@@ -12,7 +12,7 @@ export default function LoginPage() {
 
     // Health Check on Mount
     useEffect(() => {
-        fetch(`${API_URL}/`)
+        fetch(`${API_URL}/api/health`)
             .then(res => {
                 if (res.ok) return res.text();
                 throw new Error(`Status: ${res.status}`);
@@ -77,7 +77,7 @@ export default function LoginPage() {
 
                 {/* Network Diagnostic Panel */}
                 <div className="mb-6 p-3 bg-gray-50 rounded border border-gray-200 text-xs text-gray-600">
-                    <p><strong>API URL:</strong> {API_URL}</p>
+                    <p><strong>API URL:</strong> {API_URL || 'Same Origin (/api)'}</p>
                     <p><strong>Backend Status:</strong> <span className={health.startsWith('Online') ? 'text-green-600 font-bold' : 'text-red-600 font-bold'}>{health}</span></p>
                 </div>
 

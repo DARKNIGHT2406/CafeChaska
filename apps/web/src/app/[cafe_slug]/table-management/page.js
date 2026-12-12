@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, use } from 'react';
+import { useState, useEffect, useCallback, use } from 'react';
 import { API_URL } from '@/config';
 
 export default function TableManagement({ params }) {
@@ -9,11 +9,7 @@ export default function TableManagement({ params }) {
     const [newTableNum, setNewTableNum] = useState('');
     const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
-        fetchTables();
-    }, [cafe_slug]);
-
-    const fetchTables = async () => {
+    const fetchTables = useCallback(async () => {
         try {
             const res = await fetch(`${API_URL}/api/tables/${cafe_slug}`, {
                 headers: { 'ngrok-skip-browser-warning': 'true' }
@@ -25,7 +21,28 @@ export default function TableManagement({ params }) {
             console.error('Failed to fetch tables', err);
             setLoading(false);
         }
-    };
+    }, [cafe_slug]);
+
+    useEffect(() => {
+        let active = true;
+        const loadTables = async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/tables/${cafe_slug}`, {
+                    headers: { 'ngrok-skip-browser-warning': 'true' }
+                });
+                const data = await res.json();
+                if (active) {
+                    setTables(data);
+                    setLoading(false);
+                }
+            } catch (err) {
+                console.error('Failed to fetch tables', err);
+                if (active) setLoading(false);
+            }
+        };
+        loadTables();
+        return () => { active = false; };
+    }, [cafe_slug]);
 
     const handleAddTable = async (e) => {
         e.preventDefault();

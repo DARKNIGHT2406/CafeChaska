@@ -12,9 +12,10 @@ const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
     origin: '*', // Allow all origins for now, restrict in production
-    methods: ['GET', 'POST']
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']
   }
 });
+app.set('io', io);
 
 // Middleware
 app.use(express.json());
@@ -35,6 +36,7 @@ app.use('/api/categories', require('./routes/categories'));
 app.use('/api/menu-items', require('./routes/menuItems'));
 app.use('/api/tables', require('./routes/tables'));
 app.use('/api/orders', require('./routes/orders'));
+app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/upload', require('./routes/upload'));
 
 app.get('/', (req, res) => {
@@ -44,6 +46,9 @@ app.get('/', (req, res) => {
 // Socket.io
 io.on('connection', (socket) => {
   console.log('New client connected:', socket.id);
+  socket.on('join-cafe', (cafeId) => {
+    if (cafeId) socket.join(cafeId);
+  });
   socket.on('disconnect', () => {
     console.log('Client disconnected:', socket.id);
   });

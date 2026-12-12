@@ -45,20 +45,20 @@ export function middleware(request) {
             return NextResponse.redirect(new URL('/login', request.url));
         }
 
-        // Decode Token to check slug (Simple Base64 decode of payload)
+        // Decode Token to check slug and expiry (Simple Base64 decode of payload)
         try {
             const payloadBase64 = token.value.split('.')[1];
-            if (payloadBase64) {
-                const payloadJson = atob(payloadBase64);
-                const payload = JSON.parse(payloadJson);
+            if (!payloadBase64) {
+                return NextResponse.redirect(new URL('/login', request.url));
+            }
+            const normalized = payloadBase64.replace(/-/g, '+').replace(/_/g, '/');
+            const payload = JSON.parse(atob(normalized));
 
-                // Check if token cafe.slug matches the route
-                if (payload.cafe && payload.cafe.slug !== routeSlug) {
-                    // Trying to access another cafe's dashboard
-                    // Redirect to THEIR dashboard or login?
-                    // Requirement: "redirects me back to /login"
-                    return NextResponse.redirect(new URL('/login', request.url));
-                }
+            if (!payload?.cafe?.slug || payload.cafe.slug !== routeSlug) {
+                return NextResponse.redirect(new URL('/login', request.url));
+            }
+            if (payload.exp && payload.exp * 1000 < Date.now()) {
+                return NextResponse.redirect(new URL('/login', request.url));
             }
         } catch (e) {
             // Invalid token

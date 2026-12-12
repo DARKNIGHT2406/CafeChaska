@@ -1,21 +1,118 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { ClipboardList } from 'lucide-react';
+import { API_URL } from '@/config';
+import { clearAuthToken, getAuthenticatedCafeSlug, getAuthHeaders } from '@/lib/cafeAuth';
+
+const subscribeNoop = () => () => {};
 
 export default function Sidebar({ cafeSlug }) {
     const pathname = usePathname();
+    const router = useRouter();
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [pendingCount, setPendingCount] = useState(0);
+
+    const isAuthorizedAdmin = useSyncExternalStore(
+        subscribeNoop,
+        () => getAuthenticatedCafeSlug() === cafeSlug,
+        () => false
+    );
+
+    const fetchPendingCount = useCallback(async () => {
+        if (!cafeSlug || getAuthenticatedCafeSlug() !== cafeSlug) return;
+        try {
+            const res = await fetch(`${API_URL}/api/orders/${cafeSlug}`, {
+                headers: getAuthHeaders(),
+                credentials: 'include',
+            });
+            if (!res.ok) return;
+            const orders = await res.json();
+            if (Array.isArray(orders)) {
+                setPendingCount(orders.filter((o) => o.status === 'pending').length);
+            }
+        } catch {
+            // Keep existing badge count on transient network hiccups
+        }
+    }, [cafeSlug]);
+
+    useEffect(() => {
+        if (!isAuthorizedAdmin) return;
+
+        let active = true;
+        const loadCount = async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/orders/${cafeSlug}`, {
+                    headers: getAuthHeaders(),
+                    credentials: 'include',
+                });
+                if (!res.ok || !active) return;
+                const orders = await res.json();
+                if (active && Array.isArray(orders)) {
+                    setPendingCount(orders.filter((o) => o.status === 'pending').length);
+                }
+            } catch {
+                // Keep existing badge count on transient network hiccups
+            }
+        };
+
+        loadCount();
+
+        const handleCountSync = (e) => {
+            if (typeof e.detail === 'number') {
+                setPendingCount(e.detail);
+            }
+        };
+        window.addEventListener('orders:pending-count', handleCountSync);
+
+        let eventSource = null;
+        try {
+            eventSource = new EventSource(`${API_URL}/api/orders/${cafeSlug}/stream`, {
+                withCredentials: true,
+            });
+            eventSource.addEventListener('new-order', () => {
+                setPendingCount((prev) => prev + 1);
+            });
+            eventSource.addEventListener('order-updated', () => {
+                fetchPendingCount();
+            });
+        } catch {
+            // Polling fallback below covers browsers/proxies where EventSource is unavailable
+        }
+
+        const interval = setInterval(fetchPendingCount, 15000);
+        return () => {
+            active = false;
+            window.removeEventListener('orders:pending-count', handleCountSync);
+            if (eventSource) eventSource.close();
+            clearInterval(interval);
+        };
+    }, [cafeSlug, isAuthorizedAdmin, fetchPendingCount]);
 
     const links = [
-        { name: 'Dashboard', href: `/${cafeSlug}/dashboard` || '#', icon: '📊' },
-        { name: 'Menu', href: `/${cafeSlug}/menu-management` || '#', icon: '🍔' },
-        { name: 'Tables', href: `/${cafeSlug}/table-management` || '#', icon: '🪑' },
-        { name: 'Settings', href: `/${cafeSlug}/settings` || '#', icon: '⚙️' },
+        { name: 'Dashboard', href: `/${cafeSlug}/dashboard`, icon: '📊' },
+        ...(isAuthorizedAdmin
+            ? [{
+                name: 'Order Management',
+                href: `/${cafeSlug}/order-management`,
+                iconComponent: ClipboardList,
+                badge: pendingCount,
+            }]
+            : []),
+        { name: 'Menu', href: `/${cafeSlug}/menu-management`, icon: '🍔' },
+        { name: 'Tables', href: `/${cafeSlug}/table-management`, icon: '🪑' },
+        { name: 'Settings', href: `/${cafeSlug}/settings`, icon: '⚙️' },
     ];
 
     const toggleMenu = () => setIsMobileMenuOpen(!isMobileMenuOpen);
+
+    const handleLogout = () => {
+        clearAuthToken();
+        setIsMobileMenuOpen(false);
+        router.push('/login');
+    };
 
     return (
         <>
@@ -55,32 +152,52 @@ export default function Sidebar({ cafeSlug }) {
                 <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
                     {links.map((link) => {
                         const isActive = pathname === link.href;
+                        const IconComponent = link.iconComponent;
                         return (
                             <Link
                                 key={link.href}
                                 href={link.href}
                                 onClick={() => setIsMobileMenuOpen(false)}
-                                className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${isActive
+                                className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl transition-all ${isActive
                                     ? 'bg-wood text-cream shadow-md'
                                     : 'text-dark/60 hover:bg-cream hover:text-wood'
                                     }`}
                             >
-                                <span className="text-xl">{link.icon}</span>
-                                <span className="font-medium">{link.name}</span>
+                                <span className="flex items-center gap-3 min-w-0">
+                                    {IconComponent ? (
+                                        <IconComponent size={20} className="shrink-0" />
+                                    ) : (
+                                        <span className="text-xl shrink-0">{link.icon}</span>
+                                    )}
+                                    <span className="font-medium truncate">{link.name}</span>
+                                </span>
+
+                                {typeof link.badge === 'number' && link.badge > 0 && (
+                                    <span
+                                        aria-label={`${link.badge} pending orders`}
+                                        className={`px-2 py-0.5 text-xs font-bold rounded-full shrink-0 ${isActive
+                                            ? 'bg-cream text-wood'
+                                            : 'bg-amber-500 text-white animate-pulse'
+                                            }`}
+                                    >
+                                        {link.badge}
+                                    </span>
+                                )}
                             </Link>
                         );
                     })}
                 </nav>
 
                 <div className="p-4 border-t border-wood/5">
-                    <button className="flex items-center gap-3 px-4 py-3 w-full text-left text-red-500 hover:bg-red-50 rounded-xl transition-colors">
+                    <button
+                        onClick={handleLogout}
+                        className="flex items-center gap-3 px-4 py-3 w-full text-left text-red-500 hover:bg-red-50 rounded-xl transition-colors"
+                    >
                         <span>🚪</span>
                         <span className="font-medium">Logout</span>
                     </button>
                 </div>
             </aside>
-
-
         </>
     );
 }

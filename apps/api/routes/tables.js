@@ -13,6 +13,23 @@ router.get('/:cafeId', async (req, res) => {
     }
 });
 
+// GET /api/tables/:cafeId/:tableId - Validate table belongs to cafe (Public QR check)
+router.get('/:cafeId/:tableId', async (req, res) => {
+    try {
+        const table = await Table.findOne({
+            cafeId: req.params.cafeId,
+            id: req.params.tableId
+        }).select('id tableNumber cafeId');
+
+        if (!table) {
+            return res.status(404).json({ message: 'Invalid table for this cafe' });
+        }
+        res.json(table);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // POST /api/tables/:cafeId - Create a new table & Generate QR
 router.post('/:cafeId', async (req, res) => {
     try {

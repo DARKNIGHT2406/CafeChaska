@@ -2,16 +2,17 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { API_URL } from '@/config';
-import { getAuthenticatedCafeSlug, getAuthHeaders } from '@/lib/cafeAuth';
+import { getAuthHeaders } from '@/lib/cafeAuth';
 
 const CafeContext = createContext(null);
 
 export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
     const [cafe, setCafe] = useState(() => initialCafe || { slug: cafeSlug, name: cafeSlug, theme: 'japandi' });
     const [loading, setLoading] = useState(!initialCafe);
+    const isAuthenticated = Boolean(cafe?.id && cafe?.slug === cafeSlug);
 
     const refreshCafe = useCallback(async () => {
-        if (!cafeSlug || getAuthenticatedCafeSlug() !== cafeSlug) {
+        if (!cafeSlug) {
             setLoading(false);
             return null;
         }
@@ -38,7 +39,7 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
         if (initialCafe && initialCafe.slug === cafeSlug) {
             return;
         }
-        if (!cafeSlug || getAuthenticatedCafeSlug() !== cafeSlug) {
+        if (!cafeSlug) {
             return;
         }
         let active = true;
@@ -99,7 +100,7 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
     }, [cafe, cafeSlug]);
 
     return (
-        <CafeContext.Provider value={{ cafe, loading, updateCafeName, refreshCafe }}>
+        <CafeContext.Provider value={{ cafe, loading, isAuthenticated, updateCafeName, refreshCafe }}>
             {children}
         </CafeContext.Provider>
     );

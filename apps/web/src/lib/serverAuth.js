@@ -22,6 +22,35 @@ export function verifyJwtToken(token) {
     return jwt.verify(token, getJwtSecret());
 }
 
+function isHttpsRequest(request) {
+    const forwardedProto = request?.headers?.get?.('x-forwarded-proto');
+    if (forwardedProto) return forwardedProto.split(',')[0].trim() === 'https';
+    if (typeof request?.url === 'string' && request.url.startsWith('https://')) return true;
+    return process.env.VERCEL === '1';
+}
+
+export function attachAuthCookie(response, token, request) {
+    response.cookies.set('token', token, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isHttpsRequest(request),
+        path: '/',
+        maxAge: 60 * 60 * 24,
+    });
+    return response;
+}
+
+export function clearAuthCookie(response, request) {
+    response.cookies.set('token', '', {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isHttpsRequest(request),
+        path: '/',
+        maxAge: 0,
+    });
+    return response;
+}
+
 export function extractTokenFromRequest(request) {
     const authHeader = request.headers.get('authorization');
     if (authHeader && authHeader.startsWith('Bearer ')) {

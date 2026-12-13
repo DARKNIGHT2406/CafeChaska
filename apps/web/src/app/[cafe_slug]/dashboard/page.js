@@ -14,7 +14,8 @@ import {
     UtensilsCrossed,
 } from 'lucide-react';
 import { API_URL } from '@/config';
-import { getAuthenticatedCafeSlug, getAuthHeaders } from '@/lib/cafeAuth';
+import { useCafe } from '@/context/CafeContext';
+import { getAuthHeaders } from '@/lib/cafeAuth';
 
 const DATE_RANGES = [
     { id: 'today', label: 'Today' },
@@ -52,6 +53,7 @@ function formatTimeAgo(isoDate) {
 export default function Dashboard({ params }) {
     const { cafe_slug } = use(params);
     const router = useRouter();
+    const { isAuthenticated, loading: cafeLoading } = useCafe();
 
     const [range, setRange] = useState('today');
     const [chartMetric, setChartMetric] = useState('revenue');
@@ -61,7 +63,7 @@ export default function Dashboard({ params }) {
     const [streamConnected, setStreamConnected] = useState(false);
 
     const fetchDashboard = useCallback(async (selectedRange = range) => {
-        if (!cafe_slug || getAuthenticatedCafeSlug() !== cafe_slug) return;
+        if (!cafe_slug || !isAuthenticated) return;
         try {
             const res = await fetch(`${API_URL}/api/dashboard/${cafe_slug}?range=${selectedRange}`, {
                 headers: getAuthHeaders(),
@@ -84,11 +86,11 @@ export default function Dashboard({ params }) {
         } finally {
             setLoading(false);
         }
-    }, [cafe_slug, range, router]);
+    }, [cafe_slug, range, router, isAuthenticated]);
 
     useEffect(() => {
-        const authSlug = getAuthenticatedCafeSlug();
-        if (!authSlug || authSlug !== cafe_slug) {
+        if (cafeLoading) return;
+        if (!isAuthenticated) {
             router.push('/login');
             return;
         }
@@ -120,10 +122,10 @@ export default function Dashboard({ params }) {
         };
         load();
         return () => { active = false; };
-    }, [cafe_slug, range, router]);
+    }, [cafe_slug, range, router, cafeLoading, isAuthenticated]);
 
     useEffect(() => {
-        if (getAuthenticatedCafeSlug() !== cafe_slug) return;
+        if (cafeLoading || !isAuthenticated) return;
 
         let eventSource = null;
         try {
@@ -153,7 +155,7 @@ export default function Dashboard({ params }) {
             if (eventSource) eventSource.close();
             clearInterval(interval);
         };
-    }, [cafe_slug, range, fetchDashboard]);
+    }, [cafe_slug, range, fetchDashboard, cafeLoading, isAuthenticated]);
 
     const kpis = data?.kpis || {
         totalRevenue: 0,

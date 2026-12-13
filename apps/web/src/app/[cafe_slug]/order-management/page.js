@@ -4,7 +4,8 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bell, CheckCircle2, Clock, Flame, ReceiptText, Volume2, VolumeX, XCircle } from 'lucide-react';
 import { API_URL } from '@/config';
-import { getAuthenticatedCafeSlug, getAuthHeaders } from '@/lib/cafeAuth';
+import { useCafe } from '@/context/CafeContext';
+import { getAuthHeaders } from '@/lib/cafeAuth';
 
 const STATUS_TABS = [
     { id: 'pending', label: 'New / Pending', statuses: ['pending'] },
@@ -54,6 +55,7 @@ function playNewOrderChime() {
 export default function OrderManagementPage({ params }) {
     const { cafe_slug } = use(params);
     const router = useRouter();
+    const { isAuthenticated, loading: cafeLoading } = useCafe();
 
     const [orders, setOrders] = useState([]);
     const [activeTab, setActiveTab] = useState('pending');
@@ -130,8 +132,8 @@ export default function OrderManagementPage({ params }) {
     }, [cafe_slug, router, triggerChimeOnce]);
 
     useEffect(() => {
-        const authSlug = getAuthenticatedCafeSlug();
-        if (!authSlug || authSlug !== cafe_slug) {
+        if (cafeLoading) return;
+        if (!isAuthenticated) {
             router.push('/login');
             return;
         }
@@ -211,7 +213,7 @@ export default function OrderManagementPage({ params }) {
             if (eventSource) eventSource.close();
             clearInterval(fallbackPoll);
         };
-    }, [cafe_slug, fetchOrders, router, triggerChimeOnce]);
+    }, [cafe_slug, fetchOrders, router, triggerChimeOnce, cafeLoading, isAuthenticated]);
 
     const updateOrder = async (orderId, payload) => {
         setUpdatingIds((prev) => ({ ...prev, [orderId]: true }));

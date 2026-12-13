@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
-import { signCafeToken } from '@/lib/serverAuth';
+import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
 import { MAX_CAFE_NAME_LENGTH, sanitizeCafeName } from '@/lib/cafeValidation';
 
 export const runtime = 'nodejs';
@@ -59,10 +59,11 @@ export async function POST(request) {
         `;
 
         const token = signCafeToken({ id, slug: trimmedSlug });
-        return NextResponse.json({
+        const response = NextResponse.json({
             token,
             cafe: { id, slug: trimmedSlug, name: displayName, theme: 'japandi' },
         }, { status: 201 });
+        return attachAuthCookie(response, token, request);
     } catch (err) {
         console.error('Register error:', err);
         return NextResponse.json({ message: 'Failed to register cafe' }, { status: 500 });

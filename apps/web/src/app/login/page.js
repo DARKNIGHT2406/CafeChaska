@@ -34,6 +34,7 @@ export default function LoginPage() {
                     'Content-Type': 'application/json',
                     'ngrok-skip-browser-warning': 'true'
                 },
+                credentials: 'include',
                 body: JSON.stringify({ cafeId: e.target.email.value, password: e.target.password.value }),
             });
 
@@ -50,9 +51,6 @@ export default function LoginPage() {
             if (!res.ok) {
                 throw new Error(data.message || 'Login failed');
             }
-
-            // Success
-            document.cookie = `token=${data.token}; path=/; max-age=86400`;
 
             if (data.cafe && data.cafe.slug) {
                 console.log('Redirecting to:', `/${data.cafe.slug}/dashboard`);

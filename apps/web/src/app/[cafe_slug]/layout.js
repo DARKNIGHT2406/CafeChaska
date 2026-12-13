@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import { CafeProvider } from '@/context/CafeContext';
 import { getCafeBySlug } from '@/lib/cafeSettings';
@@ -31,6 +32,9 @@ export async function generateMetadata({ params }) {
 export default async function CafeLayout({ children, params }) {
     const { cafe_slug } = await params;
     const initialCafe = await loadAuthenticatedCafe(cafe_slug);
+    if (!initialCafe) {
+        redirect('/login');
+    }
 
     return (
         <CafeProvider cafeSlug={cafe_slug} initialCafe={initialCafe}>

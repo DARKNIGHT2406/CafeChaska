@@ -2,30 +2,24 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { ClipboardList } from 'lucide-react';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
-import { clearAuthToken, getAuthenticatedCafeSlug, getAuthHeaders } from '@/lib/cafeAuth';
-
-const subscribeNoop = () => () => {};
+import { clearAuthToken, getAuthHeaders } from '@/lib/cafeAuth';
 
 export default function Sidebar({ cafeSlug }) {
     const pathname = usePathname();
     const router = useRouter();
-    const { cafe } = useCafe();
+    const { cafe, isAuthenticated } = useCafe();
     const displayName = cafe?.name || cafeSlug;
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [pendingCount, setPendingCount] = useState(0);
 
-    const isAuthorizedAdmin = useSyncExternalStore(
-        subscribeNoop,
-        () => getAuthenticatedCafeSlug() === cafeSlug,
-        () => false
-    );
+    const isAuthorizedAdmin = isAuthenticated && cafe?.slug === cafeSlug;
 
     const fetchPendingCount = useCallback(async () => {
-        if (!cafeSlug || getAuthenticatedCafeSlug() !== cafeSlug) return;
+        if (!cafeSlug || !isAuthorizedAdmin) return;
         try {
             const res = await fetch(`${API_URL}/api/orders/${cafeSlug}`, {
                 headers: getAuthHeaders(),
@@ -39,7 +33,7 @@ export default function Sidebar({ cafeSlug }) {
         } catch {
             // Keep existing badge count on transient network hiccups
         }
-    }, [cafeSlug]);
+    }, [cafeSlug, isAuthorizedAdmin]);
 
     useEffect(() => {
         if (!isAuthorizedAdmin) return;
@@ -111,7 +105,15 @@ export default function Sidebar({ cafeSlug }) {
 
     const toggleMenu = () => setIsMobileMenuOpen(!isMobileMenuOpen);
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
+        try {
+            await fetch(`${API_URL}/api/auth/logout`, {
+                method: 'POST',
+                credentials: 'include',
+            });
+        } catch {
+            // Best-effort server cookie clear
+        }
         clearAuthToken();
         setIsMobileMenuOpen(false);
         router.push('/login');

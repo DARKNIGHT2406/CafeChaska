@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
-import { signCafeToken } from '@/lib/serverAuth';
+import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -32,7 +32,7 @@ export async function POST(request) {
         }
 
         const token = signCafeToken(cafe);
-        return NextResponse.json({
+        const response = NextResponse.json({
             token,
             cafe: {
                 id: cafe.id,
@@ -41,6 +41,7 @@ export async function POST(request) {
                 theme: cafe.theme || 'japandi',
             },
         });
+        return attachAuthCookie(response, token, request);
     } catch (err) {
         console.error('Login error:', err);
         return NextResponse.json({ message: 'Unable to sign in right now' }, { status: 500 });

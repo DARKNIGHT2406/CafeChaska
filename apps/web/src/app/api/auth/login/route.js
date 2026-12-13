@@ -15,7 +15,7 @@ export async function POST(request) {
         await ensureSchema();
         const sql = getSql();
         const rows = await sql`
-            SELECT id, slug, name, password
+            SELECT id, slug, name, password, theme
             FROM cafes
             WHERE slug = ${String(cafeId).trim()}
             LIMIT 1
@@ -34,7 +34,12 @@ export async function POST(request) {
         const token = signCafeToken(cafe);
         return NextResponse.json({
             token,
-            cafe: { slug: cafe.slug, name: cafe.name },
+            cafe: {
+                id: cafe.id,
+                slug: cafe.slug,
+                name: cafe.name || cafe.slug,
+                theme: cafe.theme || 'japandi',
+            },
         });
     } catch (err) {
         console.error('Login error:', err);

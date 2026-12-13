@@ -1,14 +1,45 @@
+import { cookies } from 'next/headers';
+import jwt from 'jsonwebtoken';
 import Sidebar from '@/components/Sidebar';
+import { CafeProvider } from '@/context/CafeContext';
+import { getCafeBySlug } from '@/lib/cafeSettings';
+
+async function loadAuthenticatedCafe(cafeSlug) {
+    try {
+        const cookieStore = await cookies();
+        const token = cookieStore.get('token')?.value;
+        if (!token) return null;
+
+        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'supersecret');
+        if (decoded?.cafe?.slug !== cafeSlug) return null;
+
+        return await getCafeBySlug(cafeSlug);
+    } catch {
+        return null;
+    }
+}
+
+export async function generateMetadata({ params }) {
+    const { cafe_slug } = await params;
+    const cafe = await loadAuthenticatedCafe(cafe_slug);
+    const displayName = cafe?.name || cafe_slug;
+    return {
+        title: `${displayName} | Dashboard`,
+    };
+}
 
 export default async function CafeLayout({ children, params }) {
     const { cafe_slug } = await params;
+    const initialCafe = await loadAuthenticatedCafe(cafe_slug);
 
     return (
-        <div className="flex bg-cream min-h-screen font-sans">
-            <Sidebar cafeSlug={cafe_slug} />
-            <main className="flex-1 min-w-0 md:ml-64 p-4 pt-20 md:p-8 animate-in fade-in duration-500">
-                {children}
-            </main>
-        </div>
+        <CafeProvider cafeSlug={cafe_slug} initialCafe={initialCafe}>
+            <div className="flex bg-cream min-h-screen font-sans">
+                <Sidebar cafeSlug={cafe_slug} />
+                <main className="flex-1 min-w-0 md:ml-64 p-4 pt-20 md:p-8 animate-in fade-in duration-500">
+                    {children}
+                </main>
+            </div>
+        </CafeProvider>
     );
 }

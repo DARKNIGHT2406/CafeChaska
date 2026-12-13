@@ -9,21 +9,30 @@ export async function GET(_request, context) {
         const { id: cafeId, tableId } = await context.params;
         await ensureSchema();
         const sql = getSql();
-        const rows = await sql`
-            SELECT id, table_number, cafe_id
-            FROM cafe_tables
-            WHERE cafe_id = ${cafeId} AND id = ${tableId}
-            LIMIT 1
-        `;
+        const [tableRows, cafeRows] = await Promise.all([
+            sql`
+                SELECT id, table_number, cafe_id
+                FROM cafe_tables
+                WHERE cafe_id = ${cafeId} AND id = ${tableId}
+                LIMIT 1
+            `,
+            sql`
+                SELECT name, slug
+                FROM cafes
+                WHERE slug = ${cafeId}
+                LIMIT 1
+            `,
+        ]);
 
-        if (rows.length === 0) {
+        if (tableRows.length === 0) {
             return NextResponse.json({ message: 'Invalid table for this cafe' }, { status: 404 });
         }
 
         return NextResponse.json({
-            id: rows[0].id,
-            tableNumber: rows[0].table_number,
-            cafeId: rows[0].cafe_id,
+            id: tableRows[0].id,
+            tableNumber: tableRows[0].table_number,
+            cafeId: tableRows[0].cafe_id,
+            cafeName: cafeRows[0]?.name || cafeId,
         });
     } catch (err) {
         return NextResponse.json({ error: err.message }, { status: 500 });

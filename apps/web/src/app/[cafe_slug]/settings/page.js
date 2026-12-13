@@ -1,17 +1,168 @@
-export default async function SettingsPage({ params }) {
-    const { cafe_slug } = await params;
+'use client';
+
+import { use, useState } from 'react';
+import { CheckCircle2, AlertCircle, Store } from 'lucide-react';
+import { useCafe } from '@/context/CafeContext';
+import { MAX_CAFE_NAME_LENGTH, validateCafeName } from '@/lib/cafeValidation';
+
+export default function SettingsPage({ params }) {
+    const { cafe_slug } = use(params);
+    const { cafe, loading, updateCafeName } = useCafe();
+
+    const currentName = cafe?.name || cafe_slug;
+    const [draftName, setDraftName] = useState(null);
+    const [saving, setSaving] = useState(false);
+    const [toast, setToast] = useState(null);
+
+    const inputValue = draftName !== null ? draftName : currentName;
+    const trimmedInput = inputValue.trim();
+    const isUnchanged = trimmedInput === currentName.trim();
+    const isDisabled = loading || saving || trimmedInput.length === 0 || isUnchanged;
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        setToast(null);
+
+        const check = validateCafeName(inputValue);
+        if (!check.valid) {
+            setToast({ type: 'error', message: check.error });
+            return;
+        }
+
+        setSaving(true);
+        try {
+            const updated = await updateCafeName(check.name);
+            setDraftName(null);
+            setToast({
+                type: 'success',
+                message: `Cafe name updated to "${updated?.name || check.name}"`,
+            });
+        } catch (err) {
+            setToast({
+                type: 'error',
+                message: err.message || 'Failed to save changes',
+            });
+        } finally {
+            setSaving(false);
+        }
+    };
 
     return (
-        <div>
-            <h1 className="text-3xl font-bold text-wood mb-4">Settings</h1>
-            <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-wood/5">
-                <p className="text-dark/60">Configure settings for {cafe_slug}</p>
-                <div className="mt-4 border-t border-wood/10 pt-4">
-                    <div className="h-32 bg-cream/50 rounded-lg flex items-center justify-center text-dark/40">
-                        Settings Implementation Coming Soon
+        <div className="max-w-3xl mx-auto">
+            <header className="mb-8">
+                <h1 className="text-3xl md:text-4xl font-bold text-wood">Settings</h1>
+                <p className="text-dark/60 mt-1">
+                    Manage your cafe branding and profile for <span className="font-semibold text-wood">{cafe_slug}</span>
+                </p>
+            </header>
+
+            {toast && (
+                <div
+                    role="status"
+                    className={`mb-6 px-4 py-3 rounded-2xl border flex items-center justify-between gap-3 text-sm font-medium shadow-sm animate-in fade-in slide-in-from-top-2 ${toast.type === 'success'
+                        ? 'bg-green-50 border-green-200 text-green-800'
+                        : 'bg-red-50 border-red-200 text-red-700'
+                        }`}
+                >
+                    <div className="flex items-center gap-2.5">
+                        {toast.type === 'success'
+                            ? <CheckCircle2 size={18} className="text-green-600 shrink-0" />
+                            : <AlertCircle size={18} className="text-red-600 shrink-0" />}
+                        <span>{toast.message}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setToast(null)}
+                        className="text-xs opacity-70 hover:opacity-100"
+                    >
+                        Dismiss
+                    </button>
+                </div>
+            )}
+
+            <section className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-wood/10">
+                <div className="flex items-center gap-3 pb-5 mb-6 border-b border-wood/10">
+                    <div className="p-2.5 rounded-xl bg-cream text-wood">
+                        <Store size={20} />
+                    </div>
+                    <div>
+                        <h2 className="text-xl font-bold text-dark">Cafe Profile &amp; Branding</h2>
+                        <p className="text-xs text-dark/50">
+                            Customize the display name shown in your dashboard, sidebar, and customer QR menus.
+                        </p>
                     </div>
                 </div>
-            </div>
+
+                <form onSubmit={handleSubmit} className="space-y-6">
+                    <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                            <label htmlFor="cafe-name" className="block text-sm font-semibold text-dark/80">
+                                Cafe Display Name
+                            </label>
+                            <span className="text-xs text-dark/45">
+                                {inputValue.length}/{MAX_CAFE_NAME_LENGTH}
+                            </span>
+                        </div>
+                        <input
+                            id="cafe-name"
+                            type="text"
+                            maxLength={MAX_CAFE_NAME_LENGTH}
+                            value={inputValue}
+                            disabled={loading || saving}
+                            onChange={(e) => {
+                                setDraftName(e.target.value);
+                                if (toast) setToast(null);
+                            }}
+                            placeholder="e.g. Brew & Bites"
+                            className="w-full px-4 py-3 rounded-xl border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/25 text-dark font-medium disabled:opacity-60"
+                            required
+                        />
+                        <p className="mt-1.5 text-xs text-dark/50">
+                            Updates your sidebar, mobile header, and browser tab immediately.
+                        </p>
+                    </div>
+
+                    <div>
+                        <label htmlFor="cafe-code" className="block text-sm font-semibold text-dark/80 mb-1.5">
+                            Cafe Code / Route Identifier
+                        </label>
+                        <input
+                            id="cafe-code"
+                            type="text"
+                            value={cafe?.slug || cafe_slug}
+                            readOnly
+                            disabled
+                            className="w-full px-4 py-3 rounded-xl border border-wood/10 bg-gray-50 text-dark/60 font-mono text-sm cursor-not-allowed"
+                        />
+                        <p className="mt-1.5 text-xs text-dark/45">
+                            Your Cafe Code stays fixed so printed table QR codes and dashboard URLs remain valid.
+                        </p>
+                    </div>
+
+                    <div className="pt-2 flex items-center justify-end gap-3">
+                        {draftName !== null && !isUnchanged && (
+                            <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => {
+                                    setDraftName(null);
+                                    setToast(null);
+                                }}
+                                className="px-5 py-2.5 rounded-xl border border-wood/20 text-sm font-medium text-dark/70 hover:bg-cream/50 transition-colors disabled:opacity-50"
+                            >
+                                Reset
+                            </button>
+                        )}
+                        <button
+                            type="submit"
+                            disabled={isDisabled}
+                            className="bg-wood text-cream px-6 py-2.5 rounded-xl font-semibold text-sm hover:opacity-90 transition-all active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {saving ? 'Saving...' : 'Save Changes'}
+                        </button>
+                    </div>
+                </form>
+            </section>
         </div>
     );
 }

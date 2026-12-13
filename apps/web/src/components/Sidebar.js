@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { ClipboardList } from 'lucide-react';
 import { API_URL } from '@/config';
+import { useCafe } from '@/context/CafeContext';
 import { clearAuthToken, getAuthenticatedCafeSlug, getAuthHeaders } from '@/lib/cafeAuth';
 
 const subscribeNoop = () => () => {};
@@ -12,6 +13,8 @@ const subscribeNoop = () => () => {};
 export default function Sidebar({ cafeSlug }) {
     const pathname = usePathname();
     const router = useRouter();
+    const { cafe } = useCafe();
+    const displayName = cafe?.name || cafeSlug;
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [pendingCount, setPendingCount] = useState(0);
 
@@ -118,7 +121,7 @@ export default function Sidebar({ cafeSlug }) {
         <>
             {/* Mobile Header */}
             <div className="md:hidden fixed top-0 left-0 right-0 bg-white border-b border-wood/10 p-4 flex justify-between items-center z-50">
-                <h2 className="text-lg font-bold text-wood">Cafe Chaska</h2>
+                <h2 className="text-lg font-bold text-wood truncate pr-3">{displayName}</h2>
                 <button onClick={toggleMenu} className="text-2xl text-wood focus:outline-none">
                     {isMobileMenuOpen ? '✖️' : '☰'}
                 </button>
@@ -139,13 +142,13 @@ export default function Sidebar({ cafeSlug }) {
                 md:translate-x-0 md:flex
             `}>
                 <div className="p-6 border-b border-wood/5 hidden md:block">
-                    <h2 className="text-xl font-bold text-wood tracking-tight">Cafe Chaska</h2>
-                    <p className="text-xs text-dark/40 uppercase tracking-widest mt-1">Manager</p>
+                    <h2 className="text-xl font-bold text-wood tracking-tight truncate">{displayName}</h2>
+                    <p className="text-xs text-dark/40 uppercase tracking-widest mt-1">Manager • {cafeSlug}</p>
                 </div>
 
                 {/* Mobile Menu Header inside Sidebar */}
                 <div className="p-6 border-b border-wood/5 md:hidden flex justify-between items-center">
-                    <h2 className="text-xl font-bold text-wood">Menu</h2>
+                    <h2 className="text-xl font-bold text-wood truncate pr-2">{displayName}</h2>
                     <button onClick={toggleMenu} className="text-wood">✖️</button>
                 </div>
 
@@ -196,6 +199,7 @@ export default function Sidebar({ cafeSlug }) {
                         <span>🚪</span>
                         <span className="font-medium">Logout</span>
                     </button>
+                    <p className="text-[10px] text-dark/35 text-center mt-2">Powered by Cafe Chaska</p>
                 </div>
             </aside>
         </>

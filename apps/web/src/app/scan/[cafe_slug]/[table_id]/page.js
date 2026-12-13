@@ -85,6 +85,7 @@ export default function CustomerOrderPage({ params }) {
     const cartTotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
     const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
     const displayTable = tableInfo?.tableNumber || table_id?.slice(0, 4);
+    const displayCafeName = tableInfo?.cafeName || cafe_slug;
 
     const placeOrder = async () => {
         setOrderStatus('processing');
@@ -152,7 +153,7 @@ export default function CustomerOrderPage({ params }) {
                     {placedOrder?.id && (
                         <p className="text-xs font-mono text-dark/60">Order #{placedOrder.id.slice(0, 8).toUpperCase()}</p>
                     )}
-                    <p className="text-xs text-dark/40 capitalize">{cafe_slug.replace('-', ' ')}</p>
+                    <p className="text-xs text-dark/40">{displayCafeName}</p>
                     {typeof placedOrder?.totalAmount === 'number' && (
                         <p className="text-sm font-bold text-dark pt-2">Total: ₹{placedOrder.totalAmount} (Pay at Counter)</p>
                     )}
@@ -177,11 +178,11 @@ export default function CustomerOrderPage({ params }) {
             {/* Minimal Header */}
             <div className="sticky top-0 z-20 bg-cream/80 backdrop-blur-md px-4 py-3 flex justify-between items-center border-b border-wood/5">
                 <div>
-                    <h1 className="font-extrabold text-xl text-dark tracking-tight leading-none">{cafe_slug}</h1>
+                    <h1 className="font-extrabold text-xl text-dark tracking-tight leading-none">{displayCafeName}</h1>
                     <p className="text-[10px] uppercase tracking-widest text-wood font-medium">Table {displayTable}</p>
                 </div>
                 <div className="w-8 h-8 rounded-full bg-wood text-cream flex items-center justify-center font-bold text-xs">
-                    {cafe_slug.charAt(0)}
+                    {displayCafeName.charAt(0).toUpperCase()}
                 </div>
             </div>
 

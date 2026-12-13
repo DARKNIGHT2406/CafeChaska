@@ -122,7 +122,7 @@ async function run() {
         cafeRows.push({
             id: crypto.randomUUID(),
             slug,
-            name: `Cafe Chaska ${idStr}`,
+            name: slug,
             password: hashed,
             theme: 'japandi',
         });

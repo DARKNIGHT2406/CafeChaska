@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { AlertCircle, CheckCircle2, Sparkles, Trash2, UtensilsCrossed } from 'lucide-react';
+import { AlertCircle, CheckCircle2, FileText, Sparkles, Trash2, UtensilsCrossed } from 'lucide-react';
 import AiMenuUploadModal from '@/components/AiMenuUploadModal';
 import ItemModal from '@/components/ItemModal';
+import ScanMenuOcrModal from '@/components/ScanMenuOcrModal';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -18,6 +19,7 @@ export default function MenuManager({ cafeSlug }) {
     const [successMessage, setSuccessMessage] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+    const [isOcrModalOpen, setIsOcrModalOpen] = useState(false);
     const [editingItem, setEditingItem] = useState(null);
 
     // Edit Category State
@@ -72,6 +74,7 @@ export default function MenuManager({ cafeSlug }) {
 
     const handleAiImported = async (result) => {
         setIsAiModalOpen(false);
+        setIsOcrModalOpen(false);
         const preferredId = result?.items?.[0]?.categoryId || result?.categories?.[0]?.id || null;
         await reloadMenuData(preferredId);
         const count = result?.importedCount || 0;
@@ -328,6 +331,14 @@ export default function MenuManager({ cafeSlug }) {
             <div className="flex flex-wrap items-center justify-end gap-3 mb-4">
                 <button
                     type="button"
+                    onClick={() => setIsOcrModalOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-wood border border-wood/30 font-bold text-sm hover:bg-cream transition-colors shadow-sm"
+                >
+                    <FileText size={16} />
+                    📄 Scan Menu (Image/PDF)
+                </button>
+                <button
+                    type="button"
                     onClick={() => setIsAiModalOpen(true)}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cream text-wood border border-wood/25 font-bold text-sm hover:bg-wood hover:text-cream transition-colors shadow-sm"
                 >
@@ -515,6 +526,14 @@ export default function MenuManager({ cafeSlug }) {
                 key={isAiModalOpen ? 'ai-open' : 'ai-closed'}
                 isOpen={isAiModalOpen}
                 onClose={() => setIsAiModalOpen(false)}
+                existingCategories={categories}
+                onImported={handleAiImported}
+            />
+
+            <ScanMenuOcrModal
+                key={isOcrModalOpen ? 'ocr-open' : 'ocr-closed'}
+                isOpen={isOcrModalOpen}
+                onClose={() => setIsOcrModalOpen(false)}
                 existingCategories={categories}
                 onImported={handleAiImported}
             />

@@ -80,10 +80,11 @@ export async function POST(request) {
         const images = JSON.stringify(cleanImages);
         const ingredients = JSON.stringify(cleanIngredients);
         const description = typeof body.description === 'string' ? body.description.trim().slice(0, MAX_ITEM_DESC_LEN) : '';
+        const isVeg = typeof body.isVeg === 'boolean' ? body.isVeg : null;
 
         const rows = await sql`
             INSERT INTO menu_items (
-                id, name, description, price, image_url, images, video_url, ingredients, category_id, cafe_id
+                id, name, description, price, image_url, images, video_url, ingredients, category_id, cafe_id, is_veg
             )
             VALUES (
                 ${id},
@@ -95,7 +96,8 @@ export async function POST(request) {
                 ${videoUrl},
                 ${ingredients}::jsonb,
                 ${categoryId},
-                ${cafeId}
+                ${cafeId},
+                ${isVeg}
             )
             RETURNING *
         `;

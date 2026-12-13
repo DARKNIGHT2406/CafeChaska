@@ -57,9 +57,13 @@ export async function ensureSchema() {
                 ingredients JSONB DEFAULT '[]'::jsonb,
                 category_id TEXT NOT NULL,
                 cafe_id TEXT NOT NULL,
+                is_veg BOOLEAN,
+                is_available BOOLEAN DEFAULT true,
                 created_at TIMESTAMPTZ DEFAULT NOW()
             )
         `;
+        await sql`ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS is_veg BOOLEAN`;
+        await sql`ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS is_available BOOLEAN DEFAULT true`;
         await sql`CREATE INDEX IF NOT EXISTS idx_menu_items_cafe_cat ON menu_items (cafe_id, category_id)`;
 
         await sql`
@@ -191,6 +195,8 @@ export function mapMenuItem(row) {
         ingredients: Array.isArray(row.ingredients) ? row.ingredients : [],
         categoryId: row.category_id,
         cafeId: row.cafe_id,
+        ...(typeof row.is_veg === 'boolean' ? { isVeg: row.is_veg } : {}),
+        isAvailable: row.is_available !== false,
         createdAt: row.created_at,
     };
 }

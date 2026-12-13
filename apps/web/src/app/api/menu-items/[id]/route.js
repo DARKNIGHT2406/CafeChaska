@@ -108,6 +108,7 @@ export async function PUT(request, context) {
 
         const images = JSON.stringify(nextImages);
         const ingredients = JSON.stringify(nextIngredients);
+        const nextIsVeg = typeof body.isVeg === 'boolean' ? body.isVeg : (cur.is_veg ?? null);
 
         const rows = await sql`
             UPDATE menu_items
@@ -119,7 +120,8 @@ export async function PUT(request, context) {
                 images = ${images}::jsonb,
                 video_url = ${nextVideoUrl},
                 ingredients = ${ingredients}::jsonb,
-                category_id = ${nextCategoryId}
+                category_id = ${nextCategoryId},
+                is_veg = ${nextIsVeg}
             WHERE id = ${id} AND cafe_id = ${cafeId}
             RETURNING *
         `;

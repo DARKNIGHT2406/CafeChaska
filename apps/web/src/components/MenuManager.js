@@ -1,18 +1,23 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { AlertCircle, Trash2, UtensilsCrossed } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { AlertCircle, CheckCircle2, Sparkles, Trash2, UtensilsCrossed } from 'lucide-react';
+import AiMenuUploadModal from '@/components/AiMenuUploadModal';
 import ItemModal from '@/components/ItemModal';
 import { API_URL } from '@/config';
+import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 
 export default function MenuManager({ cafeSlug }) {
+    const { cafe, isAuthenticated, loading: cafeLoading } = useCafe();
     const [categories, setCategories] = useState([]);
     const [items, setItems] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState(null);
     const [loading, setLoading] = useState(true);
     const [errorMessage, setErrorMessage] = useState('');
+    const [successMessage, setSuccessMessage] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isAiModalOpen, setIsAiModalOpen] = useState(false);
     const [editingItem, setEditingItem] = useState(null);
 
     // Edit Category State
@@ -23,6 +28,56 @@ export default function MenuManager({ cafeSlug }) {
     const [isAddingCategory, setIsAddingCategory] = useState(false);
     const [newCategoryName, setNewCategoryName] = useState('');
     const [categoryBusy, setCategoryBusy] = useState(false);
+
+    const reloadMenuData = useCallback(async (preferredCategoryId = null) => {
+        try {
+            const catRes = await fetch(`${API_URL}/api/categories/${cafeSlug}`, {
+                headers: getAuthHeaders(),
+                credentials: 'include',
+            });
+            const catData = await catRes.json().catch(() => []);
+            if (!catRes.ok) {
+                throw new Error(catData.message || 'Failed to load categories');
+            }
+            const list = Array.isArray(catData) ? catData : [];
+            setCategories(list);
+
+            const nextCat =
+                list.find((c) => c.id === preferredCategoryId)?.id ||
+                list.find((c) => c.id === selectedCategory)?.id ||
+                list[0]?.id ||
+                null;
+            setSelectedCategory(nextCat);
+
+            if (nextCat) {
+                const itemRes = await fetch(`${API_URL}/api/menu-items/${cafeSlug}?categoryId=${nextCat}`, {
+                    headers: getAuthHeaders(),
+                    credentials: 'include',
+                });
+                const itemData = await itemRes.json().catch(() => []);
+                if (itemRes.ok) {
+                    setItems(Array.isArray(itemData) ? itemData : []);
+                }
+            } else {
+                setItems([]);
+                setLoading(false);
+            }
+            setErrorMessage('');
+        } catch (err) {
+            console.error(err);
+            setErrorMessage(err.message || 'Failed to load categories');
+            setLoading(false);
+        }
+    }, [cafeSlug, selectedCategory]);
+
+    const handleAiImported = async (result) => {
+        setIsAiModalOpen(false);
+        const preferredId = result?.items?.[0]?.categoryId || result?.categories?.[0]?.id || null;
+        await reloadMenuData(preferredId);
+        const count = result?.importedCount || 0;
+        const catsCount = result?.categoriesCount || 0;
+        setSuccessMessage(`Imported ${count} item${count === 1 ? '' : 's'} across ${catsCount} categor${catsCount === 1 ? 'y' : 'ies'}`);
+    };
 
     // Fetch Categories on Mount
     useEffect(() => {
@@ -260,8 +315,53 @@ export default function MenuManager({ cafeSlug }) {
         }
     };
 
+    if (!cafeLoading && isAuthenticated && cafe?.slug && cafe.slug !== cafeSlug) {
+        return (
+            <div role="alert" className="p-6 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm">
+                Forbidden (403): You do not have permission to manage the menu for {cafeSlug}.
+            </div>
+        );
+    }
+
     return (
         <div className="w-full max-w-full">
+            <div className="flex flex-wrap items-center justify-end gap-3 mb-4">
+                <button
+                    type="button"
+                    onClick={() => setIsAiModalOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cream text-wood border border-wood/25 font-bold text-sm hover:bg-wood hover:text-cream transition-colors shadow-sm"
+                >
+                    <Sparkles size={16} />
+                    ✨ AI Menu Upload
+                </button>
+                <button
+                    type="button"
+                    onClick={openAddModal}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-wood text-cream font-bold text-sm hover:opacity-90 transition-opacity shadow-sm"
+                >
+                    + Add Item
+                </button>
+            </div>
+
+            {successMessage && (
+                <div
+                    role="status"
+                    className="mb-4 px-4 py-3 rounded-xl bg-green-50 border border-green-200 text-green-800 text-sm flex items-center justify-between gap-3"
+                >
+                    <div className="flex items-center gap-2">
+                        <CheckCircle2 size={16} className="shrink-0 text-green-600" />
+                        <span>{successMessage}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setSuccessMessage('')}
+                        className="text-xs underline shrink-0"
+                    >
+                        Dismiss
+                    </button>
+                </div>
+            )}
+
             {errorMessage && (
                 <div
                     role="alert"
@@ -409,6 +509,14 @@ export default function MenuManager({ cafeSlug }) {
                 categories={categories}
                 cafeSlug={cafeSlug}
                 onSave={handleSaveItem}
+            />
+
+            <AiMenuUploadModal
+                key={isAiModalOpen ? 'ai-open' : 'ai-closed'}
+                isOpen={isAiModalOpen}
+                onClose={() => setIsAiModalOpen(false)}
+                existingCategories={categories}
+                onImported={handleAiImported}
             />
         </div>
     );

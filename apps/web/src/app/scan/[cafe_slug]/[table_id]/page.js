@@ -1,9 +1,16 @@
 'use client';
 
-import { useState, useEffect, use } from 'react';
+import { useState, useEffect, use, useRef } from 'react';
 import { ChevronRight } from 'lucide-react';
 import MenuItemCard from '@/components/MenuItemCard';
 import { API_URL } from '@/config';
+
+function makeSubmissionKey() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `${Date.now()}-${Math.random()}`;
+}
 
 export default function CustomerOrderPage({ params }) {
     const { cafe_slug, table_id } = use(params);
@@ -21,6 +28,11 @@ export default function CustomerOrderPage({ params }) {
     const [placedOrder, setPlacedOrder] = useState(null);
     const [orderError, setOrderError] = useState('');
     const [loading, setLoading] = useState(true);
+    const submissionKeyRef = useRef('');
+
+    const refreshSubmissionKey = () => {
+        submissionKeyRef.current = makeSubmissionKey();
+    };
 
     // Validate Table & Fetch Menu
     useEffect(() => {
@@ -60,10 +72,12 @@ export default function CustomerOrderPage({ params }) {
 
     // Cart Logic
     const handleAdd = (item) => {
+        refreshSubmissionKey();
         setCart(prev => [...prev, { itemId: item.id, name: item.name, price: item.price, quantity: 1, notes: '' }]);
     };
 
     const handleUpdate = (itemId, delta) => {
+        refreshSubmissionKey();
         setCart(prev => {
             return prev.map(i => {
                 if (i.itemId === itemId) {
@@ -82,7 +96,8 @@ export default function CustomerOrderPage({ params }) {
         return cart.find(i => i.itemId === itemId)?.quantity || 0;
     };
 
-    const cartTotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+    const roundMoney = (val) => Math.round((Number(val) || 0) * 100) / 100;
+    const cartTotal = roundMoney(cart.reduce((sum, item) => sum + (item.price * item.quantity), 0));
     const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
     const displayTable = tableInfo?.tableNumber || table_id?.slice(0, 4);
     const displayCafeName = tableInfo?.cafeName || cafe_slug;
@@ -90,6 +105,9 @@ export default function CustomerOrderPage({ params }) {
     const placeOrder = async () => {
         setOrderStatus('processing');
         setOrderError('');
+        if (!submissionKeyRef.current) {
+            submissionKeyRef.current = makeSubmissionKey();
+        }
         try {
             const res = await fetch(`${API_URL}/api/orders`, {
                 method: 'POST',
@@ -104,7 +122,8 @@ export default function CustomerOrderPage({ params }) {
                     totalAmount: cartTotal,
                     notes: orderNotes.trim(),
                     customerName: customerName.trim() || 'Guest',
-                    paymentStatus: 'pending'
+                    paymentStatus: 'pending',
+                    idempotencyKey: submissionKeyRef.current,
                 })
             });
             const data = await res.json().catch(() => ({}));
@@ -114,6 +133,7 @@ export default function CustomerOrderPage({ params }) {
                 setCart([]);
                 setOrderNotes('');
                 setIsCartOpen(false);
+                refreshSubmissionKey();
             } else {
                 setOrderStatus('idle');
                 setOrderError(data.message || 'Order failed. Try again.');
@@ -259,7 +279,7 @@ export default function CustomerOrderPage({ params }) {
                                     <div className="flex justify-between items-center">
                                         <div>
                                             <p className="font-bold text-dark">{item.name}</p>
-                                            <p className="text-sm text-gray-500">₹{item.price * item.quantity}</p>
+                                            <p className="text-sm text-gray-500">₹{roundMoney(item.price * item.quantity)}</p>
                                         </div>
                                         <div className="flex items-center gap-3 bg-cream rounded-lg px-2 py-1">
                                             <button onClick={() => handleUpdate(item.itemId, -1)} className="text-wood px-2 py-1 font-bold">-</button>

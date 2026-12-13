@@ -423,7 +423,7 @@ export default function OrderManagementPage({ params }) {
                                                     )}
                                                 </div>
                                                 <span className="font-medium text-dark/80 shrink-0">
-                                                    ₹{item.price * item.quantity}
+                                                    ₹{Math.round((Number(item.price) * Number(item.quantity)) * 100) / 100}
                                                 </span>
                                             </div>
                                         ))}

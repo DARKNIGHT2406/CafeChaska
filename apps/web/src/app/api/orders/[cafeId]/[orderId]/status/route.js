@@ -6,6 +6,14 @@ export const runtime = 'nodejs';
 
 const ALLOWED_STATUSES = ['pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'];
 const ALLOWED_PAYMENT_STATUSES = ['pending', 'paid', 'failed'];
+const VALID_TRANSITIONS = {
+    pending: ['pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'],
+    confirmed: ['confirmed', 'preparing', 'ready', 'completed', 'cancelled'],
+    preparing: ['preparing', 'ready', 'completed', 'cancelled'],
+    ready: ['ready', 'completed', 'cancelled'],
+    completed: ['completed'],
+    cancelled: ['cancelled'],
+};
 
 export async function PATCH(request, context) {
     try {
@@ -38,6 +46,27 @@ export async function PATCH(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+
+        const currentRows = await sql`
+            SELECT status, payment_status
+            FROM orders
+            WHERE id = ${orderId} AND cafe_id = ${cafeId}
+            LIMIT 1
+        `;
+        if (currentRows.length === 0) {
+            return NextResponse.json({ message: 'Order not found for this cafe' }, { status: 404 });
+        }
+
+        const currentStatus = currentRows[0].status || 'pending';
+        if (nextStatus && !(VALID_TRANSITIONS[currentStatus] || []).includes(nextStatus)) {
+            return NextResponse.json(
+                { message: `Cannot change order from ${currentStatus} to ${nextStatus}` },
+                { status: 400 }
+            );
+        }
+        if (currentStatus === 'cancelled' && nextPaymentStatus === 'paid') {
+            return NextResponse.json({ message: 'Cannot mark a cancelled order as paid' }, { status: 400 });
+        }
 
         const rows = await sql`
             UPDATE orders

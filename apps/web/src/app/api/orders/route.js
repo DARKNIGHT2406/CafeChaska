@@ -7,14 +7,51 @@ export const runtime = 'nodejs';
 
 const MAX_ORDER_ITEMS = 50;
 const MAX_ITEM_QUANTITY = 99;
+const IDEMPOTENCY_TTL_MS = 5 * 60_000;
+const idempotencyCache = new Map();
+
+function roundCurrency(value) {
+    return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function getCachedIdempotentOrder(cacheKey) {
+    if (!cacheKey) return null;
+    const entry = idempotencyCache.get(cacheKey);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+        idempotencyCache.delete(cacheKey);
+        return null;
+    }
+    return entry.order;
+}
+
+function cacheIdempotentOrder(cacheKey, order) {
+    if (!cacheKey || !order) return;
+    if (idempotencyCache.size >= 1000) {
+        const now = Date.now();
+        for (const [k, v] of idempotencyCache.entries()) {
+            if (v.expiresAt <= now) idempotencyCache.delete(k);
+        }
+    }
+    idempotencyCache.set(cacheKey, { order, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
+}
 
 // POST /api/orders (Public QR customer ordering)
 export async function POST(request) {
     try {
-        const { cafeId, tableId, items, customerName, notes } = await request.json().catch(() => ({}));
+        const { cafeId, tableId, items, customerName, notes, idempotencyKey } = await request.json().catch(() => ({}));
 
         if (!cafeId || !tableId || !Array.isArray(items) || items.length === 0) {
             return NextResponse.json({ message: 'Missing required order details' }, { status: 400 });
+        }
+
+        const cleanIdempotencyKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
+            ? idempotencyKey.trim().slice(0, 80)
+            : '';
+        const cacheKey = cleanIdempotencyKey ? `${cafeId}:${tableId}:${cleanIdempotencyKey}` : '';
+        const cachedOrder = getCachedIdempotentOrder(cacheKey);
+        if (cachedOrder) {
+            return NextResponse.json(cachedOrder, { status: 201 });
         }
 
         const limited = enforceRateLimit(request, {
@@ -70,8 +107,8 @@ export async function POST(request) {
                 return NextResponse.json({ message: 'One or more menu items were not found for this cafe' }, { status: 400 });
             }
             const quantity = Number(item.quantity);
-            const authoritativePrice = Number(dbItem.price);
-            computedTotal += authoritativePrice * quantity;
+            const authoritativePrice = roundCurrency(dbItem.price);
+            computedTotal = roundCurrency(computedTotal + authoritativePrice * quantity);
             sanitizedItems.push({
                 itemId: dbItem.id,
                 name: dbItem.name,
@@ -104,7 +141,9 @@ export async function POST(request) {
             RETURNING *
         `;
 
-        return NextResponse.json(mapOrder(rows[0]), { status: 201 });
+        const order = mapOrder(rows[0]);
+        cacheIdempotentOrder(cacheKey, order);
+        return NextResponse.json(order, { status: 201 });
     } catch (err) {
         console.error('Order Error:', err);
         return NextResponse.json({ message: 'Failed to place order' }, { status: 500 });

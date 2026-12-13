@@ -18,6 +18,30 @@ function sanitizeFilename(name) {
     return base || 'upload';
 }
 
+function matchesMagicBytes(buffer, mimeType) {
+    if (!buffer || buffer.length < 4) return false;
+    switch (mimeType) {
+        case 'image/jpeg':
+            return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+        case 'image/png':
+            return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+        case 'image/gif':
+            return buffer.subarray(0, 4).toString('ascii') === 'GIF8';
+        case 'image/webp':
+            return (
+                buffer.length >= 12 &&
+                buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+                buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+            );
+        case 'video/mp4':
+            return buffer.length >= 8 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
+        case 'video/webm':
+            return buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3;
+        default:
+            return false;
+    }
+}
+
 export async function POST(request) {
     try {
         const auth = requireCafeAdmin(request);
@@ -54,6 +78,16 @@ export async function POST(request) {
         }
 
         const maxSize = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+        if (typeof file.size === 'number') {
+            if (file.size === 0) {
+                return NextResponse.json({ message: 'Uploaded file is empty' }, { status: 400 });
+            }
+            if (file.size > maxSize) {
+                const maxMb = Math.round(maxSize / (1024 * 1024));
+                return NextResponse.json({ message: `File exceeds ${maxMb} MB limit` }, { status: 400 });
+            }
+        }
+
         const buffer = Buffer.from(await file.arrayBuffer());
         if (buffer.length === 0) {
             return NextResponse.json({ message: 'Uploaded file is empty' }, { status: 400 });
@@ -61,6 +95,12 @@ export async function POST(request) {
         if (buffer.length > maxSize) {
             const maxMb = Math.round(maxSize / (1024 * 1024));
             return NextResponse.json({ message: `File exceeds ${maxMb} MB limit` }, { status: 400 });
+        }
+        if (!matchesMagicBytes(buffer, mimeType)) {
+            return NextResponse.json(
+                { message: 'File contents do not match declared image or video type' },
+                { status: 400 }
+            );
         }
 
         const filename = sanitizeFilename(file.name);

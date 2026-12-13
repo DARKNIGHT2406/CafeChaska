@@ -64,7 +64,7 @@ export async function GET(request, context) {
                 }
             }
 
-            send(`event: connected\ndata: ${JSON.stringify({ cafeId, cursor: `${cursorTs}|${cursorId}` })}\n\n`);
+            send(`id: ${cursorTs}|${cursorId}\nevent: connected\ndata: ${JSON.stringify({ cafeId, cursor: `${cursorTs}|${cursorId}` })}\n\n`);
 
             const startedAt = Date.now();
             while (!closed && Date.now() - startedAt < 45000) {

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { use, useCallback, useEffect, useMemo, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
     ArrowRight,
@@ -61,11 +61,17 @@ export default function Dashboard({ params }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [streamConnected, setStreamConnected] = useState(false);
+    const rangeRef = useRef(range);
 
-    const fetchDashboard = useCallback(async (selectedRange = range) => {
+    useEffect(() => {
+        rangeRef.current = range;
+    }, [range]);
+
+    const fetchDashboard = useCallback(async (selectedRange) => {
+        const targetRange = selectedRange || rangeRef.current;
         if (!cafe_slug || !isAuthenticated) return;
         try {
-            const res = await fetch(`${API_URL}/api/dashboard/${cafe_slug}?range=${selectedRange}`, {
+            const res = await fetch(`${API_URL}/api/dashboard/${cafe_slug}?range=${targetRange}`, {
                 headers: getAuthHeaders(),
                 credentials: 'include',
             });
@@ -86,7 +92,7 @@ export default function Dashboard({ params }) {
         } finally {
             setLoading(false);
         }
-    }, [cafe_slug, range, router, isAuthenticated]);
+    }, [cafe_slug, router, isAuthenticated]);
 
     useEffect(() => {
         if (cafeLoading) return;
@@ -136,13 +142,13 @@ export default function Dashboard({ params }) {
             eventSource.addEventListener('new-order', (event) => {
                 const payload = JSON.parse(event.data || '{}');
                 if (payload.cafeId === cafe_slug) {
-                    fetchDashboard(range);
+                    fetchDashboard();
                 }
             });
             eventSource.addEventListener('order-updated', (event) => {
                 const payload = JSON.parse(event.data || '{}');
                 if (payload.cafeId === cafe_slug) {
-                    fetchDashboard(range);
+                    fetchDashboard();
                 }
             });
             eventSource.onerror = () => setStreamConnected(false);
@@ -150,12 +156,12 @@ export default function Dashboard({ params }) {
             // Leave streamConnected as false when EventSource fails
         }
 
-        const interval = setInterval(() => fetchDashboard(range), 15000);
+        const interval = setInterval(() => fetchDashboard(), 15000);
         return () => {
             if (eventSource) eventSource.close();
             clearInterval(interval);
         };
-    }, [cafe_slug, range, fetchDashboard, cafeLoading, isAuthenticated]);
+    }, [cafe_slug, fetchDashboard, cafeLoading, isAuthenticated]);
 
     const kpis = data?.kpis || {
         totalRevenue: 0,

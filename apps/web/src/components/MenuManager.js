@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { AlertCircle, Trash2, UtensilsCrossed } from 'lucide-react';
 import ItemModal from '@/components/ItemModal';
 import { API_URL } from '@/config';
@@ -435,31 +434,22 @@ function ManagerItemCard({ item, onEdit, onDelete }) {
     }, [images.length]);
 
     return (
-        <motion.div
-            layout
+        <div
             onClick={() => setIsExpanded(!isExpanded)}
-            className="bg-white rounded-2xl shadow-sm border border-wood/5 overflow-hidden relative mb-4"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
+            className="bg-white rounded-2xl shadow-sm border border-wood/5 overflow-hidden relative mb-4 transition-all duration-200"
         >
             {/* Image Carousel */}
             <div className="relative h-48 bg-cream/60 overflow-hidden flex items-center justify-center">
                 {activeSrc ? (
-                    <AnimatePresence mode='wait'>
-                        <motion.img
-                            key={activeSrc}
-                            src={activeSrc}
-                            alt={item.name}
-                            loading="lazy"
-                            decoding="async"
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={{ duration: 0.5 }}
-                            className="w-full h-full object-cover"
-                            onError={() => setBrokenSrcs((prev) => ({ ...prev, [activeSrc]: true }))}
-                        />
-                    </AnimatePresence>
+                    <img
+                        key={activeSrc}
+                        src={activeSrc}
+                        alt={item.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover animate-in fade-in duration-300"
+                        onError={() => setBrokenSrcs((prev) => ({ ...prev, [activeSrc]: true }))}
+                    />
                 ) : (
                     <div className="flex flex-col items-center justify-center text-wood/40 gap-1.5">
                         <UtensilsCrossed size={28} />
@@ -497,28 +487,28 @@ function ManagerItemCard({ item, onEdit, onDelete }) {
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                        <motion.button
-                            whileTap={{ scale: 0.9 }}
+                        <button
+                            type="button"
                             onClick={(e) => {
                                 e.stopPropagation();
                                 onEdit();
                             }}
-                            className="bg-cream text-wood border border-wood/20 px-4 py-2 rounded-lg font-bold shadow-sm uppercase text-xs hover:bg-wood hover:text-cream transition-colors"
+                            className="bg-cream text-wood border border-wood/20 px-4 py-2 rounded-lg font-bold shadow-sm uppercase text-xs hover:bg-wood hover:text-cream active:scale-95 transition-all"
                         >
                             EDIT
-                        </motion.button>
-                        <motion.button
-                            whileTap={{ scale: 0.9 }}
+                        </button>
+                        <button
+                            type="button"
                             onClick={(e) => {
                                 e.stopPropagation();
                                 onDelete();
                             }}
                             title="Delete Item"
                             aria-label={`Delete ${item.name}`}
-                            className="p-2 rounded-lg text-red-600 border border-red-200 hover:bg-red-50 transition-colors"
+                            className="p-2 rounded-lg text-red-600 border border-red-200 hover:bg-red-50 active:scale-95 transition-all"
                         >
                             <Trash2 size={16} />
-                        </motion.button>
+                        </button>
                     </div>
                 </div>
 
@@ -527,28 +517,21 @@ function ManagerItemCard({ item, onEdit, onDelete }) {
                 </p>
 
                 {/* Expanded Content */}
-                <AnimatePresence>
-                    {isExpanded && (
-                        <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            className="mt-4 border-t border-wood/10 pt-3"
-                        >
-                            {item.ingredients && item.ingredients.length > 0 && (
-                                <div className="mb-2">
-                                    <h4 className="text-xs font-bold text-dark/70 uppercase tracking-wider mb-1">Ingredients</h4>
-                                    <div className="flex flex-wrap gap-1">
-                                        {item.ingredients.map((ing, i) => (
-                                            <span key={i} className="text-xs bg-cream px-2 py-1 rounded text-wood/80">{ing}</span>
-                                        ))}
-                                    </div>
+                {isExpanded && (
+                    <div className="mt-4 border-t border-wood/10 pt-3 animate-in fade-in duration-200">
+                        {item.ingredients && item.ingredients.length > 0 && (
+                            <div className="mb-2">
+                                <h4 className="text-xs font-bold text-dark/70 uppercase tracking-wider mb-1">Ingredients</h4>
+                                <div className="flex flex-wrap gap-1">
+                                    {item.ingredients.map((ing, i) => (
+                                        <span key={i} className="text-xs bg-cream px-2 py-1 rounded text-wood/80">{ing}</span>
+                                    ))}
                                 </div>
-                            )}
-                        </motion.div>
-                    )}
-                </AnimatePresence>
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
-        </motion.div>
+        </div>
     );
 }

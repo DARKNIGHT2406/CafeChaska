@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Minus, X, UtensilsCrossed } from 'lucide-react';
 
 export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate }) {
@@ -34,35 +33,26 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
 
     return (
         <>
-            <motion.div
-                layout
+            <div
                 onClick={() => setIsExpanded(!isExpanded)}
-                className="bg-white rounded-2xl shadow-sm border border-wood/5 overflow-hidden relative mb-4"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
+                className="bg-white rounded-2xl shadow-sm border border-wood/5 overflow-hidden relative mb-4 transition-all duration-200 cursor-pointer"
             >
                 {/* Image Carousel */}
                 <div className="relative h-48 bg-cream/60 overflow-hidden flex items-center justify-center">
                     {activeSrc ? (
-                        <AnimatePresence mode='wait'>
-                            <motion.img
-                                key={activeSrc}
-                                src={activeSrc}
-                                alt={item.name}
-                                loading="lazy"
-                                decoding="async"
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                exit={{ opacity: 0 }}
-                                transition={{ duration: 0.5 }}
-                                className="w-full h-full object-cover"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    setShowLightbox(true);
-                                }}
-                                onError={() => setBrokenSrcs((prev) => ({ ...prev, [activeSrc]: true }))}
-                            />
-                        </AnimatePresence>
+                        <img
+                            key={activeSrc}
+                            src={activeSrc}
+                            alt={item.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover animate-in fade-in duration-300"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setShowLightbox(true);
+                            }}
+                            onError={() => setBrokenSrcs((prev) => ({ ...prev, [activeSrc]: true }))}
+                        />
                     ) : (
                         <div className="flex flex-col items-center justify-center text-wood/40 gap-1.5">
                             <UtensilsCrossed size={28} />
@@ -103,13 +93,13 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
                         {/* Add Button Area */}
                         <div className="flex flex-col items-end">
                             {!quantity ? (
-                                <motion.button
-                                    whileTap={{ scale: 0.9 }}
+                                <button
+                                    type="button"
                                     onClick={handleAdd}
-                                    className="bg-cream text-wood border border-wood/20 px-6 py-2 rounded-lg font-bold shadow-sm uppercase text-sm"
+                                    className="bg-cream text-wood border border-wood/20 px-6 py-2 rounded-lg font-bold shadow-sm uppercase text-sm active:scale-95 transition-transform"
                                 >
                                     Add
-                                </motion.button>
+                                </button>
                             ) : (
                                 <div className="flex items-center bg-wood text-cream rounded-lg px-2 py-1.5 gap-3 shadow-md">
                                     <button
@@ -137,60 +127,47 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
                     </p>
 
                     {/* Expanded Content */}
-                    <AnimatePresence>
-                        {isExpanded && (
-                            <motion.div
-                                initial={{ height: 0, opacity: 0 }}
-                                animate={{ height: 'auto', opacity: 1 }}
-                                exit={{ height: 0, opacity: 0 }}
-                                className="mt-4 border-t border-wood/10 pt-3"
-                            >
-                                {item.ingredients && item.ingredients.length > 0 && (
-                                    <div className="mb-2">
-                                        <h4 className="text-xs font-bold text-dark/70 uppercase tracking-wider mb-1">Ingredients</h4>
-                                        <div className="flex flex-wrap gap-1">
-                                            {item.ingredients.map((ing, i) => (
-                                                <span key={i} className="text-xs bg-cream px-2 py-1 rounded text-wood/80">{ing}</span>
-                                            ))}
-                                        </div>
+                    {isExpanded && (
+                        <div className="mt-4 border-t border-wood/10 pt-3 animate-in fade-in duration-200">
+                            {item.ingredients && item.ingredients.length > 0 && (
+                                <div className="mb-2">
+                                    <h4 className="text-xs font-bold text-dark/70 uppercase tracking-wider mb-1">Ingredients</h4>
+                                    <div className="flex flex-wrap gap-1">
+                                        {item.ingredients.map((ing, i) => (
+                                            <span key={i} className="text-xs bg-cream px-2 py-1 rounded text-wood/80">{ing}</span>
+                                        ))}
                                     </div>
-                                )}
-                                <div className="text-xs text-dark/40 italic mt-2">
-                                    Tap image to view full screen.
                                 </div>
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
+                            )}
+                            <div className="text-xs text-dark/40 italic mt-2">
+                                Tap image to view full screen.
+                            </div>
+                        </div>
+                    )}
                 </div>
-            </motion.div>
+            </div>
 
             {/* Lightbox */}
-            <AnimatePresence>
-                {showLightbox && activeSrc && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        onClick={() => setShowLightbox(false)}
-                        className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm"
+            {showLightbox && activeSrc && (
+                <div
+                    onClick={() => setShowLightbox(false)}
+                    className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
+                >
+                    <button
+                        type="button"
+                        aria-label="Close image preview"
+                        className="absolute top-4 right-4 text-white/70 hover:text-white"
                     >
-                        <button
-                            type="button"
-                            aria-label="Close image preview"
-                            className="absolute top-4 right-4 text-white/70 hover:text-white"
-                        >
-                            <X size={32} />
-                        </button>
-                        <motion.img
-                            layoutId={`img-${item.id}`}
-                            src={activeSrc}
-                            alt={item.name}
-                            className="w-full max-h-[80vh] object-contain rounded-lg shadow-2xl"
-                            onClick={(e) => e.stopPropagation()}
-                        />
-                    </motion.div>
-                )}
-            </AnimatePresence>
+                        <X size={32} />
+                    </button>
+                    <img
+                        src={activeSrc}
+                        alt={item.name}
+                        className="w-full max-h-[80vh] object-contain rounded-lg shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    />
+                </div>
+            )}
         </>
     );
 }

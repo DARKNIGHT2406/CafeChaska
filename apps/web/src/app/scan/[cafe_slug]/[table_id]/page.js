@@ -235,6 +235,8 @@ export default function CustomerOrderPage({ params }) {
             {/* Category Pills */}
             <div className="sticky top-[53px] z-10 bg-cream pt-2 pb-4 px-4 flex gap-3 overflow-x-auto scrollbar-hide mask-gradient-right">
                 <button
+                    type="button"
+                    aria-pressed={activeCategory === 'all'}
                     onClick={() => setActiveCategory('all')}
                     className={`whitespace-nowrap px-5 py-2 rounded-full text-sm font-bold transition-all transform active:scale-95 ${activeCategory === 'all'
                         ? 'bg-wood text-cream shadow-md shadow-wood/20'
@@ -245,7 +247,9 @@ export default function CustomerOrderPage({ params }) {
                 </button>
                 {categories.map(cat => (
                     <button
+                        type="button"
                         key={cat.id}
+                        aria-pressed={activeCategory === cat.id}
                         onClick={() => setActiveCategory(cat.id)}
                         className={`whitespace-nowrap px-5 py-2 rounded-full text-sm font-bold transition-all transform active:scale-95 ${activeCategory === cat.id
                             ? 'bg-wood text-cream shadow-md shadow-wood/20'
@@ -322,7 +326,7 @@ export default function CustomerOrderPage({ params }) {
                                 <h2 className="text-2xl font-bold text-dark">Your Cart</h2>
                                 <p className="text-xs text-wood font-medium">Table {displayTable}</p>
                             </div>
-                            <button onClick={() => setIsCartOpen(false)} className="bg-gray-100 p-2 rounded-full text-dark"><ChevronRight className="rotate-90" /></button>
+                            <button type="button" aria-label="Close cart" onClick={() => setIsCartOpen(false)} className="bg-gray-100 p-2 rounded-full text-dark"><ChevronRight className="rotate-90" /></button>
                         </div>
 
                         <div className="max-h-[38vh] overflow-y-auto mb-4 pr-2 space-y-3">
@@ -334,13 +338,14 @@ export default function CustomerOrderPage({ params }) {
                                             <p className="text-sm text-gray-500">₹{roundMoney(item.price * item.quantity)}</p>
                                         </div>
                                         <div className="flex items-center gap-3 bg-cream rounded-lg px-2 py-1">
-                                            <button onClick={() => handleUpdate(item.itemId, -1)} className="text-wood px-2 py-1 font-bold">-</button>
+                                            <button type="button" aria-label={`Decrease quantity of ${item.name}`} onClick={() => handleUpdate(item.itemId, -1)} className="text-wood px-2 py-1 font-bold">-</button>
                                             <span className="text-sm font-bold w-4 text-center">{item.quantity}</span>
-                                            <button onClick={() => handleUpdate(item.itemId, 1)} className="text-wood px-2 py-1 font-bold">+</button>
+                                            <button type="button" aria-label={`Increase quantity of ${item.name}`} onClick={() => handleUpdate(item.itemId, 1)} className="text-wood px-2 py-1 font-bold">+</button>
                                         </div>
                                     </div>
                                     <input
                                         type="text"
+                                        aria-label={`Special note for ${item.name}`}
                                         value={item.notes || ''}
                                         onChange={(e) => handleItemNote(item.itemId, e.target.value)}
                                         placeholder="Item note (e.g., extra hot, no ice)..."
@@ -353,6 +358,7 @@ export default function CustomerOrderPage({ params }) {
                         <div className="space-y-3 mb-4">
                             <input
                                 type="text"
+                                aria-label="Your name (optional)"
                                 value={customerName}
                                 onChange={(e) => setCustomerName(e.target.value)}
                                 placeholder="Your name (optional)"
@@ -360,6 +366,7 @@ export default function CustomerOrderPage({ params }) {
                             />
                             <textarea
                                 rows={2}
+                                aria-label="Special kitchen instructions for this order"
                                 value={orderNotes}
                                 onChange={(e) => setOrderNotes(e.target.value)}
                                 placeholder="Special kitchen instructions for this order (optional)..."

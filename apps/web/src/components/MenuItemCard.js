@@ -112,9 +112,21 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
                                 </motion.button>
                             ) : (
                                 <div className="flex items-center bg-wood text-cream rounded-lg px-2 py-1.5 gap-3 shadow-md">
-                                    <button onClick={(e) => { e.stopPropagation(); onUpdate(item.id, -1); }}><Minus size={16} /></button>
+                                    <button
+                                        type="button"
+                                        aria-label={`Decrease quantity of ${item.name}`}
+                                        onClick={(e) => { e.stopPropagation(); onUpdate(item.id, -1); }}
+                                    >
+                                        <Minus size={16} />
+                                    </button>
                                     <span className="font-bold w-4 text-center">{quantity}</span>
-                                    <button onClick={(e) => { e.stopPropagation(); onUpdate(item.id, 1); }}><Plus size={16} /></button>
+                                    <button
+                                        type="button"
+                                        aria-label={`Increase quantity of ${item.name}`}
+                                        onClick={(e) => { e.stopPropagation(); onUpdate(item.id, 1); }}
+                                    >
+                                        <Plus size={16} />
+                                    </button>
                                 </div>
                             )}
                         </div>

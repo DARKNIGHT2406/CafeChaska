@@ -102,15 +102,16 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
             <div className="bg-white rounded-2xl w-full max-w-2xl p-6 shadow-2xl m-4 max-h-[90vh] overflow-y-auto">
                 <div className="flex justify-between items-center mb-6">
                     <h2 className="text-2xl font-bold text-wood">{item ? 'Edit Item' : 'Add New Item'}</h2>
-                    <button onClick={onClose} className="text-dark/40 hover:text-dark text-xl">&times;</button>
+                    <button type="button" onClick={onClose} aria-label="Close item modal" className="text-dark/40 hover:text-dark text-xl">&times;</button>
                 </div>
 
                 <form onSubmit={handleSubmit} className="space-y-4">
                     {/* Basic Info */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-dark/70 mb-1">Item Name</label>
+                            <label htmlFor="item-name" className="block text-sm font-medium text-dark/70 mb-1">Item Name</label>
                             <input
+                                id="item-name"
                                 name="name"
                                 value={formData.name}
                                 onChange={handleChange}
@@ -119,8 +120,9 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
                             />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-dark/70 mb-1">Price (₹)</label>
+                            <label htmlFor="item-price" className="block text-sm font-medium text-dark/70 mb-1">Price (₹)</label>
                             <input
+                                id="item-price"
                                 name="price"
                                 type="number"
                                 min="0"
@@ -135,8 +137,9 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
 
                     {categories.length > 0 && (
                         <div>
-                            <label className="block text-sm font-medium text-dark/70 mb-1">Category</label>
+                            <label htmlFor="item-category" className="block text-sm font-medium text-dark/70 mb-1">Category</label>
                             <select
+                                id="item-category"
                                 name="categoryId"
                                 value={formData.categoryId}
                                 onChange={handleChange}
@@ -151,8 +154,9 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
 
                     {/* Ingredients & Desc */}
                     <div>
-                        <label className="block text-sm font-medium text-dark/70 mb-1">Ingredients</label>
+                        <label htmlFor="item-ingredients" className="block text-sm font-medium text-dark/70 mb-1">Ingredients</label>
                         <input
+                            id="item-ingredients"
                             name="ingredients"
                             placeholder="Comma separated"
                             value={formData.ingredients}
@@ -161,8 +165,9 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
                         />
                     </div>
                     <div>
-                        <label className="block text-sm font-medium text-dark/70 mb-1">Description</label>
+                        <label htmlFor="item-description" className="block text-sm font-medium text-dark/70 mb-1">Description</label>
                         <textarea
+                            id="item-description"
                             name="description"
                             value={formData.description}
                             onChange={handleChange}
@@ -195,11 +200,12 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
                             <div className="flex flex-wrap gap-3 mb-2">
                                 {formData.images.map((url, idx) => (
                                     <div key={idx} className="relative w-20 h-20 group">
-                                        <img src={url} className="w-full h-full rounded-lg object-cover border border-wood/10" />
+                                        <img src={url} alt={`${formData.name || 'Menu item'} gallery ${idx + 1}`} className="w-full h-full rounded-lg object-cover border border-wood/10" />
                                         <button
                                             type="button"
+                                            aria-label={`Remove gallery image ${idx + 1}`}
                                             onClick={() => removeImage(idx)}
-                                            className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity"
+                                            className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity"
                                         >
                                             &times;
                                         </button>

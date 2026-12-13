@@ -225,6 +225,8 @@ export default function Dashboard({ params }) {
                         return (
                             <button
                                 key={item.id}
+                                type="button"
+                                aria-pressed={active}
                                 onClick={() => {
                                     setLoading(true);
                                     setRange(item.id);
@@ -310,6 +312,8 @@ export default function Dashboard({ params }) {
                         </div>
                         <div className="flex bg-cream/70 p-1 rounded-xl border border-wood/10">
                             <button
+                                type="button"
+                                aria-pressed={chartMetric === 'revenue'}
                                 onClick={() => setChartMetric('revenue')}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${chartMetric === 'revenue'
                                     ? 'bg-wood text-cream'
@@ -319,6 +323,8 @@ export default function Dashboard({ params }) {
                                 Revenue (₹)
                             </button>
                             <button
+                                type="button"
+                                aria-pressed={chartMetric === 'orders'}
                                 onClick={() => setChartMetric('orders')}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${chartMetric === 'orders'
                                     ? 'bg-wood text-cream'

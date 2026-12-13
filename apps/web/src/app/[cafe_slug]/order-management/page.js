@@ -311,7 +311,7 @@ export default function OrderManagementPage({ params }) {
             )}
 
             {/* Status Tabs */}
-            <div className="flex flex-wrap gap-2 mb-6">
+            <div role="tablist" aria-label="Order status filters" className="flex flex-wrap gap-2 mb-6">
                 {STATUS_TABS.map((tab) => {
                     const isActive = activeTab === tab.id;
                     const count = tabCounts[tab.id] || 0;
@@ -319,6 +319,9 @@ export default function OrderManagementPage({ params }) {
                     return (
                         <button
                             key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
                             onClick={() => setActiveTab(tab.id)}
                             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${isActive
                                 ? 'bg-wood text-cream shadow-md'

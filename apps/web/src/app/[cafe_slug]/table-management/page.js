@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, use } from 'react';
+import { Trash2 } from 'lucide-react';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 
@@ -124,8 +125,9 @@ export default function TableManagement({ params }) {
             {/* Add Table Form */}
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-wood/10 mb-8 flex flex-col md:flex-row md:items-end gap-4">
                 <div className="flex-1">
-                    <label className="block text-sm font-medium text-dark/70 mb-1">New Table Number / Name</label>
+                    <label htmlFor="new-table-number" className="block text-sm font-medium text-dark/70 mb-1">New Table Number / Name</label>
                     <input
+                        id="new-table-number"
                         value={newTableNum}
                         onChange={(e) => setNewTableNum(e.target.value)}
                         placeholder="e.g. Table 5 or Window A"
@@ -156,7 +158,7 @@ export default function TableManagement({ params }) {
 
                             <div className="bg-white p-2 border border-wood/10 rounded-lg mb-4 flex justify-center items-center min-h-[200px]">
                                 {table.qrCodeData ? (
-                                    <img src={table.qrCodeData} alt="QR Code" className="w-48 h-48" />
+                                    <img src={table.qrCodeData} alt={`QR Code for Table ${table.tableNumber}`} className="w-48 h-48" />
                                 ) : (
                                     <span className="text-sm text-red-500">QR Missing</span>
                                 )}
@@ -164,16 +166,20 @@ export default function TableManagement({ params }) {
 
                             <div className="flex gap-2 w-full">
                                 <button
+                                    type="button"
                                     onClick={() => downloadQR(table.qrCodeData, table.tableNumber)}
                                     className="flex-1 bg-cream text-wood py-2 rounded-lg hover:bg-wood/10 transition-colors font-medium border border-wood/20"
                                 >
                                     Download QR
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => handleDelete(table.id)}
-                                    className="px-4 py-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors border border-red-100"
+                                    aria-label={`Delete Table ${table.tableNumber}`}
+                                    title={`Delete Table ${table.tableNumber}`}
+                                    className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-red-200 inline-flex items-center justify-center"
                                 >
-                                    Trash
+                                    <Trash2 size={18} />
                                 </button>
                             </div>
                             <a href={`/scan/${cafe_slug}/${table.id}`} target="_blank" className="mt-4 text-xs text-wood/40 hover:text-wood underline">

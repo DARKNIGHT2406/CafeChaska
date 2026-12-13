@@ -29,6 +29,9 @@ export default function SettingsPage({ params }) {
     const isUnchanged = trimmedInput === currentName.trim();
     const isDisabled = loading || saving || trimmedInput.length === 0 || isUnchanged;
 
+    const isShortPassword = newPassword.length > 0 && newPassword.length < MIN_PASSWORD_LENGTH;
+    const isPasswordMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
+
     const isPasswordDisabled =
         passwordSaving ||
         !currentPassword ||
@@ -284,6 +287,9 @@ export default function SettingsPage({ params }) {
                                 className="w-full px-4 py-3 rounded-xl border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none bg-cream/25 text-dark"
                                 required
                             />
+                            {isShortPassword && (
+                                <p className="mt-1 text-xs text-red-600">Must be at least {MIN_PASSWORD_LENGTH} characters.</p>
+                            )}
                         </div>
                         <div>
                             <label htmlFor="confirm-password" className="block text-sm font-semibold text-dark/80 mb-1.5">
@@ -299,13 +305,16 @@ export default function SettingsPage({ params }) {
                                 className="w-full px-4 py-3 rounded-xl border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none bg-cream/25 text-dark"
                                 required
                             />
+                            {isPasswordMismatch && (
+                                <p className="mt-1 text-xs text-red-600">Passwords do not match.</p>
+                            )}
                         </div>
                     </div>
                     <div className="pt-2 flex justify-end">
                         <button
                             type="submit"
                             disabled={isPasswordDisabled}
-                            className="bg-wood text-cream px-6 py-2.5 rounded-xl font-semibold text-sm hover:opacity-90 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="bg-dark text-white px-6 py-2.5 rounded-xl font-semibold text-sm hover:bg-wood transition-colors shadow-sm disabled:bg-gray-200 disabled:text-gray-500 disabled:shadow-none disabled:cursor-not-allowed"
                         >
                             {passwordSaving ? 'Updating...' : 'Update Password'}
                         </button>

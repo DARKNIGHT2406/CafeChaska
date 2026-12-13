@@ -52,16 +52,34 @@ export function enforceRateLimit(request, { keyPrefix, identifier = '', maxReque
     return null;
 }
 
+function buildRateLimitKey(request, { keyPrefix, identifier = '', includeIp = true }) {
+    const cleanId = String(identifier || '').slice(0, 80);
+    if (!includeIp) {
+        return `${keyPrefix}:${cleanId}`;
+    }
+    const ip = getClientIp(request);
+    return `${keyPrefix}:${ip}:${cleanId}`;
+}
+
+function buildRateLimitResponse(retryAfterSec, fallbackSeconds) {
+    return NextResponse.json(
+        { message: 'Too many requests. Please try again later.' },
+        {
+            status: 429,
+            headers: { 'Retry-After': String(retryAfterSec || fallbackSeconds) },
+        }
+    );
+}
+
 /**
  * Persistent Postgres-backed rate limiter shared across all serverless instances.
  */
 export async function enforcePersistentRateLimit(
     sql,
     request,
-    { keyPrefix, identifier = '', maxRequests = 15, windowMs = 15 * 60_000 }
+    { keyPrefix, identifier = '', includeIp = true, maxRequests = 15, windowMs = 15 * 60_000 }
 ) {
-    const ip = getClientIp(request);
-    const key = `${keyPrefix}:${ip}:${String(identifier || '').slice(0, 80)}`;
+    const key = buildRateLimitKey(request, { keyPrefix, identifier, includeIp });
     const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
 
     if (Math.random() < 0.05) {
@@ -85,20 +103,57 @@ export async function enforcePersistentRateLimit(
 
     const row = rows[0];
     if (row && Number(row.count) > maxRequests) {
-        return NextResponse.json(
-            { message: 'Too many requests. Please try again later.' },
-            {
-                status: 429,
-                headers: { 'Retry-After': String(row.retry_after_sec || windowSeconds) },
-            }
-        );
+        return buildRateLimitResponse(row.retry_after_sec, windowSeconds);
     }
 
     return null;
 }
 
-export async function clearPersistentRateLimit(sql, request, { keyPrefix, identifier = '' }) {
-    const ip = getClientIp(request);
-    const key = `${keyPrefix}:${ip}:${String(identifier || '').slice(0, 80)}`;
+export async function checkPersistentRateLimit(
+    sql,
+    request,
+    { keyPrefix, identifier = '', includeIp = true, maxRequests = 5, windowMs = 15 * 60_000 }
+) {
+    const key = buildRateLimitKey(request, { keyPrefix, identifier, includeIp });
+    const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+
+    const rows = await sql`
+        SELECT count, GREATEST(1, CEIL(EXTRACT(EPOCH FROM (reset_at - NOW()))))::int AS retry_after_sec
+        FROM rate_limits
+        WHERE key = ${key} AND reset_at > NOW()
+        LIMIT 1
+    `;
+    const row = rows[0];
+    if (row && Number(row.count) >= maxRequests) {
+        return buildRateLimitResponse(row.retry_after_sec, windowSeconds);
+    }
+    return null;
+}
+
+export async function incrementPersistentRateLimit(
+    sql,
+    request,
+    { keyPrefix, identifier = '', includeIp = true, windowMs = 15 * 60_000 }
+) {
+    const key = buildRateLimitKey(request, { keyPrefix, identifier, includeIp });
+    const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+
+    await sql`
+        INSERT INTO rate_limits (key, count, reset_at)
+        VALUES (${key}, 1, NOW() + (${windowSeconds} * INTERVAL '1 second'))
+        ON CONFLICT (key) DO UPDATE SET
+            count = CASE
+                WHEN rate_limits.reset_at <= NOW() THEN 1
+                ELSE rate_limits.count + 1
+            END,
+            reset_at = CASE
+                WHEN rate_limits.reset_at <= NOW() THEN NOW() + (${windowSeconds} * INTERVAL '1 second')
+                ELSE rate_limits.reset_at
+            END
+    `;
+}
+
+export async function clearPersistentRateLimit(sql, request, { keyPrefix, identifier = '', includeIp = true }) {
+    const key = buildRateLimitKey(request, { keyPrefix, identifier, includeIp });
     await sql`DELETE FROM rate_limits WHERE key = ${key}`.catch(() => {});
 }

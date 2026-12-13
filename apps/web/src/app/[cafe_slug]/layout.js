@@ -3,7 +3,8 @@ import { redirect } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import { CafeProvider } from '@/context/CafeContext';
 import { getCafeBySlug } from '@/lib/cafeSettings';
-import { verifyJwtToken } from '@/lib/serverAuth';
+import { ensureSchema, getSql } from '@/lib/db';
+import { getTokenVersionFromPayload, verifyJwtToken } from '@/lib/serverAuth';
 
 async function loadAuthenticatedCafe(cafeSlug) {
     try {
@@ -12,7 +13,20 @@ async function loadAuthenticatedCafe(cafeSlug) {
         if (!token) return null;
 
         const decoded = verifyJwtToken(token);
-        if (decoded?.cafe?.slug !== cafeSlug) return null;
+        const tokenVersion = getTokenVersionFromPayload(decoded);
+        if (decoded?.cafe?.slug !== cafeSlug || tokenVersion === null) return null;
+
+        await ensureSchema();
+        const sql = getSql();
+        const rows = await sql`
+            SELECT COALESCE(token_version, 1) AS token_version
+            FROM cafes
+            WHERE slug = ${cafeSlug}
+            LIMIT 1
+        `;
+        if (rows.length === 0 || Number(rows[0].token_version) !== tokenVersion) {
+            return null;
+        }
 
         return await getCafeBySlug(cafeSlug);
     } catch {

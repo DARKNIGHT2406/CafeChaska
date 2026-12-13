@@ -25,7 +25,7 @@ export async function GET(_request, context) {
 // PUT /api/categories/:id (Protected)
 export async function PUT(request, context) {
     try {
-        const auth = requireCafeAdmin(request);
+        const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;
@@ -56,7 +56,7 @@ export async function PUT(request, context) {
 // DELETE /api/categories/:id (Protected; blocks if category still has menu items)
 export async function DELETE(request, context) {
     try {
-        const auth = requireCafeAdmin(request);
+        const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;

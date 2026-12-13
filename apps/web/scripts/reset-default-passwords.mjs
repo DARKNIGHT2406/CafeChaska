@@ -36,6 +36,10 @@ const dryRun = process.argv.includes('--dry-run');
 const sql = neon(dbUrl);
 
 async function main() {
+    if (!dryRun) {
+        await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1`;
+    }
+
     const cafes = await sql`
         SELECT id, slug, name, password
         FROM cafes
@@ -58,11 +62,13 @@ async function main() {
         if (dryRun) {
             console.log(`[DRY RUN] Would reset ${cafe.slug} (${cafe.name || cafe.slug})`);
         } else {
-            const hashed = await bcrypt.hash(newPassword, 10);
+            const hashed = await bcrypt.hash(newPassword, 12);
             console.log(`Resetting ${cafe.slug} -> ${newPassword}`);
             await sql`
                 UPDATE cafes
-                SET password = ${hashed}
+                SET
+                    password = ${hashed},
+                    token_version = COALESCE(token_version, 1) + 1
                 WHERE id = ${cafe.id}
             `;
         }

@@ -6,7 +6,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request) {
     try {
-        const auth = requireCafeAdmin(request);
+        const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
         const cafe = await getCafeBySlug(auth.cafe.slug);
@@ -22,7 +22,7 @@ export async function GET(request) {
 
 export async function PATCH(request) {
     try {
-        const auth = requireCafeAdmin(request);
+        const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
         const body = await request.json().catch(() => ({}));

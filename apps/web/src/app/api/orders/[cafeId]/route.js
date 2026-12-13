@@ -7,7 +7,7 @@ export const runtime = 'nodejs';
 export async function GET(request, context) {
     try {
         const { cafeId } = await context.params;
-        const auth = requireCafeAdmin(request, cafeId);
+        const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
 
         await ensureSchema();

@@ -7,7 +7,7 @@ export const runtime = 'nodejs';
 
 export async function POST(request) {
     try {
-        const auth = requireCafeAdmin(request);
+        const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
         const body = await request.json().catch(() => ({}));

@@ -18,7 +18,7 @@ const VALID_TRANSITIONS = {
 export async function PATCH(request, context) {
     try {
         const { cafeId, orderId } = await context.params;
-        const auth = requireCafeAdmin(request, cafeId);
+        const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
 
         const { status, paymentStatus } = await request.json().catch(() => ({}));

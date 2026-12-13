@@ -1,7 +1,58 @@
-import { NextResponse } from 'next/server';
-import { userAgent } from 'next/server';
+import { NextResponse, userAgent } from 'next/server';
 
-export function middleware(request) {
+function base64UrlToUint8Array(base64Url) {
+    const padded = base64Url.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(base64Url.length / 4) * 4, '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+}
+
+function decodeBase64UrlJson(segment) {
+    const bytes = base64UrlToUint8Array(segment);
+    return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+async function verifyEdgeJwt(token) {
+    const secret = process.env.JWT_SECRET;
+    if (!secret || secret.trim().length < 16 || typeof token !== 'string') {
+        return null;
+    }
+
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+
+    const [headerPart, payloadPart, sigPart] = parts;
+    const header = decodeBase64UrlJson(headerPart);
+    if (header?.alg !== 'HS256') return null;
+
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+        'raw',
+        encoder.encode(secret),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['verify']
+    );
+
+    const isValid = await crypto.subtle.verify(
+        'HMAC',
+        key,
+        base64UrlToUint8Array(sigPart),
+        encoder.encode(`${headerPart}.${payloadPart}`)
+    );
+    if (!isValid) return null;
+
+    const payload = decodeBase64UrlJson(payloadPart);
+    if (payload?.exp && payload.exp * 1000 < Date.now()) {
+        return null;
+    }
+    return payload;
+}
+
+export async function middleware(request) {
     const url = request.nextUrl;
     const { pathname } = url;
 
@@ -45,23 +96,13 @@ export function middleware(request) {
             return NextResponse.redirect(new URL('/login', request.url));
         }
 
-        // Decode Token to check slug and expiry (Simple Base64 decode of payload)
+        // Verify HMAC-SHA256 JWT signature, expiry, and tenant slug
         try {
-            const payloadBase64 = token.value.split('.')[1];
-            if (!payloadBase64) {
-                return NextResponse.redirect(new URL('/login', request.url));
-            }
-            const normalized = payloadBase64.replace(/-/g, '+').replace(/_/g, '/');
-            const payload = JSON.parse(atob(normalized));
-
+            const payload = await verifyEdgeJwt(token.value);
             if (!payload?.cafe?.slug || payload.cafe.slug !== routeSlug) {
                 return NextResponse.redirect(new URL('/login', request.url));
             }
-            if (payload.exp && payload.exp * 1000 < Date.now()) {
-                return NextResponse.redirect(new URL('/login', request.url));
-            }
-        } catch (e) {
-            // Invalid token
+        } catch {
             return NextResponse.redirect(new URL('/login', request.url));
         }
     }

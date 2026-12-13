@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useCallback } from 'react';
-import { ClipboardList } from 'lucide-react';
+import { ClipboardList, Menu, X } from 'lucide-react';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { clearAuthToken, getAuthHeaders } from '@/lib/cafeAuth';
@@ -122,10 +122,16 @@ export default function Sidebar({ cafeSlug }) {
     return (
         <>
             {/* Mobile Header */}
-            <div className="md:hidden fixed top-0 left-0 right-0 bg-white border-b border-wood/10 p-4 flex justify-between items-center z-50">
+            <div className="md:hidden fixed top-0 left-0 right-0 bg-white border-b border-wood/10 p-4 flex justify-between items-center z-30">
                 <h2 className="text-lg font-bold text-wood truncate pr-3">{displayName}</h2>
-                <button onClick={toggleMenu} className="text-2xl text-wood focus:outline-none">
-                    {isMobileMenuOpen ? '✖️' : '☰'}
+                <button
+                    type="button"
+                    onClick={toggleMenu}
+                    aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                    aria-expanded={isMobileMenuOpen}
+                    className="p-1.5 rounded-lg text-wood hover:bg-cream focus:outline-none focus-visible:ring-2 focus-visible:ring-wood"
+                >
+                    <Menu size={24} />
                 </button>
             </div>
 
@@ -151,7 +157,14 @@ export default function Sidebar({ cafeSlug }) {
                 {/* Mobile Menu Header inside Sidebar */}
                 <div className="p-6 border-b border-wood/5 md:hidden flex justify-between items-center">
                     <h2 className="text-xl font-bold text-wood truncate pr-2">{displayName}</h2>
-                    <button onClick={toggleMenu} className="text-wood">✖️</button>
+                    <button
+                        type="button"
+                        onClick={() => setIsMobileMenuOpen(false)}
+                        aria-label="Close navigation menu"
+                        className="p-1.5 rounded-lg text-wood hover:bg-cream focus:outline-none focus-visible:ring-2 focus-visible:ring-wood"
+                    >
+                        <X size={20} />
+                    </button>
                 </div>
 
                 <nav className="flex-1 p-4 space-y-2 overflow-y-auto">

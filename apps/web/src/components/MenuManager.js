@@ -284,7 +284,7 @@ export default function MenuManager({ cafeSlug }) {
             )}
 
             {/* Category Navigation */}
-            <div className="flex overflow-x-auto gap-4 py-4 mb-4 md:mb-6 border-b border-wood/10 scrollbar-hide items-center">
+            <div className="flex flex-wrap gap-3 py-4 mb-4 md:mb-6 border-b border-wood/10 items-center">
                 {categories.map(cat => {
                     const isSelected = selectedCategory === cat.id;
                     const isEditing = editingCategoryId === cat.id;
@@ -318,16 +318,18 @@ export default function MenuManager({ cafeSlug }) {
                             <button
                                 type="button"
                                 onClick={(e) => handleStartEdit(e, cat)}
-                                className="absolute -top-1 right-4 bg-white border border-wood/20 text-wood text-[10px] w-5 h-5 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
+                                className="absolute -top-1.5 right-4 bg-white border border-wood/20 text-wood text-[10px] w-5 h-5 rounded-full flex items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
                                 title="Edit Name"
+                                aria-label={`Rename category ${cat.name}`}
                             >
                                 ✎
                             </button>
                             <button
                                 type="button"
                                 onClick={(e) => handleDeleteCategory(e, cat)}
-                                className="absolute -top-1 -right-1 bg-white border border-red-200 text-red-600 text-[11px] w-5 h-5 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
+                                className="absolute -top-1.5 -right-1 bg-white border border-red-200 text-red-600 text-[11px] w-5 h-5 rounded-full flex items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
                                 title="Delete Category"
+                                aria-label={`Delete category ${cat.name}`}
                             >
                                 ×
                             </button>

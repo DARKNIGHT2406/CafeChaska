@@ -38,9 +38,9 @@ export default async function CafeLayout({ children, params }) {
 
     return (
         <CafeProvider cafeSlug={cafe_slug} initialCafe={initialCafe}>
-            <div className="flex bg-cream min-h-screen font-sans">
+            <div className="bg-cream min-h-screen font-sans overflow-x-hidden">
                 <Sidebar cafeSlug={cafe_slug} />
-                <main className="flex-1 min-w-0 md:ml-64 p-4 pt-20 md:p-8 animate-in fade-in duration-500">
+                <main className="min-w-0 md:ml-64 p-4 pt-20 md:p-8 animate-in fade-in duration-500">
                     {children}
                 </main>
             </div>

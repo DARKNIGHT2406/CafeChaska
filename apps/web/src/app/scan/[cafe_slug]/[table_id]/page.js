@@ -19,7 +19,7 @@ export default function CustomerOrderPage({ params }) {
     const [tableInvalid, setTableInvalid] = useState(false);
     const [categories, setCategories] = useState([]);
     const [items, setItems] = useState([]);
-    const [activeCategory, setActiveCategory] = useState(null);
+    const [activeCategory, setActiveCategory] = useState('all');
     const [cart, setCart] = useState([]);
     const [customerName, setCustomerName] = useState('');
     const [orderNotes, setOrderNotes] = useState('');
@@ -27,6 +27,8 @@ export default function CustomerOrderPage({ params }) {
     const [orderStatus, setOrderStatus] = useState('idle');
     const [placedOrder, setPlacedOrder] = useState(null);
     const [orderError, setOrderError] = useState('');
+    const [menuError, setMenuError] = useState('');
+    const [reloadTick, setReloadTick] = useState(0);
     const [loading, setLoading] = useState(true);
     const submissionKeyRef = useRef('');
 
@@ -36,6 +38,7 @@ export default function CustomerOrderPage({ params }) {
 
     // Validate Table & Fetch Menu
     useEffect(() => {
+        let active = true;
         const fetchMenu = async () => {
             try {
                 const headers = { 'ngrok-skip-browser-warning': 'true' };
@@ -45,10 +48,14 @@ export default function CustomerOrderPage({ params }) {
                     fetch(`${API_URL}/api/menu-items/${cafe_slug}?categoryId=all`, { headers })
                 ]);
 
+                if (!active) return;
                 if (!tableRes.ok) {
                     setTableInvalid(true);
                     setLoading(false);
                     return;
+                }
+                if (!catRes.ok || !itemRes.ok) {
+                    throw new Error('Could not load menu items. Please try again.');
                 }
 
                 const [tableData, cats, menuItems] = await Promise.all([
@@ -56,19 +63,24 @@ export default function CustomerOrderPage({ params }) {
                     catRes.json(),
                     itemRes.json()
                 ]);
+                if (!active) return;
 
                 setTableInfo(tableData);
                 setCategories(Array.isArray(cats) ? cats : []);
                 setItems(Array.isArray(menuItems) ? menuItems : []);
-                if (Array.isArray(cats) && cats.length > 0) setActiveCategory(cats[0].id);
+                setMenuError('');
                 setLoading(false);
             } catch (err) {
                 console.error('Failed to load menu', err);
-                setLoading(false);
+                if (active) {
+                    setMenuError(err.message || 'Unable to load menu right now.');
+                    setLoading(false);
+                }
             }
         };
         if (cafe_slug && table_id) fetchMenu();
-    }, [cafe_slug, table_id]);
+        return () => { active = false; };
+    }, [cafe_slug, table_id, reloadTick]);
 
     // Cart Logic
     const handleAdd = (item) => {
@@ -168,14 +180,28 @@ export default function CustomerOrderPage({ params }) {
                 </div>
                 <h1 className="text-3xl font-bold text-dark mb-2">Order Confirmed!</h1>
                 <p className="text-dark/60 mb-8 max-w-[280px]">Your food is being prepared with love.</p>
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-wood/5 w-full max-w-xs space-y-1">
-                    <p className="font-bold text-wood text-lg">Table {displayTable}</p>
-                    {placedOrder?.id && (
-                        <p className="text-xs font-mono text-dark/60">Order #{placedOrder.id.slice(0, 8).toUpperCase()}</p>
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-wood/5 w-full max-w-xs space-y-2 text-left">
+                    <div className="text-center space-y-1">
+                        <p className="font-bold text-wood text-lg">Table {displayTable}</p>
+                        {placedOrder?.id && (
+                            <p className="text-xs font-mono text-dark/60">Order #{placedOrder.id.slice(0, 8).toUpperCase()}</p>
+                        )}
+                        <p className="text-xs text-dark/40">{displayCafeName}</p>
+                    </div>
+                    {Array.isArray(placedOrder?.items) && placedOrder.items.length > 0 && (
+                        <ul className="border-t border-wood/10 pt-2 space-y-1 text-xs text-dark/75">
+                            {placedOrder.items.map((it, idx) => (
+                                <li key={`${it.itemId}-${idx}`} className="flex justify-between gap-2">
+                                    <span className="truncate">{it.quantity}× {it.name}</span>
+                                    <span className="font-medium shrink-0">₹{roundMoney(it.price * it.quantity)}</span>
+                                </li>
+                            ))}
+                        </ul>
                     )}
-                    <p className="text-xs text-dark/40">{displayCafeName}</p>
                     {typeof placedOrder?.totalAmount === 'number' && (
-                        <p className="text-sm font-bold text-dark pt-2">Total: ₹{placedOrder.totalAmount} (Pay at Counter)</p>
+                        <p className="text-sm font-bold text-dark pt-2 border-t border-wood/10 text-center">
+                            Total: ₹{placedOrder.totalAmount} (Pay at Counter)
+                        </p>
                     )}
                 </div>
                 <button
@@ -208,6 +234,15 @@ export default function CustomerOrderPage({ params }) {
 
             {/* Category Pills */}
             <div className="sticky top-[53px] z-10 bg-cream pt-2 pb-4 px-4 flex gap-3 overflow-x-auto scrollbar-hide mask-gradient-right">
+                <button
+                    onClick={() => setActiveCategory('all')}
+                    className={`whitespace-nowrap px-5 py-2 rounded-full text-sm font-bold transition-all transform active:scale-95 ${activeCategory === 'all'
+                        ? 'bg-wood text-cream shadow-md shadow-wood/20'
+                        : 'bg-white text-dark/60 border border-wood/5'
+                        }`}
+                >
+                    All
+                </button>
                 {categories.map(cat => (
                     <button
                         key={cat.id}
@@ -221,6 +256,23 @@ export default function CustomerOrderPage({ params }) {
                     </button>
                 ))}
             </div>
+
+            {menuError && (
+                <div role="alert" className="mx-4 mb-4 p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center justify-between gap-3">
+                    <span>{menuError}</span>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setLoading(true);
+                            setMenuError('');
+                            setReloadTick((t) => t + 1);
+                        }}
+                        className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold shrink-0"
+                    >
+                        Retry
+                    </button>
+                </div>
+            )}
 
             {/* Menu List */}
             <div className="px-4 pt-2">

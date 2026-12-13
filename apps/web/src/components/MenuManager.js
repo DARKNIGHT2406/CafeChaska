@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertCircle, Trash2 } from 'lucide-react';
+import { AlertCircle, Trash2, UtensilsCrossed } from 'lucide-react';
 import ItemModal from '@/components/ItemModal';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -417,10 +417,13 @@ export default function MenuManager({ cafeSlug }) {
 function ManagerItemCard({ item, onEdit, onDelete }) {
     const [isExpanded, setIsExpanded] = useState(false);
     const [currentImageIndex, setCurrentImageIndex] = useState(0);
+    const [brokenSrcs, setBrokenSrcs] = useState({});
 
-    const images = item.images && item.images.length > 0
+    const rawImages = item.images && item.images.length > 0
         ? item.images
-        : [item.imageUrl || 'https://placehold.co/400x300?text=No+Image'];
+        : (item.imageUrl ? [item.imageUrl] : []);
+    const images = rawImages.filter((src) => src && !brokenSrcs[src]);
+    const activeSrc = images[currentImageIndex % Math.max(1, images.length)] || '';
 
     useEffect(() => {
         if (images.length <= 1) return;
@@ -439,19 +442,29 @@ function ManagerItemCard({ item, onEdit, onDelete }) {
             animate={{ opacity: 1, y: 0 }}
         >
             {/* Image Carousel */}
-            <div className="relative h-48 bg-gray-100 overflow-hidden">
-                <AnimatePresence mode='wait'>
-                    <motion.img
-                        key={currentImageIndex}
-                        src={images[currentImageIndex]}
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        transition={{ duration: 0.5 }}
-                        className="w-full h-full object-cover"
-                        onError={(e) => { e.target.src = 'https://placehold.co/400?text=Error'; }}
-                    />
-                </AnimatePresence>
+            <div className="relative h-48 bg-cream/60 overflow-hidden flex items-center justify-center">
+                {activeSrc ? (
+                    <AnimatePresence mode='wait'>
+                        <motion.img
+                            key={activeSrc}
+                            src={activeSrc}
+                            alt={item.name}
+                            loading="lazy"
+                            decoding="async"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.5 }}
+                            className="w-full h-full object-cover"
+                            onError={() => setBrokenSrcs((prev) => ({ ...prev, [activeSrc]: true }))}
+                        />
+                    </AnimatePresence>
+                ) : (
+                    <div className="flex flex-col items-center justify-center text-wood/40 gap-1.5">
+                        <UtensilsCrossed size={28} />
+                        <span className="text-xs font-medium">{item.name}</span>
+                    </div>
+                )}
 
                 {/* Dots */}
                 {images.length > 1 && (
@@ -459,18 +472,19 @@ function ManagerItemCard({ item, onEdit, onDelete }) {
                         {images.map((_, i) => (
                             <div
                                 key={i}
-                                className={`w-1.5 h-1.5 rounded-full transition-colors ${i === currentImageIndex ? 'bg-white' : 'bg-white/50'}`}
+                                className={`w-1.5 h-1.5 rounded-full transition-colors ${i === currentImageIndex % images.length ? 'bg-white' : 'bg-white/50'}`}
                             />
                         ))}
                     </div>
                 )}
 
-                {/* Veg/Non-Veg Indicator */}
-                <div className="absolute top-3 right-3 bg-white/90 backdrop-blur rounded p-1 shadow-sm">
-                    <div className={`w-3 h-3 border-2 ${item.isVeg !== false ? 'border-green-600' : 'border-red-600'} flex items-center justify-center`}>
-                        <div className={`w-1.5 h-1.5 rounded-full ${item.isVeg !== false ? 'bg-green-600' : 'bg-red-600'}`}></div>
+                {typeof item.isVeg === 'boolean' && (
+                    <div className="absolute top-3 right-3 bg-white/90 backdrop-blur rounded p-1 shadow-sm">
+                        <div className={`w-3 h-3 border-2 ${item.isVeg ? 'border-green-600' : 'border-red-600'} flex items-center justify-center`}>
+                            <div className={`w-1.5 h-1.5 rounded-full ${item.isVeg ? 'bg-green-600' : 'bg-red-600'}`}></div>
+                        </div>
                     </div>
-                </div>
+                )}
             </div>
 
             {/* Content */}

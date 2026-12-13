@@ -139,7 +139,7 @@ function buildTrendSeries(validOrders, bounds) {
 export async function GET(request, context) {
     try {
         const { cafeId } = await context.params;
-        const auth = requireCafeAdmin(request, cafeId);
+        const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
 
         const { searchParams } = new URL(request.url);

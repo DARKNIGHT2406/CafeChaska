@@ -25,13 +25,13 @@ export async function POST(request) {
     try {
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== 'object' || typeof body.type !== 'string') {
-            const auth = requireCafeAdmin(request);
+            const auth = await requireCafeAdmin(request);
             if (auth.errorResponse) return auth.errorResponse;
             return NextResponse.json({ message: 'Invalid upload request payload' }, { status: 400 });
         }
 
         if (body.type !== 'blob.upload-completed') {
-            const auth = requireCafeAdmin(request);
+            const auth = await requireCafeAdmin(request);
             if (auth.errorResponse) return auth.errorResponse;
             adminAuth = auth;
 

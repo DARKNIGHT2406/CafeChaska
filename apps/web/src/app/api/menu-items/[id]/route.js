@@ -37,7 +37,7 @@ export async function GET(request, context) {
 // PUT /api/menu-items/:id (Protected)
 export async function PUT(request, context) {
     try {
-        const auth = requireCafeAdmin(request);
+        const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;
@@ -133,7 +133,7 @@ export async function PUT(request, context) {
 // DELETE /api/menu-items/:id (Protected)
 export async function DELETE(request, context) {
     try {
-        const auth = requireCafeAdmin(request);
+        const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;

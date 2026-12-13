@@ -46,6 +46,7 @@ export default function CustomerOrderPage({ params }) {
     const [utrError, setUtrError] = useState('');
     const [copiedUpi, setCopiedUpi] = useState(false);
     const [refreshingOrder, setRefreshingOrder] = useState(false);
+    const [nowMs, setNowMs] = useState(() => Date.now());
     const [orderError, setOrderError] = useState('');
     const [menuError, setMenuError] = useState('');
     const [reloadTick, setReloadTick] = useState(0);
@@ -214,6 +215,24 @@ export default function CustomerOrderPage({ params }) {
 
         return () => clearInterval(interval);
     }, [orderStatus, placedOrder, paymentToken, fetchPublicOrder]);
+
+    // 1-second countdown timer while awaiting online UPI payment or late UTR
+    useEffect(() => {
+        if (
+            orderStatus !== 'success' ||
+            !placedOrder?.expiresAt ||
+            placedOrder.paymentMethod !== 'upi' ||
+            !['pending', 'expired'].includes(placedOrder.paymentStatus)
+        ) {
+            return;
+        }
+
+        const timer = setInterval(() => {
+            setNowMs(Date.now());
+        }, 1000);
+
+        return () => clearInterval(timer);
+    }, [orderStatus, placedOrder]);
 
     // Cart Logic
     const handleAdd = (item) => {
@@ -385,10 +404,16 @@ export default function CustomerOrderPage({ params }) {
     if (orderStatus === 'success' && placedOrder) {
         const isUpi = placedOrder.paymentMethod === 'upi';
         const pStatus = placedOrder.paymentStatus || 'pending';
-        const isClosed = placedOrder.status === 'cancelled' || ['rejected', 'expired'].includes(pStatus);
+        const expiresAtMs = placedOrder.expiresAt ? new Date(placedOrder.expiresAt).getTime() : null;
+        const remainingSec = expiresAtMs ? Math.max(0, Math.floor((expiresAtMs - nowMs) / 1000)) : null;
+        const timerMins = remainingSec !== null ? String(Math.floor(remainingSec / 60)).padStart(2, '0') : null;
+        const timerSecs = remainingSec !== null ? String(remainingSec % 60).padStart(2, '0') : null;
+        const isRejectedOrCancelled = pStatus === 'rejected' || (placedOrder.status === 'cancelled' && pStatus !== 'expired');
+        const isExpired = isUpi && !isRejectedOrCancelled && (pStatus === 'expired' || (pStatus === 'pending' && remainingSec === 0));
         const isPaid = pStatus === 'paid';
-        const isClaimed = isUpi && pStatus === 'claimed' && !isClosed;
-        const isAwaitingPay = isUpi && pStatus === 'pending' && !isClosed;
+        const isClaimed = isUpi && pStatus === 'claimed' && !isRejectedOrCancelled;
+        const isAwaitingPay = isUpi && pStatus === 'pending' && !isRejectedOrCancelled && !isExpired;
+        const allowUtrEntry = isAwaitingPay || isExpired;
 
         return (
             <div className="flex flex-col items-center justify-center min-h-screen bg-cream px-4 py-8 text-center animate-in fade-in zoom-in duration-300">
@@ -418,6 +443,23 @@ export default function CustomerOrderPage({ params }) {
                                     Pay ₹{placedOrder.totalAmount} and enter your 12-digit UTR below so staff can confirm your order.
                                 </p>
                             </div>
+
+                            {remainingSec !== null && (
+                                <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 text-left space-y-1">
+                                    <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <Clock size={14} className="text-amber-600" />
+                                            Payment timer
+                                        </span>
+                                        <span className="font-mono text-sm bg-white px-2 py-0.5 rounded border border-amber-300">
+                                            {timerMins}:{timerSecs}
+                                        </span>
+                                    </div>
+                                    <p className="text-[11px] text-amber-900/85 leading-snug">
+                                        Submit your 12-digit UTR before time runs out. If you paid just after expiry, you can still submit a late UTR for staff approval.
+                                    </p>
+                                </div>
+                            )}
 
                             {upiPayload ? (
                                 <div className="bg-cream/60 border border-wood/15 rounded-2xl p-4 space-y-3">
@@ -466,35 +508,63 @@ export default function CustomerOrderPage({ params }) {
                                     UPI payment details are temporarily unavailable. Please check with cafe staff.
                                 </p>
                             )}
-
-                            <form onSubmit={handleSubmitUtr} className="space-y-2.5 text-left pt-1">
-                                <label htmlFor="utr-input" className="block text-xs font-bold text-dark/80">
-                                    Already paid? Enter 12-digit UTR / Ref Number
-                                </label>
-                                <input
-                                    id="utr-input"
-                                    type="text"
-                                    inputMode="numeric"
-                                    maxLength={12}
-                                    value={utrInput}
-                                    disabled={utrSubmitting}
-                                    onChange={(e) => setUtrInput(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                                    placeholder="e.g. 412345678901"
-                                    className="w-full px-3.5 py-2.5 rounded-xl border border-wood/25 focus:border-wood focus:outline-none text-dark font-mono text-sm bg-cream/20"
-                                    required
-                                />
-                                {utrError && (
-                                    <p className="text-xs text-red-600 bg-red-50 px-3 py-2 rounded-lg">{utrError}</p>
-                                )}
-                                <button
-                                    type="submit"
-                                    disabled={utrSubmitting || utrInput.length !== 12}
-                                    className="w-full bg-dark text-white py-3 rounded-xl font-bold text-sm hover:bg-wood transition-colors disabled:opacity-50"
-                                >
-                                    {utrSubmitting ? 'Submitting UTR...' : 'I have paid • Submit UTR'}
-                                </button>
-                            </form>
                         </>
+                    )}
+
+                    {isExpired && (
+                        <>
+                            <div className="w-14 h-14 mx-auto rounded-full bg-amber-50 flex items-center justify-center text-amber-600">
+                                <ShieldAlert size={28} />
+                            </div>
+                            <div>
+                                <h1 className="text-2xl font-bold text-dark">Payment window expired</h1>
+                                <p className="text-xs text-dark/70 mt-1">
+                                    Time ran out before we received your UTR.
+                                </p>
+                            </div>
+                            <div className="bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 text-left text-xs text-amber-900 space-y-1">
+                                <p className="font-bold">Already sent ₹{placedOrder.totalAmount}?</p>
+                                <p>
+                                    Submit your 12-digit UTR below so cafe staff can verify it and approve or reject your order. If you have not paid yet, start a new order instead.
+                                </p>
+                            </div>
+                        </>
+                    )}
+
+                    {allowUtrEntry && (
+                        <form onSubmit={handleSubmitUtr} className="space-y-2.5 text-left pt-1">
+                            <label htmlFor="utr-input" className="block text-xs font-bold text-dark/80">
+                                {isExpired
+                                    ? 'Paid already? Enter late 12-digit UTR for verification'
+                                    : 'Already paid? Enter 12-digit UTR / Ref Number'}
+                            </label>
+                            <input
+                                id="utr-input"
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={12}
+                                value={utrInput}
+                                disabled={utrSubmitting}
+                                onChange={(e) => setUtrInput(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                                placeholder="e.g. 412345678901"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-wood/25 focus:border-wood focus:outline-none text-dark font-mono text-sm bg-cream/20"
+                                required
+                            />
+                            {utrError && (
+                                <p className="text-xs text-red-600 bg-red-50 px-3 py-2 rounded-lg">{utrError}</p>
+                            )}
+                            <button
+                                type="submit"
+                                disabled={utrSubmitting || utrInput.length !== 12}
+                                className="w-full bg-dark text-white py-3 rounded-xl font-bold text-sm hover:bg-wood transition-colors disabled:opacity-50"
+                            >
+                                {utrSubmitting
+                                    ? 'Submitting UTR...'
+                                    : isExpired
+                                        ? 'Submit Late UTR'
+                                        : 'I have paid • Submit UTR'}
+                            </button>
+                        </form>
                     )}
 
                     {isClaimed && (
@@ -534,7 +604,7 @@ export default function CustomerOrderPage({ params }) {
                         </>
                     )}
 
-                    {isClosed && (
+                    {isRejectedOrCancelled && (
                         <>
                             <div className="w-16 h-16 mx-auto rounded-full bg-red-50 flex items-center justify-center text-red-600">
                                 <ShieldAlert size={32} />
@@ -543,9 +613,7 @@ export default function CustomerOrderPage({ params }) {
                                 <h1 className="text-2xl font-bold text-dark">
                                     {pStatus === 'rejected'
                                         ? 'Payment verification rejected'
-                                        : pStatus === 'expired'
-                                            ? 'Payment window expired'
-                                            : 'Order cancelled'}
+                                        : 'Order cancelled'}
                                 </h1>
                                 <p className="text-sm text-dark/60 mt-1">
                                     {pStatus === 'rejected'
@@ -583,7 +651,15 @@ export default function CustomerOrderPage({ params }) {
                         </div>
                     </div>
 
-                    {(!isAwaitingPay && !isClaimed) || isClosed ? (
+                    {isExpired ? (
+                        <button
+                            type="button"
+                            onClick={clearSavedOrder}
+                            className="w-full bg-cream text-wood border border-wood/25 px-6 py-3 rounded-xl font-bold text-sm hover:bg-cream/80 transition-colors"
+                        >
+                            Start New Order (Not Paid Yet)
+                        </button>
+                    ) : (!isAwaitingPay && !isClaimed) || isRejectedOrCancelled ? (
                         <button
                             type="button"
                             onClick={clearSavedOrder}

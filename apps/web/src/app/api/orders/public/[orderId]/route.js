@@ -47,7 +47,7 @@ export async function GET(request, context) {
         const mapped = mapOrder(orderRow);
         let upiPayload = null;
 
-        if (mapped.paymentMethod === 'upi' && ['pending', 'rejected'].includes(mapped.paymentStatus) && mapped.status !== 'cancelled') {
+        if (mapped.paymentMethod === 'upi' && mapped.paymentStatus === 'pending' && mapped.status !== 'cancelled') {
             const cafeRows = await sql`
                 SELECT name, upi_id, upi_payee_name
                 FROM cafes

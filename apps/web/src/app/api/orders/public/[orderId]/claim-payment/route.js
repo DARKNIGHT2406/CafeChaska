@@ -59,14 +59,22 @@ export async function POST(request, context) {
         if (orderRow.payment_status === 'paid') {
             return NextResponse.json({ message: 'Payment has already been verified for this order' }, { status: 409 });
         }
-        if (orderRow.payment_status === 'expired' || orderRow.status === 'cancelled') {
-            return NextResponse.json({ message: 'This order has expired or been cancelled. Please place a new order.' }, { status: 409 });
-        }
         if (orderRow.payment_status === 'claimed') {
             return NextResponse.json(
                 { message: 'A UTR has already been submitted and is waiting for staff verification' },
                 { status: 409 }
             );
+        }
+        if (orderRow.payment_status === 'rejected') {
+            return NextResponse.json(
+                { message: 'Payment verification was rejected for this order. Please start a new order.' },
+                { status: 409 }
+            );
+        }
+
+        const wasExpired = orderRow.payment_status === 'expired';
+        if (orderRow.status === 'cancelled' && !wasExpired) {
+            return NextResponse.json({ message: 'This order has been cancelled. Please place a new order.' }, { status: 409 });
         }
 
         const utr = normalizeUtr(body.utr);
@@ -102,13 +110,14 @@ export async function POST(request, context) {
             SET
                 payment_utr = ${utr},
                 payment_status = 'claimed',
+                status = CASE WHEN payment_status = 'expired' THEN 'pending' ELSE status END,
                 payment_claimed_at = COALESCE(payment_claimed_at, NOW()),
                 updated_at = NOW()
             WHERE id = ${orderId}
               AND cafe_id = ${orderRow.cafe_id}
               AND payment_method = 'upi'
-              AND payment_status IN ('pending', 'rejected')
-              AND status <> 'cancelled'
+              AND payment_status IN ('pending', 'expired')
+              AND (status <> 'cancelled' OR payment_status = 'expired')
             RETURNING *
         `;
 
@@ -119,10 +128,10 @@ export async function POST(request, context) {
         await recordPaymentAudit(sql, {
             cafeSlug: orderRow.cafe_id,
             orderId,
-            action: 'utr_claimed',
+            action: wasExpired ? 'late_utr_claimed' : 'utr_claimed',
             actor: 'customer',
             ip: getClientIp(request),
-            details: `utr=${utr}`,
+            details: wasExpired ? `utr=${utr};late=true` : `utr=${utr}`,
         });
 
         return NextResponse.json({ order: mapOrder(updatedRows[0]) });

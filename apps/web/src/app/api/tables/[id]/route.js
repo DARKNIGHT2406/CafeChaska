@@ -34,7 +34,7 @@ function resolveFrontendUrl(request) {
 export async function GET(request, context) {
     try {
         const { id: cafeId } = await context.params;
-        const auth = requireCafeAdmin(request, cafeId);
+        const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
 
         await ensureSchema();
@@ -55,7 +55,7 @@ export async function GET(request, context) {
 export async function POST(request, context) {
     try {
         const { id: cafeId } = await context.params;
-        const auth = requireCafeAdmin(request, cafeId);
+        const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
 
         const targetCafeId = auth.cafe.slug;
@@ -97,7 +97,7 @@ export async function POST(request, context) {
 // DELETE /api/tables/:id (Protected)
 export async function DELETE(request, context) {
     try {
-        const auth = requireCafeAdmin(request);
+        const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;

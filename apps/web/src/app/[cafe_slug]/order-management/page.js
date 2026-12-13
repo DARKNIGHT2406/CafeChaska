@@ -518,8 +518,17 @@ export default function OrderManagementPage({ params }) {
                                                 <span>
                                                     UTR:{' '}
                                                     {order.paymentUtr ? (
-                                                        <span className="font-mono font-bold text-dark bg-white px-2 py-0.5 rounded border border-indigo-200">
-                                                            {order.paymentUtr}
+                                                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                                                            <span className="font-mono font-bold text-dark bg-white px-2 py-0.5 rounded border border-indigo-200">
+                                                                {order.paymentUtr}
+                                                            </span>
+                                                            {order.expiresAt &&
+                                                                order.paymentClaimedAt &&
+                                                                new Date(order.paymentClaimedAt).getTime() > new Date(order.expiresAt).getTime() && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-semibold text-[10px] uppercase">
+                                                                        Late UTR
+                                                                    </span>
+                                                                )}
                                                         </span>
                                                     ) : (
                                                         <span className="text-dark/50 italic">Not submitted yet</span>

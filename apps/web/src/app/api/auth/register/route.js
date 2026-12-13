@@ -54,17 +54,16 @@ export async function POST(request) {
             return NextResponse.json({ message: 'Cafe already exists' }, { status: 400 });
         }
 
-        const hashed = await bcrypt.hash(String(password), 10);
+        const hashed = await bcrypt.hash(String(password), 12);
         const id = crypto.randomUUID();
 
         await sql`
-            INSERT INTO cafes (id, slug, name, password, theme)
-            VALUES (${id}, ${trimmedSlug}, ${displayName}, ${hashed}, 'japandi')
+            INSERT INTO cafes (id, slug, name, password, theme, token_version)
+            VALUES (${id}, ${trimmedSlug}, ${displayName}, ${hashed}, 'japandi', 1)
         `;
 
-        const token = signCafeToken({ id, slug: trimmedSlug });
+        const token = signCafeToken({ id, slug: trimmedSlug, tokenVersion: 1 });
         const response = NextResponse.json({
-            token,
             cafe: { id, slug: trimmedSlug, name: displayName, theme: 'japandi' },
         }, { status: 201 });
         return attachAuthCookie(response, token, request);

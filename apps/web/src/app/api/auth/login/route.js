@@ -21,18 +21,20 @@ export async function POST(request) {
             (await enforcePersistentRateLimit(sql, request, {
                 keyPrefix: 'login-cafe',
                 identifier: trimmedCafeId,
+                includeIp: false,
                 maxRequests: 15,
                 windowMs: 15 * 60_000,
             })) ||
             (await enforcePersistentRateLimit(sql, request, {
                 keyPrefix: 'login-ip',
+                includeIp: true,
                 maxRequests: 40,
                 windowMs: 15 * 60_000,
             }));
         if (limited) return limited;
 
         const rows = await sql`
-            SELECT id, slug, name, password, theme
+            SELECT id, slug, name, password, theme, COALESCE(token_version, 1) AS token_version
             FROM cafes
             WHERE slug = ${trimmedCafeId}
             LIMIT 1
@@ -51,11 +53,11 @@ export async function POST(request) {
         await clearPersistentRateLimit(sql, request, {
             keyPrefix: 'login-cafe',
             identifier: trimmedCafeId,
+            includeIp: false,
         });
 
         const token = signCafeToken(cafe);
         const response = NextResponse.json({
-            token,
             cafe: {
                 id: cafe.id,
                 slug: cafe.slug,

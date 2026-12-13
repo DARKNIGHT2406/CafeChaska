@@ -4,20 +4,25 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { mapCafeProfile } from '@/lib/cafeSettings';
 import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import {
+    checkPersistentRateLimit,
     clearPersistentRateLimit,
-    enforcePersistentRateLimit,
     getClientIp,
+    incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { buildUpiPaymentPayload, validateUpiConfig } from '@/lib/upi';
 import { recordUpiSettingsAudit } from '@/lib/paymentAudit';
 
 export const runtime = 'nodejs';
 
+const MAX_CAFE_UPI_FAILS = 5;
+const MAX_IP_UPI_FAILS = 15;
+const UPI_FAIL_WINDOW_MS = 15 * 60_000;
+
 export async function PATCH(request) {
     const originErr = verifySameOrigin(request);
     if (originErr) return originErr;
 
-    const auth = requireCafeAdmin(request);
+    const auth = await requireCafeAdmin(request);
     if (auth.errorResponse) return auth.errorResponse;
 
     const cafeSlug = auth.cafe.slug;
@@ -32,6 +37,26 @@ export async function PATCH(request) {
             return NextResponse.json({ message: 'Forbidden: cross-cafe access denied' }, { status: 403 });
         }
 
+        const cafeLimitOpts = {
+            keyPrefix: 'upi-fail-cafe',
+            identifier: cafeSlug,
+            includeIp: false,
+            maxRequests: MAX_CAFE_UPI_FAILS,
+            windowMs: UPI_FAIL_WINDOW_MS,
+        };
+        const ipLimitOpts = {
+            keyPrefix: 'upi-fail-ip',
+            identifier: '',
+            includeIp: true,
+            maxRequests: MAX_IP_UPI_FAILS,
+            windowMs: UPI_FAIL_WINDOW_MS,
+        };
+
+        const limitErr =
+            (await checkPersistentRateLimit(sql, request, cafeLimitOpts)) ||
+            (await checkPersistentRateLimit(sql, request, ipLimitOpts));
+        if (limitErr) return limitErr;
+
         const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
         if (!currentPassword) {
             return NextResponse.json(
@@ -39,14 +64,6 @@ export async function PATCH(request) {
                 { status: 400 }
             );
         }
-
-        const limitErr = await enforcePersistentRateLimit(sql, request, {
-            keyPrefix: 'upi-settings-fail',
-            identifier: cafeSlug,
-            maxRequests: 8,
-            windowMs: 15 * 60_000,
-        });
-        if (limitErr) return limitErr;
 
         const rows = await sql`
             SELECT id, slug, name, theme, password, upi_id, upi_payee_name, created_at
@@ -76,23 +93,27 @@ export async function PATCH(request) {
 
         const passwordMatch = await bcrypt.compare(currentPassword, existing.password);
         if (!passwordMatch) {
-            await recordUpiSettingsAudit(sql, {
-                cafeSlug,
-                oldUpiId: existing.upi_id,
-                newUpiId: validation.upiId,
-                oldPayeeName: existing.upi_payee_name,
-                newPayeeName: validation.payeeName,
-                ip,
-                success: false,
-                reason: 'wrong_password',
-            });
+            await Promise.all([
+                incrementPersistentRateLimit(sql, request, cafeLimitOpts),
+                incrementPersistentRateLimit(sql, request, ipLimitOpts),
+                recordUpiSettingsAudit(sql, {
+                    cafeSlug,
+                    oldUpiId: existing.upi_id,
+                    newUpiId: validation.upiId,
+                    oldPayeeName: existing.upi_payee_name,
+                    newPayeeName: validation.payeeName,
+                    ip,
+                    success: false,
+                    reason: 'wrong_password',
+                }),
+            ]);
             return NextResponse.json({ message: 'Current password is incorrect' }, { status: 401 });
         }
 
-        await clearPersistentRateLimit(sql, request, {
-            keyPrefix: 'upi-settings-fail',
-            identifier: cafeSlug,
-        });
+        await Promise.all([
+            clearPersistentRateLimit(sql, request, cafeLimitOpts),
+            clearPersistentRateLimit(sql, request, ipLimitOpts),
+        ]);
 
         const nextUpiId = validation.upiId || null;
         const nextPayeeName = nextUpiId ? validation.payeeName : null;

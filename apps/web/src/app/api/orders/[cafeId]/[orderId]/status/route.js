@@ -25,7 +25,7 @@ export async function PATCH(request, context) {
         if (originErr) return originErr;
 
         const { cafeId, orderId } = await context.params;
-        const auth = requireCafeAdmin(request, cafeId);
+        const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
 
         const body = await request.json().catch(() => ({}));

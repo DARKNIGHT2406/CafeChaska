@@ -25,11 +25,13 @@ export async function ensureSchema() {
                 theme TEXT DEFAULT 'japandi',
                 upi_id TEXT DEFAULT '',
                 upi_payee_name TEXT DEFAULT '',
+                token_version INTEGER NOT NULL DEFAULT 1,
                 created_at TIMESTAMPTZ DEFAULT NOW()
             )
         `;
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS upi_id TEXT DEFAULT ''`;
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS upi_payee_name TEXT DEFAULT ''`;
+        await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1`;
 
         await sql`
             CREATE TABLE IF NOT EXISTS categories (
@@ -146,6 +148,18 @@ export async function ensureSchema() {
             )
         `;
         await sql`CREATE INDEX IF NOT EXISTS idx_payment_audit_cafe_created ON payment_audit_logs (cafe_slug, created_at DESC)`;
+
+        await sql`
+            CREATE TABLE IF NOT EXISTS password_audit_logs (
+                id TEXT PRIMARY KEY,
+                cafe_slug TEXT NOT NULL,
+                ip TEXT NOT NULL,
+                success BOOLEAN NOT NULL,
+                reason TEXT DEFAULT '',
+                created_at TIMESTAMPTZ DEFAULT NOW()
+            )
+        `;
+        await sql`CREATE INDEX IF NOT EXISTS idx_password_audit_cafe_created ON password_audit_logs (cafe_slug, created_at DESC)`;
     })().catch((err) => {
         _schemaPromise = null;
         throw err;

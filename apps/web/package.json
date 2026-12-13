@@ -15,7 +15,7 @@
     "framer-motion": "^12.34.0",
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.563.0",
-    "next": "16.1.6",
+    "next": "^16.5.1",
     "qrcode": "^1.5.4",
     "react": "19.2.3",
     "react-dom": "19.2.3"
@@ -23,7 +23,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "eslint": "^9",
-    "eslint-config-next": "16.1.6",
+    "eslint-config-next": "^16.5.1",
     "tailwindcss": "^4"
   }
 }

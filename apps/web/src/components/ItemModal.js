@@ -1,44 +1,35 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 
-export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug, onSave }) {
-    const [formData, setFormData] = useState({
+function buildInitialFormData(item) {
+    if (item) {
+        return {
+            name: item.name || '',
+            price: item.price ?? '',
+            description: item.description || '',
+            ingredients: item.ingredients?.join(', ') || '',
+            imageUrl: item.imageUrl || '',
+            images: Array.isArray(item.images) ? item.images : [],
+            videoUrl: item.videoUrl || ''
+        };
+    }
+    return {
         name: '',
         price: '',
         description: '',
         ingredients: '',
-        imageUrl: '', // Cover Image
-        images: [],   // Gallery
-        videoUrl: ''  // Video
-    });
-    const [uploading, setUploading] = useState(false);
+        imageUrl: '',
+        images: [],
+        videoUrl: ''
+    };
+}
 
-    useEffect(() => {
-        if (item) {
-            setFormData({
-                name: item.name,
-                price: item.price,
-                description: item.description,
-                ingredients: item.ingredients?.join(', ') || '',
-                imageUrl: item.imageUrl || '',
-                images: item.images || [],
-                videoUrl: item.videoUrl || ''
-            });
-        } else {
-            setFormData({
-                name: '',
-                price: '',
-                description: '',
-                ingredients: '',
-                imageUrl: '',
-                images: [],
-                videoUrl: ''
-            });
-        }
-    }, [item, isOpen]);
+export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug, onSave }) {
+    const [formData, setFormData] = useState(() => buildInitialFormData(item));
+    const [uploading, setUploading] = useState(false);
 
     if (!isOpen) return null;
 

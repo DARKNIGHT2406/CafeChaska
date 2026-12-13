@@ -397,6 +397,7 @@ export default function MenuManager({ cafeSlug }) {
             )}
 
             <ItemModal
+                key={`${editingItem?.id || 'new'}-${isModalOpen ? 'open' : 'closed'}`}
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
                 item={editingItem}

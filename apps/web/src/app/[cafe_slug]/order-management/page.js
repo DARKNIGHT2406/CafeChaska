@@ -136,7 +136,37 @@ export default function OrderManagementPage({ params }) {
             return;
         }
 
-        fetchOrders();
+        let active = true;
+        const loadInitialOrders = async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/orders/${cafe_slug}`, {
+                    headers: getAuthHeaders(),
+                    credentials: 'include',
+                });
+                if (!active) return;
+                if (res.status === 401 || res.status === 403) {
+                    router.push('/login');
+                    return;
+                }
+                if (!res.ok) {
+                    throw new Error('Failed to load orders');
+                }
+                const data = await res.json();
+                if (!active) return;
+                const list = Array.isArray(data) ? data : [];
+                for (const o of list) {
+                    if (o?.id) chimedOrderIdsRef.current.add(o.id);
+                }
+                initialLoadDoneRef.current = true;
+                setOrders(list);
+                setError('');
+            } catch (err) {
+                if (active) setError(err.message || 'Unable to load orders');
+            } finally {
+                if (active) setLoading(false);
+            }
+        };
+        loadInitialOrders();
 
         let eventSource = null;
         try {
@@ -172,11 +202,12 @@ export default function OrderManagementPage({ params }) {
                 setStreamConnected(false);
             };
         } catch {
-            setStreamConnected(false);
+            // Keep streamConnected false when EventSource is unavailable
         }
 
         const fallbackPoll = setInterval(fetchOrders, 15000);
         return () => {
+            active = false;
             if (eventSource) eventSource.close();
             clearInterval(fallbackPoll);
         };

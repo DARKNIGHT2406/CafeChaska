@@ -36,12 +36,32 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
 
     useEffect(() => {
         if (initialCafe && initialCafe.slug === cafeSlug) {
-            setCafe(initialCafe);
-            setLoading(false);
             return;
         }
-        refreshCafe();
-    }, [cafeSlug, initialCafe, refreshCafe]);
+        if (!cafeSlug || getAuthenticatedCafeSlug() !== cafeSlug) {
+            return;
+        }
+        let active = true;
+        const load = async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/cafe/settings`, {
+                    headers: getAuthHeaders(),
+                    credentials: 'include',
+                });
+                if (!res.ok || !active) return;
+                const data = await res.json();
+                if (active && data?.cafe) {
+                    setCafe(data.cafe);
+                }
+            } catch {
+                // Keep fallback cafe state on transient errors
+            } finally {
+                if (active) setLoading(false);
+            }
+        };
+        load();
+        return () => { active = false; };
+    }, [cafeSlug, initialCafe]);
 
     useEffect(() => {
         const displayName = cafe?.name || cafeSlug;

@@ -92,9 +92,35 @@ export default function Dashboard({ params }) {
             router.push('/login');
             return;
         }
-        setLoading(true);
-        fetchDashboard(range);
-    }, [cafe_slug, range, fetchDashboard, router]);
+        let active = true;
+        const load = async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/dashboard/${cafe_slug}?range=${range}`, {
+                    headers: getAuthHeaders(),
+                    credentials: 'include',
+                });
+                if (!active) return;
+                if (res.status === 401 || res.status === 403) {
+                    router.push('/login');
+                    return;
+                }
+                if (!res.ok) {
+                    throw new Error('Failed to load dashboard metrics');
+                }
+                const json = await res.json();
+                if (active && json?.cafeId === cafe_slug) {
+                    setData(json);
+                    setError('');
+                }
+            } catch (err) {
+                if (active) setError(err.message || 'Unable to load dashboard metrics');
+            } finally {
+                if (active) setLoading(false);
+            }
+        };
+        load();
+        return () => { active = false; };
+    }, [cafe_slug, range, router]);
 
     useEffect(() => {
         if (getAuthenticatedCafeSlug() !== cafe_slug) return;
@@ -119,7 +145,7 @@ export default function Dashboard({ params }) {
             });
             eventSource.onerror = () => setStreamConnected(false);
         } catch {
-            setStreamConnected(false);
+            // Leave streamConnected as false when EventSource fails
         }
 
         const interval = setInterval(() => fetchDashboard(range), 15000);
@@ -191,7 +217,10 @@ export default function Dashboard({ params }) {
                         return (
                             <button
                                 key={item.id}
-                                onClick={() => setRange(item.id)}
+                                onClick={() => {
+                                    setLoading(true);
+                                    setRange(item.id);
+                                }}
                                 className={`px-3.5 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all ${active
                                     ? 'bg-wood text-cream shadow-sm'
                                     : 'text-dark/65 hover:text-wood hover:bg-cream/60'

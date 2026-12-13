@@ -55,8 +55,11 @@ async function main() {
         if (!matchesDefault) continue;
 
         const newPassword = crypto.randomBytes(12).toString('base64url');
-        if (!dryRun) {
+        if (dryRun) {
+            console.log(`[DRY RUN] Would reset ${cafe.slug} (${cafe.name || cafe.slug})`);
+        } else {
             const hashed = await bcrypt.hash(newPassword, 10);
+            console.log(`Resetting ${cafe.slug} -> ${newPassword}`);
             await sql`
                 UPDATE cafes
                 SET password = ${hashed}

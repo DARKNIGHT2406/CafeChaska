@@ -1,8 +1,34 @@
 'use client';
 
 import { useState } from 'react';
+import { upload } from '@vercel/blob/client';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
+
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
+
+const EXT_BY_MIME = {
+    'image/jpeg': '.jpg',
+    'image/png': '.png',
+    'image/webp': '.webp',
+    'image/gif': '.gif',
+    'video/mp4': '.mp4',
+    'video/webm': '.webm',
+};
+
+function sanitizeUploadFilename(name, mimeType) {
+    const clean = (String(name || 'upload')
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .slice(0, 64)) || 'upload';
+    const ext = EXT_BY_MIME[mimeType];
+    if (ext && !/\.[a-z0-9]+$/i.test(clean)) {
+        return `${clean}${ext}`;
+    }
+    return clean;
+}
 
 function buildInitialFormData(item, fallbackCategoryId) {
     if (item) {
@@ -43,30 +69,46 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
     const handleFileUpload = async (file, type) => {
         if (!file) return;
 
+        const isVideo = type === 'video';
+        const allowed = isVideo ? ALLOWED_VIDEO_TYPES : ALLOWED_IMAGE_TYPES;
+        const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+        const mimeType = String(file.type || '').toLowerCase();
+
+        if (!allowed.has(mimeType)) {
+            setUploadError(
+                isVideo
+                    ? 'Unsupported video type. Allowed: MP4, WebM.'
+                    : 'Unsupported image type. Allowed: JPEG, PNG, WebP, GIF.'
+            );
+            return;
+        }
+        if (file.size <= 0) {
+            setUploadError('Selected file is empty.');
+            return;
+        }
+        if (file.size > maxBytes) {
+            const maxMb = Math.round(maxBytes / (1024 * 1024));
+            setUploadError(`File exceeds ${maxMb} MB limit.`);
+            return;
+        }
+
         setUploading(true);
         setUploadError('');
-        const data = new FormData();
-        data.append('file', file);
 
         try {
-            const res = await fetch(`${API_URL}/api/upload`, {
-                method: 'POST',
+            const pathname = `menu/${cafeSlug}/${sanitizeUploadFilename(file.name, mimeType)}`;
+            const result = await upload(pathname, file, {
+                access: 'public',
+                handleUploadUrl: `${API_URL}/api/upload`,
                 headers: getAuthHeaders(),
-                credentials: 'include',
-                body: data
+                clientPayload: JSON.stringify({ kind: isVideo ? 'video' : 'image' }),
+                multipart: isVideo && file.size > 4 * 1024 * 1024,
             });
 
-            if (!res.ok) {
-                const errData = await res.json().catch(() => ({}));
-                throw new Error(errData.message || 'Upload failed');
-            }
-
-            const result = await res.json();
-            if (result.url) {
+            if (result?.url) {
                 if (type === 'cover') {
                     setFormData(prev => ({ ...prev, imageUrl: result.url }));
                 } else if (type === 'gallery') {
-                    // Append to images array
                     setFormData(prev => ({ ...prev, images: [...prev.images, result.url] }));
                 } else if (type === 'video') {
                     setFormData(prev => ({ ...prev, videoUrl: result.url }));

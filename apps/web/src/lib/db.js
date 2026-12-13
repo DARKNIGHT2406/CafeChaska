@@ -85,6 +85,15 @@ export async function ensureSchema() {
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_created ON orders (cafe_id, created_at DESC)`;
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_status ON orders (cafe_id, status)`;
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_updated ON orders (cafe_id, updated_at DESC)`;
+
+        await sql`
+            CREATE TABLE IF NOT EXISTS rate_limits (
+                key TEXT PRIMARY KEY,
+                count INT NOT NULL,
+                reset_at TIMESTAMPTZ NOT NULL
+            )
+        `;
+        await sql`CREATE INDEX IF NOT EXISTS idx_rate_limits_reset ON rate_limits (reset_at)`;
     })().catch((err) => {
         _schemaPromise = null;
         throw err;

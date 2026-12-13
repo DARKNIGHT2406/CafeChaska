@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
-import { enforceRateLimit } from '@/lib/rateLimit';
+import { clearPersistentRateLimit, enforcePersistentRateLimit } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
@@ -14,13 +14,23 @@ export async function POST(request) {
         }
 
         const trimmedCafeId = String(cafeId).trim();
-        const limited =
-            enforceRateLimit(request, { keyPrefix: 'login-cafe', identifier: trimmedCafeId, maxRequests: 15, windowMs: 15 * 60_000 }) ||
-            enforceRateLimit(request, { keyPrefix: 'login-ip', maxRequests: 40, windowMs: 15 * 60_000 });
-        if (limited) return limited;
-
         await ensureSchema();
         const sql = getSql();
+
+        const limited =
+            (await enforcePersistentRateLimit(sql, request, {
+                keyPrefix: 'login-cafe',
+                identifier: trimmedCafeId,
+                maxRequests: 15,
+                windowMs: 15 * 60_000,
+            })) ||
+            (await enforcePersistentRateLimit(sql, request, {
+                keyPrefix: 'login-ip',
+                maxRequests: 40,
+                windowMs: 15 * 60_000,
+            }));
+        if (limited) return limited;
+
         const rows = await sql`
             SELECT id, slug, name, password, theme
             FROM cafes
@@ -37,6 +47,11 @@ export async function POST(request) {
         if (!isMatch) {
             return NextResponse.json({ message: 'Invalid Credentials' }, { status: 400 });
         }
+
+        await clearPersistentRateLimit(sql, request, {
+            keyPrefix: 'login-cafe',
+            identifier: trimmedCafeId,
+        });
 
         const token = signCafeToken(cafe);
         const response = NextResponse.json({

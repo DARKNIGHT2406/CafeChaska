@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { put } from '@vercel/blob';
+import { enforceRateLimit } from '@/lib/rateLimit';
 import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
@@ -21,6 +22,14 @@ export async function POST(request) {
     try {
         const auth = requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
+
+        const limited = enforceRateLimit(request, {
+            keyPrefix: 'upload',
+            identifier: auth.cafe.slug,
+            maxRequests: 30,
+            windowMs: 10 * 60_000,
+        });
+        if (limited) return limited;
 
         if (!process.env.BLOB_READ_WRITE_TOKEN) {
             console.error('CRITICAL: BLOB_READ_WRITE_TOKEN is not configured');

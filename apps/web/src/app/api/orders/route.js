@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { ensureSchema, getSql, mapOrder } from '@/lib/db';
+import { enforceRateLimit } from '@/lib/rateLimit';
 
 export const runtime = 'nodejs';
 
@@ -15,6 +16,14 @@ export async function POST(request) {
         if (!cafeId || !tableId || !Array.isArray(items) || items.length === 0) {
             return NextResponse.json({ message: 'Missing required order details' }, { status: 400 });
         }
+
+        const limited = enforceRateLimit(request, {
+            keyPrefix: 'create-order',
+            identifier: `${cafeId}:${tableId}`,
+            maxRequests: 30,
+            windowMs: 5 * 60_000,
+        });
+        if (limited) return limited;
 
         if (items.length > MAX_ORDER_ITEMS) {
             return NextResponse.json({ message: `Order cannot exceed ${MAX_ORDER_ITEMS} line items` }, { status: 400 });

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
+import { enforceRateLimit } from '@/lib/rateLimit';
 import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
@@ -12,6 +13,14 @@ export async function PATCH(request) {
     try {
         const auth = requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
+
+        const limited = enforceRateLimit(request, {
+            keyPrefix: 'change-password',
+            identifier: auth.cafe.slug,
+            maxRequests: 10,
+            windowMs: 15 * 60_000,
+        });
+        if (limited) return limited;
 
         const body = await request.json().catch(() => ({}));
         const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';

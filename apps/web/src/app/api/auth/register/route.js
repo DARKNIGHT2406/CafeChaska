@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
+import { enforceRateLimit } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
 import { MAX_CAFE_NAME_LENGTH, sanitizeCafeName } from '@/lib/cafeValidation';
 
@@ -26,6 +27,9 @@ function isRegistrationAuthorized(request, bodySecret) {
 
 export async function POST(request) {
     try {
+        const limited = enforceRateLimit(request, { keyPrefix: 'register', maxRequests: 10, windowMs: 15 * 60_000 });
+        if (limited) return limited;
+
         const body = await request.json().catch(() => ({}));
         if (!isRegistrationAuthorized(request, body.registrationSecret)) {
             return NextResponse.json({ message: 'Public registration is disabled' }, { status: 403 });

@@ -8,17 +8,16 @@ export default function LoginPage() {
     const router = useRouter();
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [health, setHealth] = useState('Checking backend...');
+    const [health, setHealth] = useState('Checking service...');
 
     // Health Check on Mount
     useEffect(() => {
         fetch(`${API_URL}/api/health`)
             .then(res => {
-                if (res.ok) return res.text();
-                throw new Error(`Status: ${res.status}`);
+                if (!res.ok) throw new Error('Service unavailable');
+                setHealth('Online');
             })
-            .then(text => setHealth(`Online: ${text.substring(0, 20)}`))
-            .catch(err => setHealth(`Offline: ${err.message}`));
+            .catch(() => setHealth('Offline'));
     }, []);
 
     const handleLogin = async (e) => {
@@ -73,10 +72,13 @@ export default function LoginPage() {
                 <h2 className="text-3xl font-bold text-wood mb-2 text-center">Welcome Back</h2>
                 <p className="text-center text-dark/60 mb-8">Sign in to manage your cafe</p>
 
-                {/* Network Diagnostic Panel */}
-                <div className="mb-6 p-3 bg-gray-50 rounded border border-gray-200 text-xs text-gray-600">
-                    <p><strong>API URL:</strong> {API_URL || 'Same Origin (/api)'}</p>
-                    <p><strong>Backend Status:</strong> <span className={health.startsWith('Online') ? 'text-green-600 font-bold' : 'text-red-600 font-bold'}>{health}</span></p>
+                {/* Service Status Indicator */}
+                <div className="mb-6 px-3 py-2 bg-cream/40 rounded-xl border border-wood/10 text-xs text-dark/70 flex items-center justify-between">
+                    <span className="font-medium">System Status</span>
+                    <span className={`inline-flex items-center gap-1.5 font-semibold ${health === 'Online' ? 'text-green-700' : health === 'Offline' ? 'text-red-600' : 'text-amber-700'}`}>
+                        <span className={`w-2 h-2 rounded-full ${health === 'Online' ? 'bg-green-500' : health === 'Offline' ? 'bg-red-500' : 'bg-amber-500'}`} />
+                        {health}
+                    </span>
                 </div>
 
                 <form onSubmit={handleLogin} className="space-y-6">
@@ -121,8 +123,8 @@ export default function LoginPage() {
                     </button>
                 </form>
 
-                <div className="mt-6 text-center text-sm text-dark/40">
-                    Need help? <a href="#" className="text-wood hover:underline">Contact Support</a>
+                <div className="mt-6 text-center text-xs text-dark/45">
+                    Need access? Contact your cafe administrator.
                 </div>
             </div>
         </div>

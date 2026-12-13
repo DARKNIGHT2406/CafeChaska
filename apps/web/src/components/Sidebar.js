@@ -122,12 +122,13 @@ export default function Sidebar({ cafeSlug }) {
     return (
         <>
             {/* Mobile Header */}
-            <div className="md:hidden fixed top-0 left-0 right-0 bg-white border-b border-wood/10 p-4 flex justify-between items-center z-30">
+            <div aria-hidden={isMobileMenuOpen} className="md:hidden fixed top-0 left-0 right-0 bg-white border-b border-wood/10 p-4 flex justify-between items-center z-30">
                 <h2 className="text-lg font-bold text-wood truncate pr-3">{displayName}</h2>
                 <button
                     type="button"
                     onClick={toggleMenu}
-                    aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                    tabIndex={isMobileMenuOpen ? -1 : 0}
+                    aria-label="Open navigation menu"
                     aria-expanded={isMobileMenuOpen}
                     className="p-1.5 rounded-lg text-wood hover:bg-cream focus:outline-none focus-visible:ring-2 focus-visible:ring-wood"
                 >

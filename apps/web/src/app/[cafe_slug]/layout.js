@@ -25,7 +25,10 @@ export async function generateMetadata({ params }) {
     const cafe = await loadAuthenticatedCafe(cafe_slug);
     const displayName = cafe?.name || cafe_slug;
     return {
-        title: `${displayName} | Dashboard`,
+        title: {
+            default: `${displayName} | Dashboard`,
+            template: `${displayName} | %s`,
+        },
     };
 }
 

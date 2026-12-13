@@ -17,11 +17,13 @@ Configure these in **Vercel Project Settings → Environment Variables** and loc
 | Variable | Required | Description |
 | --- | --- | --- |
 | `DATABASE_URL` | **Yes** | Neon Postgres connection string (also falls back to `POSTGRES_URL`). |
-| `JWT_SECRET` | **Yes** | Strong random signing secret (minimum 16 characters) for cafe admin JWT sessions. |
+| `JWT_SECRET` | **Yes** | Strong random signing secret (minimum 16 characters) for cafe admin JWT sessions and Edge middleware verification. |
 | `BLOB_READ_WRITE_TOKEN` | **Yes** | Vercel Blob read/write token for `/api/upload` image/video uploads. |
-| `REGISTRATION_SECRET` | Optional | Server-only secret required by `POST /api/auth/register`. Leave unset to keep registration disabled. |
-| `FRONTEND_URL` | Optional | Override base URL encoded into generated table QR codes (defaults to request origin). |
+| `REGISTRATION_SECRET` | Optional | Server-only secret required by `POST /api/auth/register` via `x-registration-secret` header (or `registrationSecret` body field). Leave unset to keep registration disabled. |
+| `FRONTEND_URL` | Optional | Override base URL encoded into generated table QR codes (defaults to request origin, using `http://` for local/LAN hosts and `https://` otherwise). |
 | `EXTERNAL_API_URL` | Optional | External API origin to proxy `/api/*` and `/uploads/*` to, if running an external backend. |
+| `NEXT_PUBLIC_API_URL` | Optional | Client-side API base URL override (leave unset or empty for same-origin `/api/*`). |
+| `NEXT_PUBLIC_BASE_URL` | Optional | Client-side frontend origin override. |
 
 ---
 
@@ -42,6 +44,16 @@ Configure these in **Vercel Project Settings → Environment Variables** and loc
    npm run dev
    ```
    Open http://localhost:3000/login to sign in.
+
+5. Verify lint and production build:
+   ```bash
+   npm run lint
+   npm run build
+   ```
+
+## Legacy Files Note
+
+The repository still retains legacy Express/Render/Docker files (`apps/api`, `render.yaml`, `docker-compose.yml`, `tunnels.json`) that are not used by the live `apps/web` Vercel + Neon deployment.
 
 ---
 

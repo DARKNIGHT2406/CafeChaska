@@ -6,12 +6,24 @@ import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
+function isLocalHost(host) {
+    const clean = String(host || '').toLowerCase();
+    return (
+        clean.startsWith('localhost') ||
+        clean.startsWith('127.0.0.1') ||
+        clean.startsWith('[::1]') ||
+        clean.startsWith('192.168.') ||
+        clean.startsWith('10.') ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)
+    );
+}
+
 function resolveFrontendUrl(request) {
     if (process.env.FRONTEND_URL) {
         return process.env.FRONTEND_URL.replace(/\/$/, '');
     }
-    const proto = request.headers.get('x-forwarded-proto') || 'https';
     const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
+    const proto = request.headers.get('x-forwarded-proto') || (isLocalHost(host) ? 'http' : 'https');
     if (host) {
         return `${proto}://${host}`;
     }

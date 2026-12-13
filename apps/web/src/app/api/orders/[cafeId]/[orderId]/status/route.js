@@ -13,7 +13,7 @@ export async function PATCH(request, context) {
         const auth = requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
 
-        const { status, paymentStatus } = await request.json();
+        const { status, paymentStatus } = await request.json().catch(() => ({}));
 
         let nextStatus = null;
         if (status !== undefined) {
@@ -56,6 +56,6 @@ export async function PATCH(request, context) {
         return NextResponse.json(mapOrder(rows[0]));
     } catch (err) {
         console.error('Order Status Update Error:', err);
-        return NextResponse.json({ message: 'Failed to update order status', error: err.message }, { status: 500 });
+        return NextResponse.json({ message: 'Failed to update order status' }, { status: 500 });
     }
 }

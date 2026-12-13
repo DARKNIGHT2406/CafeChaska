@@ -246,6 +246,6 @@ export async function GET(request, context) {
         });
     } catch (err) {
         console.error('Dashboard Metrics Error:', err);
-        return NextResponse.json({ message: 'Failed to load dashboard metrics', error: err.message }, { status: 500 });
+        return NextResponse.json({ message: 'Failed to load dashboard metrics' }, { status: 500 });
     }
 }

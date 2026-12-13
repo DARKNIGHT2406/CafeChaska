@@ -2,23 +2,32 @@
 
 import { useState, useEffect, useCallback, use } from 'react';
 import { API_URL } from '@/config';
+import { getAuthHeaders } from '@/lib/cafeAuth';
 
 export default function TableManagement({ params }) {
     const { cafe_slug } = use(params);
     const [tables, setTables] = useState([]);
     const [newTableNum, setNewTableNum] = useState('');
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
 
     const fetchTables = useCallback(async () => {
         try {
             const res = await fetch(`${API_URL}/api/tables/${cafe_slug}`, {
-                headers: { 'ngrok-skip-browser-warning': 'true' }
+                headers: getAuthHeaders(),
+                credentials: 'include'
             });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.message || 'Failed to fetch tables');
+            }
             const data = await res.json();
-            setTables(data);
+            setTables(Array.isArray(data) ? data : []);
+            setError('');
             setLoading(false);
         } catch (err) {
             console.error('Failed to fetch tables', err);
+            setError(err.message || 'Failed to fetch tables');
             setLoading(false);
         }
     }, [cafe_slug]);
@@ -28,16 +37,25 @@ export default function TableManagement({ params }) {
         const loadTables = async () => {
             try {
                 const res = await fetch(`${API_URL}/api/tables/${cafe_slug}`, {
-                    headers: { 'ngrok-skip-browser-warning': 'true' }
+                    headers: getAuthHeaders(),
+                    credentials: 'include'
                 });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.message || 'Failed to fetch tables');
+                }
                 const data = await res.json();
                 if (active) {
-                    setTables(data);
+                    setTables(Array.isArray(data) ? data : []);
+                    setError('');
                     setLoading(false);
                 }
             } catch (err) {
                 console.error('Failed to fetch tables', err);
-                if (active) setLoading(false);
+                if (active) {
+                    setError(err.message || 'Failed to fetch tables');
+                    setLoading(false);
+                }
             }
         };
         loadTables();
@@ -51,21 +69,20 @@ export default function TableManagement({ params }) {
         try {
             const res = await fetch(`${API_URL}/api/tables/${cafe_slug}`, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'ngrok-skip-browser-warning': 'true'
-                },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
                 body: JSON.stringify({ tableNumber: newTableNum })
             });
 
             if (res.ok) {
                 setNewTableNum('');
-                fetchTables(); // Refresh list
+                setError('');
+                fetchTables();
             } else {
-                const err = await res.json();
+                const err = await res.json().catch(() => ({}));
                 alert(err.message || 'Failed to add table');
             }
-        } catch (err) {
+        } catch {
             alert('Error adding table');
         }
     };
@@ -74,10 +91,19 @@ export default function TableManagement({ params }) {
         if (!confirm('Are you sure? This will delete the QR code too.')) return;
 
         try {
-            await fetch(`${API_URL}/api/tables/${id}`, { method: 'DELETE' });
+            const res = await fetch(`${API_URL}/api/tables/${id}`, {
+                method: 'DELETE',
+                headers: getAuthHeaders(),
+                credentials: 'include'
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.message || 'Failed to delete table');
+            }
             setTables(tables.filter(t => t.id !== id));
         } catch (err) {
             console.error(err);
+            alert(err.message || 'Failed to delete table');
         }
     };
 
@@ -115,6 +141,11 @@ export default function TableManagement({ params }) {
             </div>
 
             {/* Table Grid */}
+            {error && (
+                <div className="mb-6 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
+                    {error}
+                </div>
+            )}
             {loading ? (
                 <div className="text-center py-12 text-wood/40">Loading tables...</div>
             ) : (

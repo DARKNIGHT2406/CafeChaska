@@ -3,12 +3,13 @@ import { ensureSchema, getSql } from '@/lib/db';
 
 export const runtime = 'nodejs';
 
-// GET /api/tables/:cafeId/:tableId
+// GET /api/tables/:cafeId/:tableId (Public for QR validation)
 export async function GET(_request, context) {
     try {
         const { id: cafeId, tableId } = await context.params;
         await ensureSchema();
         const sql = getSql();
+
         const [tableRows, cafeRows] = await Promise.all([
             sql`
                 SELECT id, table_number, cafe_id
@@ -35,6 +36,7 @@ export async function GET(_request, context) {
             cafeName: cafeRows[0]?.name || cafeId,
         });
     } catch (err) {
-        return NextResponse.json({ error: err.message }, { status: 500 });
+        console.error('Public table lookup error:', err);
+        return NextResponse.json({ message: 'Failed to verify table' }, { status: 500 });
     }
 }

@@ -43,6 +43,6 @@ export async function POST(request) {
         });
     } catch (err) {
         console.error('Login error:', err);
-        return NextResponse.json({ message: `Server Error: ${err.message}` }, { status: 500 });
+        return NextResponse.json({ message: 'Unable to sign in right now' }, { status: 500 });
     }
 }

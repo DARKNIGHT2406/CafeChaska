@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { API_URL } from '@/config';
+import { getAuthHeaders } from '@/lib/cafeAuth';
 
 export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug, onSave }) {
     const [formData, setFormData] = useState({
@@ -56,10 +57,15 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug,
         try {
             const res = await fetch(`${API_URL}/api/upload`, {
                 method: 'POST',
+                headers: getAuthHeaders(),
+                credentials: 'include',
                 body: data
             });
 
-            if (!res.ok) throw new Error('Upload failed');
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.message || 'Upload failed');
+            }
 
             const result = await res.json();
             if (result.url) {

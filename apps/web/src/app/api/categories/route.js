@@ -1,16 +1,22 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { ensureSchema, getSql, mapCategory } from '@/lib/db';
+import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
 export async function POST(request) {
     try {
-        const { name, cafeId } = await request.json();
-        if (!name || !cafeId) {
-            return NextResponse.json({ message: 'name and cafeId are required' }, { status: 400 });
+        const auth = requireCafeAdmin(request);
+        if (auth.errorResponse) return auth.errorResponse;
+
+        const body = await request.json().catch(() => ({}));
+        const name = typeof body.name === 'string' ? body.name.trim() : '';
+        if (!name || name.length > 60) {
+            return NextResponse.json({ message: 'Valid category name (1-60 chars) is required' }, { status: 400 });
         }
 
+        const cafeId = auth.cafe.slug;
         await ensureSchema();
         const sql = getSql();
         const id = crypto.randomUUID();
@@ -21,6 +27,7 @@ export async function POST(request) {
         `;
         return NextResponse.json(mapCategory(rows[0]), { status: 201 });
     } catch (err) {
-        return NextResponse.json({ message: err.message }, { status: 400 });
+        console.error('Create category error:', err);
+        return NextResponse.json({ message: 'Failed to create category' }, { status: 500 });
     }
 }

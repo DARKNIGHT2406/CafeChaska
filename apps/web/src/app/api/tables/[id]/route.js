@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import QRCode from 'qrcode';
 import { ensureSchema, getSql, mapTable } from '@/lib/db';
+import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -17,31 +18,39 @@ function resolveFrontendUrl(request) {
     return 'https://cafe-chaska-nine.vercel.app';
 }
 
-// GET /api/tables/:cafeId
-export async function GET(_request, context) {
+// GET /api/tables/:cafeId (Protected)
+export async function GET(request, context) {
     try {
         const { id: cafeId } = await context.params;
+        const auth = requireCafeAdmin(request, cafeId);
+        if (auth.errorResponse) return auth.errorResponse;
+
         await ensureSchema();
         const sql = getSql();
         const rows = await sql`
             SELECT * FROM cafe_tables
-            WHERE cafe_id = ${cafeId}
+            WHERE cafe_id = ${auth.cafe.slug}
             ORDER BY table_number ASC
         `;
         return NextResponse.json(rows.map(mapTable));
     } catch (err) {
-        return NextResponse.json({ error: err.message }, { status: 500 });
+        console.error('List tables error:', err);
+        return NextResponse.json({ message: 'Failed to load tables' }, { status: 500 });
     }
 }
 
-// POST /api/tables/:cafeId
+// POST /api/tables/:cafeId (Protected)
 export async function POST(request, context) {
     try {
         const { id: cafeId } = await context.params;
-        const { tableNumber } = await request.json();
+        const auth = requireCafeAdmin(request, cafeId);
+        if (auth.errorResponse) return auth.errorResponse;
+
+        const targetCafeId = auth.cafe.slug;
+        const { tableNumber } = await request.json().catch(() => ({}));
         const trimmed = String(tableNumber || '').trim();
-        if (!trimmed) {
-            return NextResponse.json({ message: 'Table number is required' }, { status: 400 });
+        if (!trimmed || trimmed.length > 40) {
+            return NextResponse.json({ message: 'Valid table number (1-40 chars) is required' }, { status: 400 });
         }
 
         await ensureSchema();
@@ -49,7 +58,7 @@ export async function POST(request, context) {
 
         const existing = await sql`
             SELECT id FROM cafe_tables
-            WHERE cafe_id = ${cafeId} AND table_number = ${trimmed}
+            WHERE cafe_id = ${targetCafeId} AND table_number = ${trimmed}
             LIMIT 1
         `;
         if (existing.length > 0) {
@@ -58,30 +67,41 @@ export async function POST(request, context) {
 
         const id = crypto.randomUUID();
         const frontendUrl = resolveFrontendUrl(request);
-        const scanUrl = `${frontendUrl}/scan/${cafeId}/${id}`;
+        const scanUrl = `${frontendUrl}/scan/${targetCafeId}/${id}`;
         const qrCodeData = await QRCode.toDataURL(scanUrl);
 
         const rows = await sql`
             INSERT INTO cafe_tables (id, table_number, cafe_id, qr_code_data)
-            VALUES (${id}, ${trimmed}, ${cafeId}, ${qrCodeData})
+            VALUES (${id}, ${trimmed}, ${targetCafeId}, ${qrCodeData})
             RETURNING *
         `;
         return NextResponse.json(mapTable(rows[0]), { status: 201 });
     } catch (err) {
         console.error('Create table error:', err);
-        return NextResponse.json({ error: 'Failed to create table' }, { status: 500 });
+        return NextResponse.json({ message: 'Failed to create table' }, { status: 500 });
     }
 }
 
-// DELETE /api/tables/:id
-export async function DELETE(_request, context) {
+// DELETE /api/tables/:id (Protected)
+export async function DELETE(request, context) {
     try {
+        const auth = requireCafeAdmin(request);
+        if (auth.errorResponse) return auth.errorResponse;
+
         const { id } = await context.params;
         await ensureSchema();
         const sql = getSql();
-        await sql`DELETE FROM cafe_tables WHERE id = ${id}`;
+        const rows = await sql`
+            DELETE FROM cafe_tables
+            WHERE id = ${id} AND cafe_id = ${auth.cafe.slug}
+            RETURNING id
+        `;
+        if (rows.length === 0) {
+            return NextResponse.json({ message: 'Table not found' }, { status: 404 });
+        }
         return NextResponse.json({ message: 'Table deleted' });
     } catch (err) {
-        return NextResponse.json({ error: err.message }, { status: 500 });
+        console.error('Delete table error:', err);
+        return NextResponse.json({ message: 'Failed to delete table' }, { status: 500 });
     }
 }

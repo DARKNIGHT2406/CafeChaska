@@ -1,8 +1,8 @@
 import { cookies } from 'next/headers';
-import jwt from 'jsonwebtoken';
 import Sidebar from '@/components/Sidebar';
 import { CafeProvider } from '@/context/CafeContext';
 import { getCafeBySlug } from '@/lib/cafeSettings';
+import { verifyJwtToken } from '@/lib/serverAuth';
 
 async function loadAuthenticatedCafe(cafeSlug) {
     try {
@@ -10,7 +10,7 @@ async function loadAuthenticatedCafe(cafeSlug) {
         const token = cookieStore.get('token')?.value;
         if (!token) return null;
 
-        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'supersecret');
+        const decoded = verifyJwtToken(token);
         if (decoded?.cafe?.slug !== cafeSlug) return null;
 
         return await getCafeBySlug(cafeSlug);

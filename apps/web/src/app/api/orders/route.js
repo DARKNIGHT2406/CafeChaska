@@ -4,14 +4,20 @@ import { ensureSchema, getSql, mapOrder } from '@/lib/db';
 
 export const runtime = 'nodejs';
 
-const ALLOWED_PAYMENT_STATUSES = ['pending', 'paid', 'failed'];
+const MAX_ORDER_ITEMS = 50;
+const MAX_ITEM_QUANTITY = 99;
 
+// POST /api/orders (Public QR customer ordering)
 export async function POST(request) {
     try {
-        const { cafeId, tableId, items, customerName, notes, paymentStatus } = await request.json();
+        const { cafeId, tableId, items, customerName, notes } = await request.json().catch(() => ({}));
 
         if (!cafeId || !tableId || !Array.isArray(items) || items.length === 0) {
             return NextResponse.json({ message: 'Missing required order details' }, { status: 400 });
+        }
+
+        if (items.length > MAX_ORDER_ITEMS) {
+            return NextResponse.json({ message: `Order cannot exceed ${MAX_ORDER_ITEMS} line items` }, { status: 400 });
         }
 
         await ensureSchema();
@@ -27,27 +33,46 @@ export async function POST(request) {
             return NextResponse.json({ message: 'Invalid table for this cafe' }, { status: 404 });
         }
 
+        const requestedIds = [];
+        for (const item of items) {
+            const quantity = Number(item?.quantity);
+            if (!item?.itemId || typeof item.itemId !== 'string' || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ITEM_QUANTITY) {
+                return NextResponse.json(
+                    { message: `Each item must have a valid itemId and integer quantity between 1 and ${MAX_ITEM_QUANTITY}` },
+                    { status: 400 }
+                );
+            }
+            requestedIds.push(item.itemId);
+        }
+
+        const dbItems = await sql`
+            SELECT id, name, price
+            FROM menu_items
+            WHERE cafe_id = ${cafeId} AND id = ANY(${requestedIds}::text[])
+        `;
+        const dbItemMap = new Map(dbItems.map((row) => [row.id, row]));
+
         const sanitizedItems = [];
         let computedTotal = 0;
 
         for (const item of items) {
-            const quantity = Number(item.quantity);
-            const price = Number(item.price);
-            if (!item.itemId || !item.name || !Number.isFinite(quantity) || quantity < 1 || !Number.isFinite(price) || price < 0) {
-                return NextResponse.json({ message: 'Invalid item details in order' }, { status: 400 });
+            const dbItem = dbItemMap.get(item.itemId);
+            if (!dbItem) {
+                return NextResponse.json({ message: 'One or more menu items were not found for this cafe' }, { status: 400 });
             }
-            computedTotal += price * quantity;
+            const quantity = Number(item.quantity);
+            const authoritativePrice = Number(dbItem.price);
+            computedTotal += authoritativePrice * quantity;
             sanitizedItems.push({
-                itemId: String(item.itemId),
-                name: String(item.name),
-                price,
+                itemId: dbItem.id,
+                name: dbItem.name,
+                price: authoritativePrice,
                 quantity,
-                variant: item.variant ? String(item.variant) : undefined,
-                notes: item.notes ? String(item.notes).trim() : '',
+                variant: item.variant ? String(item.variant).slice(0, 60) : undefined,
+                notes: item.notes ? String(item.notes).trim().slice(0, 200) : '',
             });
         }
 
-        const safePaymentStatus = ALLOWED_PAYMENT_STATUSES.includes(paymentStatus) ? paymentStatus : 'pending';
         const id = crypto.randomUUID();
         const tableNumber = tableRows[0].table_number;
 
@@ -62,10 +87,10 @@ export async function POST(request) {
                 ${tableNumber},
                 ${JSON.stringify(sanitizedItems)}::jsonb,
                 ${computedTotal},
-                ${safePaymentStatus},
                 'pending',
-                ${notes ? String(notes).trim() : ''},
-                ${customerName ? String(customerName).trim() : 'Guest'}
+                'pending',
+                ${notes ? String(notes).trim().slice(0, 500) : ''},
+                ${customerName ? String(customerName).trim().slice(0, 80) : 'Guest'}
             )
             RETURNING *
         `;
@@ -73,6 +98,6 @@ export async function POST(request) {
         return NextResponse.json(mapOrder(rows[0]), { status: 201 });
     } catch (err) {
         console.error('Order Error:', err);
-        return NextResponse.json({ message: 'Failed to place order', error: err.message }, { status: 500 });
+        return NextResponse.json({ message: 'Failed to place order' }, { status: 500 });
     }
 }

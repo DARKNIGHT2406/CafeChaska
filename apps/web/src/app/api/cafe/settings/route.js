@@ -15,7 +15,8 @@ export async function GET(request) {
         }
         return NextResponse.json({ cafe });
     } catch (err) {
-        return NextResponse.json({ message: 'Failed to load cafe settings', error: err.message }, { status: 500 });
+        console.error('Get cafe settings error:', err);
+        return NextResponse.json({ message: 'Failed to load cafe settings' }, { status: 500 });
     }
 }
 
@@ -36,6 +37,7 @@ export async function PATCH(request) {
 
         return NextResponse.json({ cafe: result.cafe });
     } catch (err) {
-        return NextResponse.json({ message: 'Failed to update cafe settings', error: err.message }, { status: 500 });
+        console.error('Update cafe settings error:', err);
+        return NextResponse.json({ message: 'Failed to update cafe settings' }, { status: 500 });
     }
 }

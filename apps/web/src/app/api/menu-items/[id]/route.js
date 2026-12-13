@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
+import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
-// GET /api/menu-items/:cafeId?categoryId=...
+// GET /api/menu-items/:cafeId?categoryId=... (Public for QR menu)
 export async function GET(request, context) {
     try {
         const { id: cafeId } = await context.params;
@@ -26,23 +27,50 @@ export async function GET(request, context) {
 
         return NextResponse.json(rows.map(mapMenuItem));
     } catch (err) {
-        return NextResponse.json({ message: err.message }, { status: 500 });
+        console.error('List menu items error:', err);
+        return NextResponse.json({ message: 'Failed to load menu items' }, { status: 500 });
     }
 }
 
-// PUT /api/menu-items/:id
+// PUT /api/menu-items/:id (Protected)
 export async function PUT(request, context) {
     try {
+        const auth = requireCafeAdmin(request);
+        if (auth.errorResponse) return auth.errorResponse;
+
         const { id } = await context.params;
-        const body = await request.json();
+        const cafeId = auth.cafe.slug;
+        const body = await request.json().catch(() => ({}));
 
         await ensureSchema();
         const sql = getSql();
-        const existing = await sql`SELECT * FROM menu_items WHERE id = ${id} LIMIT 1`;
+        const existing = await sql`
+            SELECT * FROM menu_items
+            WHERE id = ${id} AND cafe_id = ${cafeId}
+            LIMIT 1
+        `;
         if (existing.length === 0) {
             return NextResponse.json({ message: 'Item not found' }, { status: 404 });
         }
         const cur = existing[0];
+
+        const nextCategoryId = body.categoryId ?? cur.category_id;
+        if (body.categoryId && body.categoryId !== cur.category_id) {
+            const catRows = await sql`
+                SELECT id FROM categories
+                WHERE id = ${nextCategoryId} AND cafe_id = ${cafeId}
+                LIMIT 1
+            `;
+            if (catRows.length === 0) {
+                return NextResponse.json({ message: 'Invalid category for this cafe' }, { status: 400 });
+            }
+        }
+
+        const nextName = body.name !== undefined ? String(body.name).trim() : cur.name;
+        const nextPrice = body.price !== undefined ? Number(body.price) : Number(cur.price);
+        if (!nextName || !Number.isFinite(nextPrice) || nextPrice < 0) {
+            return NextResponse.json({ message: 'Valid item name and non-negative price are required' }, { status: 400 });
+        }
 
         const images = JSON.stringify(body.images !== undefined ? body.images : (cur.images || []));
         const ingredients = JSON.stringify(body.ingredients !== undefined ? body.ingredients : (cur.ingredients || []));
@@ -50,19 +78,20 @@ export async function PUT(request, context) {
         const rows = await sql`
             UPDATE menu_items
             SET
-                name = ${body.name ?? cur.name},
-                description = ${body.description ?? cur.description},
-                price = ${body.price !== undefined ? Number(body.price) : cur.price},
-                image_url = ${body.imageUrl ?? cur.image_url},
+                name = ${nextName},
+                description = ${body.description !== undefined ? String(body.description).trim() : cur.description},
+                price = ${nextPrice},
+                image_url = ${body.imageUrl !== undefined ? String(body.imageUrl).trim() : cur.image_url},
                 images = ${images}::jsonb,
-                video_url = ${body.videoUrl ?? cur.video_url},
+                video_url = ${body.videoUrl !== undefined ? String(body.videoUrl).trim() : cur.video_url},
                 ingredients = ${ingredients}::jsonb,
-                category_id = ${body.categoryId ?? cur.category_id}
-            WHERE id = ${id}
+                category_id = ${nextCategoryId}
+            WHERE id = ${id} AND cafe_id = ${cafeId}
             RETURNING *
         `;
         return NextResponse.json(mapMenuItem(rows[0]));
     } catch (err) {
-        return NextResponse.json({ message: err.message }, { status: 400 });
+        console.error('Update menu item error:', err);
+        return NextResponse.json({ message: 'Failed to update menu item' }, { status: 500 });
     }
 }

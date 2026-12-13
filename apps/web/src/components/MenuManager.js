@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Edit, Trash2, X } from 'lucide-react';
 import ItemModal from '@/components/ItemModal';
 import { API_URL } from '@/config';
+import { getAuthHeaders } from '@/lib/cafeAuth';
 
 export default function MenuManager({ cafeSlug }) {
     const [categories, setCategories] = useState([]);
@@ -56,10 +57,14 @@ export default function MenuManager({ cafeSlug }) {
         try {
             const res = await fetch(url, {
                 method,
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
                 body: JSON.stringify(payload)
             });
-            const savedItem = await res.json();
+            const savedItem = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(savedItem.message || 'Failed to save item');
+            }
 
             if (id) {
                 setItems(items.map(i => i.id === id ? savedItem : i));
@@ -69,7 +74,7 @@ export default function MenuManager({ cafeSlug }) {
             setIsModalOpen(false);
         } catch (err) {
             console.error('Save failed', err);
-            alert('Failed to save item');
+            alert(err.message || 'Failed to save item');
         }
     };
 
@@ -105,13 +110,17 @@ export default function MenuManager({ cafeSlug }) {
         try {
             const res = await fetch(`${API_URL}/api/categories/${id}`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
                 body: JSON.stringify({ name: tempName })
             });
-            if (!res.ok) throw new Error('Failed to update');
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.message || 'Failed to update');
+            }
         } catch (err) {
             console.error(err);
-            alert('Failed to update category name');
+            alert(err.message || 'Failed to update category name');
             setCategories(originalCategories); // Revert
         }
     };

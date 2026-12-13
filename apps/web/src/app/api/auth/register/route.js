@@ -7,12 +7,34 @@ import { MAX_CAFE_NAME_LENGTH, sanitizeCafeName } from '@/lib/cafeValidation';
 
 export const runtime = 'nodejs';
 
+function isRegistrationAuthorized(request, bodySecret) {
+    const serverSecret = process.env.REGISTRATION_SECRET;
+    if (!serverSecret || serverSecret.trim() === '') {
+        return false;
+    }
+
+    const supplied = request.headers.get('x-registration-secret') || bodySecret;
+    if (typeof supplied !== 'string' || supplied.length === 0) {
+        return false;
+    }
+
+    const a = Buffer.from(serverSecret, 'utf8');
+    const b = Buffer.from(supplied, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+}
+
 export async function POST(request) {
     try {
-        const { name, slug, password } = await request.json();
+        const body = await request.json().catch(() => ({}));
+        if (!isRegistrationAuthorized(request, body.registrationSecret)) {
+            return NextResponse.json({ message: 'Public registration is disabled' }, { status: 403 });
+        }
+
+        const { name, slug, password } = body;
         const trimmedSlug = String(slug || '').trim();
-        if (!trimmedSlug || !password) {
-            return NextResponse.json({ message: 'slug and password are required' }, { status: 400 });
+        if (!trimmedSlug || !password || String(password).length < 8) {
+            return NextResponse.json({ message: 'Valid slug and password (min 8 chars) are required' }, { status: 400 });
         }
 
         const displayName = sanitizeCafeName(name) || trimmedSlug;
@@ -43,6 +65,6 @@ export async function POST(request) {
         }, { status: 201 });
     } catch (err) {
         console.error('Register error:', err);
-        return NextResponse.json({ message: `Server Error: ${err.message}` }, { status: 500 });
+        return NextResponse.json({ message: 'Failed to register cafe' }, { status: 500 });
     }
 }

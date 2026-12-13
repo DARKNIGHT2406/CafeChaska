@@ -13,6 +13,7 @@ export async function GET() {
             headers: { 'Content-Type': 'text/plain' },
         });
     } catch (err) {
-        return NextResponse.json({ message: 'Database unavailable', error: err.message }, { status: 500 });
+        console.error('Health check failed:', err);
+        return NextResponse.json({ message: 'Database unavailable' }, { status: 500 });
     }
 }

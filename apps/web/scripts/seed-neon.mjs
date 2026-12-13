@@ -114,11 +114,14 @@ async function run() {
     const cafeRows = [];
     const categoryRows = [];
     const itemRows = [];
+    const generatedCredentials = [];
 
     for (let i = 1; i <= 50; i++) {
         const idStr = String(i).padStart(3, '0');
         const slug = `CAFE${idStr}`;
-        const hashed = await bcrypt.hash(slug, 8);
+        const rawPassword = crypto.randomBytes(9).toString('base64url');
+        const hashed = await bcrypt.hash(rawPassword, 10);
+        generatedCredentials.push({ slug, password: rawPassword });
         cafeRows.push({
             id: crypto.randomUUID(),
             slug,
@@ -171,6 +174,10 @@ async function run() {
     }
 
     console.log('Successfully seeded 50 cafes (CAFE001..CAFE050) into Neon Postgres!');
+    console.log('Generated credentials (store securely, not saved in repo):');
+    for (const cred of generatedCredentials) {
+        console.log(`${cred.slug}: ${cred.password}`);
+    }
 }
 
 run().catch((err) => {

@@ -125,7 +125,6 @@ export default function MenuManager({ cafeSlug }) {
         } catch (err) {
             console.error('Save failed', err);
             setErrorMessage(err.message || 'Failed to save item');
-            alert(err.message || 'Failed to save item');
         }
     };
 

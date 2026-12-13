@@ -234,8 +234,9 @@ export default function OrderManagementPage({ params }) {
             }
             const updated = await res.json();
             setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+            setError('');
         } catch (err) {
-            alert(err.message || 'Failed to update order');
+            setError(err.message || 'Failed to update order');
         } finally {
             setUpdatingIds((prev) => ({ ...prev, [orderId]: false }));
         }

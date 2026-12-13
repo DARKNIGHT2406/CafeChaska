@@ -32,6 +32,7 @@ function buildInitialFormData(item, fallbackCategoryId) {
 export default function ItemModal({ isOpen, onClose, item, categoryId, categories = [], cafeSlug, onSave }) {
     const [formData, setFormData] = useState(() => buildInitialFormData(item, categoryId));
     const [uploading, setUploading] = useState(false);
+    const [uploadError, setUploadError] = useState('');
 
     if (!isOpen) return null;
 
@@ -43,6 +44,7 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
         if (!file) return;
 
         setUploading(true);
+        setUploadError('');
         const data = new FormData();
         data.append('file', file);
 
@@ -72,7 +74,7 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
             }
         } catch (err) {
             console.error('Upload failed', err);
-            alert(`Upload failed: ${err.message}`);
+            setUploadError(`Upload failed: ${err.message}`);
         } finally {
             setUploading(false);
         }
@@ -179,6 +181,11 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
                     {/* Media Section */}
                     <div className="border-t border-wood/10 pt-4 mt-4">
                         <h3 className="text-lg font-bold text-wood mb-4">Media</h3>
+                        {uploadError && (
+                            <div role="alert" className="mb-4 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
+                                {uploadError}
+                            </div>
+                        )}
 
                         {/* 1. Cover Image */}
                         <div className="mb-4">

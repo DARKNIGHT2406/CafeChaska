@@ -81,10 +81,10 @@ export default function TableManagement({ params }) {
                 fetchTables();
             } else {
                 const err = await res.json().catch(() => ({}));
-                alert(err.message || 'Failed to add table');
+                setError(err.message || 'Failed to add table');
             }
         } catch {
-            alert('Error adding table');
+            setError('Error adding table');
         }
     };
 
@@ -101,10 +101,11 @@ export default function TableManagement({ params }) {
                 const err = await res.json().catch(() => ({}));
                 throw new Error(err.message || 'Failed to delete table');
             }
-            setTables(tables.filter(t => t.id !== id));
+            setTables((prev) => prev.filter(t => t.id !== id));
+            setError('');
         } catch (err) {
             console.error(err);
-            alert(err.message || 'Failed to delete table');
+            setError(err.message || 'Failed to delete table');
         }
     };
 

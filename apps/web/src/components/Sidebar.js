@@ -70,7 +70,7 @@ export default function Sidebar({ cafeSlug }) {
                 withCredentials: true,
             });
             eventSource.addEventListener('new-order', () => {
-                setPendingCount((prev) => prev + 1);
+                fetchPendingCount();
             });
             eventSource.addEventListener('order-updated', () => {
                 fetchPendingCount();

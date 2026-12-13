@@ -69,23 +69,55 @@ export async function PUT(request, context) {
         }
 
         const nextName = body.name !== undefined ? String(body.name).trim() : cur.name;
-        const nextPrice = body.price !== undefined ? Number(body.price) : Number(cur.price);
-        if (!nextName || !Number.isFinite(nextPrice) || nextPrice < 0) {
-            return NextResponse.json({ message: 'Valid item name and non-negative price are required' }, { status: 400 });
+        const nextPrice = body.price !== undefined ? Math.round(Number(body.price) * 100) / 100 : Number(cur.price);
+        if (!nextName || nextName.length > 120 || !Number.isFinite(nextPrice) || nextPrice < 0 || nextPrice > 1_000_000) {
+            return NextResponse.json({ message: 'Valid item name (1-120 chars) and valid non-negative price are required' }, { status: 400 });
         }
 
-        const images = JSON.stringify(body.images !== undefined ? body.images : (cur.images || []));
-        const ingredients = JSON.stringify(body.ingredients !== undefined ? body.ingredients : (cur.ingredients || []));
+        const isSafeMedia = (url) => {
+            if (!url) return true;
+            if (typeof url !== 'string' || url.length > 2_000_000) return false;
+            const t = url.trim();
+            return !t || t.startsWith('https://') || t.startsWith('http://') || t.startsWith('data:image/') || t.startsWith('/');
+        };
+
+        const nextImageUrl = body.imageUrl !== undefined ? String(body.imageUrl).trim() : cur.image_url;
+        const nextVideoUrl = body.videoUrl !== undefined ? String(body.videoUrl).trim() : cur.video_url;
+        if (!isSafeMedia(nextImageUrl) || !isSafeMedia(nextVideoUrl)) {
+            return NextResponse.json({ message: 'Invalid media URL scheme or size' }, { status: 400 });
+        }
+
+        let nextImages = cur.images || [];
+        if (body.images !== undefined) {
+            if (!Array.isArray(body.images) || body.images.length > 12 || body.images.some((u) => !isSafeMedia(u))) {
+                return NextResponse.json({ message: 'Invalid gallery images' }, { status: 400 });
+            }
+            nextImages = body.images.map((u) => String(u).trim()).filter(Boolean);
+        }
+
+        let nextIngredients = cur.ingredients || [];
+        if (body.ingredients !== undefined) {
+            nextIngredients = Array.isArray(body.ingredients)
+                ? body.ingredients.slice(0, 40).map((i) => String(i).trim().slice(0, 60)).filter(Boolean)
+                : [];
+        }
+
+        const nextDescription = body.description !== undefined
+            ? String(body.description).trim().slice(0, 1000)
+            : cur.description;
+
+        const images = JSON.stringify(nextImages);
+        const ingredients = JSON.stringify(nextIngredients);
 
         const rows = await sql`
             UPDATE menu_items
             SET
                 name = ${nextName},
-                description = ${body.description !== undefined ? String(body.description).trim() : cur.description},
+                description = ${nextDescription},
                 price = ${nextPrice},
-                image_url = ${body.imageUrl !== undefined ? String(body.imageUrl).trim() : cur.image_url},
+                image_url = ${nextImageUrl},
                 images = ${images}::jsonb,
-                video_url = ${body.videoUrl !== undefined ? String(body.videoUrl).trim() : cur.video_url},
+                video_url = ${nextVideoUrl},
                 ingredients = ${ingredients}::jsonb,
                 category_id = ${nextCategoryId}
             WHERE id = ${id} AND cafe_id = ${cafeId}

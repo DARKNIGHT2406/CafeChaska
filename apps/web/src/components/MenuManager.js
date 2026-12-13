@@ -112,9 +112,13 @@ export default function MenuManager({ cafeSlug }) {
             }
 
             if (id) {
-                setItems(items.map(i => (i.id === id ? savedItem : i)));
-            } else {
-                setItems([...items, savedItem]);
+                if (savedItem.categoryId !== selectedCategory) {
+                    setItems((prev) => prev.filter((i) => i.id !== id));
+                } else {
+                    setItems((prev) => prev.map((i) => (i.id === id ? savedItem : i)));
+                }
+            } else if (savedItem.categoryId === selectedCategory) {
+                setItems((prev) => [...prev, savedItem]);
             }
             setErrorMessage('');
             setIsModalOpen(false);
@@ -402,6 +406,7 @@ export default function MenuManager({ cafeSlug }) {
                 onClose={() => setIsModalOpen(false)}
                 item={editingItem}
                 categoryId={selectedCategory}
+                categories={categories}
                 cafeSlug={cafeSlug}
                 onSave={handleSaveItem}
             />

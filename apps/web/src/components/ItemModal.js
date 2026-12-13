@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 
-function buildInitialFormData(item) {
+function buildInitialFormData(item, fallbackCategoryId) {
     if (item) {
         return {
             name: item.name || '',
@@ -13,7 +13,8 @@ function buildInitialFormData(item) {
             ingredients: item.ingredients?.join(', ') || '',
             imageUrl: item.imageUrl || '',
             images: Array.isArray(item.images) ? item.images : [],
-            videoUrl: item.videoUrl || ''
+            videoUrl: item.videoUrl || '',
+            categoryId: item.categoryId || fallbackCategoryId || '',
         };
     }
     return {
@@ -23,12 +24,13 @@ function buildInitialFormData(item) {
         ingredients: '',
         imageUrl: '',
         images: [],
-        videoUrl: ''
+        videoUrl: '',
+        categoryId: fallbackCategoryId || '',
     };
 }
 
-export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug, onSave }) {
-    const [formData, setFormData] = useState(() => buildInitialFormData(item));
+export default function ItemModal({ isOpen, onClose, item, categoryId, categories = [], cafeSlug, onSave }) {
+    const [formData, setFormData] = useState(() => buildInitialFormData(item, categoryId));
     const [uploading, setUploading] = useState(false);
 
     if (!isOpen) return null;
@@ -43,7 +45,6 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug,
         setUploading(true);
         const data = new FormData();
         data.append('file', file);
-        data.append('upload_preset', 'cafe_chaska_unsigned');
 
         try {
             const res = await fetch(`${API_URL}/api/upload`, {
@@ -90,7 +91,7 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug,
             ...formData,
             price: Number(formData.price),
             ingredients: formData.ingredients.split(',').map(i => i.trim()).filter(i => i),
-            categoryId,
+            categoryId: formData.categoryId || categoryId,
             cafeId: cafeSlug
         };
         onSave(payload, item?.id);
@@ -122,6 +123,8 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug,
                             <input
                                 name="price"
                                 type="number"
+                                min="0"
+                                step="0.01"
                                 value={formData.price}
                                 onChange={handleChange}
                                 className="w-full px-4 py-2 border border-wood/20 rounded-lg focus:ring-wood focus:border-wood outline-none"
@@ -129,6 +132,22 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, cafeSlug,
                             />
                         </div>
                     </div>
+
+                    {categories.length > 0 && (
+                        <div>
+                            <label className="block text-sm font-medium text-dark/70 mb-1">Category</label>
+                            <select
+                                name="categoryId"
+                                value={formData.categoryId}
+                                onChange={handleChange}
+                                className="w-full px-4 py-2 border border-wood/20 rounded-lg focus:ring-wood focus:border-wood outline-none bg-white"
+                            >
+                                {categories.map((cat) => (
+                                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
 
                     {/* Ingredients & Desc */}
                     <div>

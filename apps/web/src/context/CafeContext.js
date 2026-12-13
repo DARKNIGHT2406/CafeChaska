@@ -77,23 +77,33 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
         document.title = `${displayName} | ${section}`;
     }, [cafe?.name, cafeSlug, pathname]);
 
-    const updateCafeName = useCallback(async (rawName) => {
-        const nextName = String(rawName || '').trim();
+    const updateCafeProfile = useCallback(async ({ name, logoUrl }) => {
+        const nextName = name !== undefined ? String(name || '').trim() : undefined;
+        const hasLogoUpdate = logoUrl !== undefined;
+        const nextLogoUrl = hasLogoUpdate ? (logoUrl || null) : undefined;
         const prevCafe = cafe;
 
-        // Optimistic UI update so sidebar/header/title reflect immediately
-        setCafe((cur) => ({ ...cur, name: nextName }));
+        // Optimistic UI update so sidebar/header/title/logo reflect immediately
+        setCafe((cur) => ({
+            ...cur,
+            ...(nextName !== undefined ? { name: nextName } : {}),
+            ...(hasLogoUpdate ? { logoUrl: nextLogoUrl, logo_url: nextLogoUrl } : {}),
+        }));
 
         try {
+            const payload = { cafeId: cafeSlug };
+            if (nextName !== undefined) payload.name = nextName;
+            if (hasLogoUpdate) payload.logoUrl = nextLogoUrl;
+
             const res = await fetch(`${API_URL}/api/cafe/settings`, {
                 method: 'PATCH',
                 headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 credentials: 'include',
-                body: JSON.stringify({ cafeId: cafeSlug, name: nextName }),
+                body: JSON.stringify(payload),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                throw new Error(data.message || 'Failed to update cafe name');
+                throw new Error(data.message || 'Failed to update cafe settings');
             }
             if (data?.cafe) {
                 setCafe(data.cafe);
@@ -105,8 +115,13 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
         }
     }, [cafe, cafeSlug]);
 
+    const updateCafeName = useCallback(
+        async (rawName) => updateCafeProfile({ name: String(rawName || '').trim() }),
+        [updateCafeProfile]
+    );
+
     return (
-        <CafeContext.Provider value={{ cafe, loading, isAuthenticated, updateCafeName, refreshCafe }}>
+        <CafeContext.Provider value={{ cafe, loading, isAuthenticated, updateCafeName, updateCafeProfile, refreshCafe }}>
             {children}
         </CafeContext.Provider>
     );

@@ -34,7 +34,7 @@ export async function POST(request) {
         if (limited) return limited;
 
         const rows = await sql`
-            SELECT id, slug, name, password, theme, COALESCE(token_version, 1) AS token_version
+            SELECT id, slug, name, logo_url, password, theme, COALESCE(token_version, 1) AS token_version
             FROM cafes
             WHERE slug = ${trimmedCafeId}
             LIMIT 1
@@ -57,11 +57,14 @@ export async function POST(request) {
         });
 
         const token = signCafeToken(cafe);
+        const logoUrl = cafe.logo_url || null;
         const response = NextResponse.json({
             cafe: {
                 id: cafe.id,
                 slug: cafe.slug,
                 name: cafe.name || cafe.slug,
+                logoUrl,
+                logo_url: logoUrl,
                 theme: cafe.theme || 'japandi',
             },
         });

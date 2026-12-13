@@ -6,10 +6,13 @@ import { requireCafeAdmin } from '@/lib/serverAuth';
 export const runtime = 'nodejs';
 
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const ALLOWED_LOGO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm'];
 const ALLOWED_IMAGE_EXTS = /\.(jpe?g|png|webp|gif)$/i;
+const ALLOWED_LOGO_EXTS = /\.(jpe?g|png|webp)$/i;
 const ALLOWED_VIDEO_EXTS = /\.(mp4|webm)$/i;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;   // 5 MB
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;    // 2 MB
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;  // 15 MB
 
 class UploadValidationError extends Error {
@@ -57,11 +60,6 @@ export async function POST(request) {
                     throw new UploadValidationError('Authentication required');
                 }
 
-                const expectedPrefix = `menu/${adminAuth.cafe.slug}/`;
-                if (typeof pathname !== 'string' || pathname.includes('..') || !pathname.startsWith(expectedPrefix)) {
-                    throw new UploadValidationError('Invalid upload destination for this cafe');
-                }
-
                 let parsedPayload = {};
                 if (typeof clientPayload === 'string' && clientPayload.trim()) {
                     try {
@@ -71,19 +69,45 @@ export async function POST(request) {
                     }
                 }
 
-                const kind = parsedPayload?.kind === 'video' ? 'video' : 'image';
-                const extPattern = kind === 'video' ? ALLOWED_VIDEO_EXTS : ALLOWED_IMAGE_EXTS;
+                const kind = parsedPayload?.kind === 'video'
+                    ? 'video'
+                    : parsedPayload?.kind === 'logo'
+                        ? 'logo'
+                        : 'image';
+
+                const expectedPrefix = kind === 'logo'
+                    ? `logos/${adminAuth.cafe.slug}/`
+                    : `menu/${adminAuth.cafe.slug}/`;
+                if (typeof pathname !== 'string' || pathname.includes('..') || !pathname.startsWith(expectedPrefix)) {
+                    throw new UploadValidationError('Invalid upload destination for this cafe');
+                }
+
+                const extPattern = kind === 'video'
+                    ? ALLOWED_VIDEO_EXTS
+                    : kind === 'logo'
+                        ? ALLOWED_LOGO_EXTS
+                        : ALLOWED_IMAGE_EXTS;
                 if (!extPattern.test(pathname)) {
                     throw new UploadValidationError(
                         kind === 'video'
                             ? 'Unsupported video extension. Allowed: MP4, WebM.'
-                            : 'Unsupported image extension. Allowed: JPEG, PNG, WebP, GIF.'
+                            : kind === 'logo'
+                                ? 'Unsupported logo extension. Allowed: PNG, JPG, JPEG, WEBP.'
+                                : 'Unsupported image extension. Allowed: JPEG, PNG, WebP, GIF.'
                     );
                 }
 
                 return {
-                    allowedContentTypes: kind === 'video' ? ALLOWED_VIDEO_TYPES : ALLOWED_IMAGE_TYPES,
-                    maximumSizeInBytes: kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES,
+                    allowedContentTypes: kind === 'video'
+                        ? ALLOWED_VIDEO_TYPES
+                        : kind === 'logo'
+                            ? ALLOWED_LOGO_TYPES
+                            : ALLOWED_IMAGE_TYPES,
+                    maximumSizeInBytes: kind === 'video'
+                        ? MAX_VIDEO_BYTES
+                        : kind === 'logo'
+                            ? MAX_LOGO_BYTES
+                            : MAX_IMAGE_BYTES,
                     addRandomSuffix: true,
                     tokenPayload: JSON.stringify({
                         cafeSlug: adminAuth.cafe.slug,

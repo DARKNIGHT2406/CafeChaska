@@ -13,6 +13,7 @@ import {
     Smartphone,
     Store,
 } from 'lucide-react';
+import CafeBrandLogo from '@/components/CafeBrandLogo';
 import MenuItemCard from '@/components/MenuItemCard';
 import { API_URL } from '@/config';
 
@@ -418,6 +419,19 @@ export default function CustomerOrderPage({ params }) {
         return (
             <div className="flex flex-col items-center justify-center min-h-screen bg-cream px-4 py-8 text-center animate-in fade-in zoom-in duration-300">
                 <div className="bg-white p-6 rounded-3xl shadow-md border border-wood/10 w-full max-w-sm space-y-5">
+                    <div className="flex items-center justify-center gap-2.5 pb-3 border-b border-wood/10">
+                        <CafeBrandLogo
+                            logoUrl={tableInfo?.cafeLogoUrl}
+                            cafeName={displayCafeName}
+                            sizeClass="w-8 h-8"
+                            textClass="text-xs"
+                            shapeClass="rounded-lg"
+                        />
+                        <div className="text-left min-w-0">
+                            <p className="text-sm font-bold text-dark truncate leading-tight">{displayCafeName}</p>
+                            <p className="text-[10px] uppercase tracking-widest text-wood font-medium">Table {displayTable}</p>
+                        </div>
+                    </div>
                     {!isUpi && (
                         <>
                             <div className="w-16 h-16 mx-auto rounded-full bg-cream flex items-center justify-center text-wood">
@@ -687,12 +701,18 @@ export default function CustomerOrderPage({ params }) {
         <div className="min-h-screen bg-cream pb-32 font-sans selection:bg-wood/20">
             {/* Minimal Header */}
             <div className="sticky top-0 z-20 bg-cream/80 backdrop-blur-md px-4 py-3 flex justify-between items-center border-b border-wood/5">
-                <div>
-                    <h1 className="font-extrabold text-xl text-dark tracking-tight leading-none">{displayCafeName}</h1>
-                    <p className="text-[10px] uppercase tracking-widest text-wood font-medium">Table {displayTable}</p>
-                </div>
-                <div className="w-8 h-8 rounded-full bg-wood text-cream flex items-center justify-center font-bold text-xs">
-                    {displayCafeName.charAt(0).toUpperCase()}
+                <div className="flex items-center gap-3 min-w-0">
+                    <CafeBrandLogo
+                        logoUrl={tableInfo?.cafeLogoUrl}
+                        cafeName={displayCafeName}
+                        sizeClass="w-9 h-9"
+                        textClass="text-xs"
+                        shapeClass="rounded-xl"
+                    />
+                    <div className="min-w-0">
+                        <h1 className="font-extrabold text-xl text-dark tracking-tight leading-none truncate">{displayCafeName}</h1>
+                        <p className="text-[10px] uppercase tracking-widest text-wood font-medium mt-0.5">Table {displayTable}</p>
+                    </div>
                 </div>
             </div>
 

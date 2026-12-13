@@ -23,12 +23,14 @@ export async function ensureSchema() {
                 name TEXT NOT NULL,
                 password TEXT NOT NULL,
                 theme TEXT DEFAULT 'japandi',
+                logo_url TEXT,
                 upi_id TEXT DEFAULT '',
                 upi_payee_name TEXT DEFAULT '',
                 token_version INTEGER NOT NULL DEFAULT 1,
                 created_at TIMESTAMPTZ DEFAULT NOW()
             )
         `;
+        await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS logo_url TEXT`;
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS upi_id TEXT DEFAULT ''`;
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS upi_payee_name TEXT DEFAULT ''`;
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1`;

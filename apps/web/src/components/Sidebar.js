@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useCallback } from 'react';
 import { ClipboardList, Menu, X } from 'lucide-react';
+import CafeBrandLogo from '@/components/CafeBrandLogo';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { clearAuthToken, getAuthHeaders } from '@/lib/cafeAuth';
@@ -123,7 +124,16 @@ export default function Sidebar({ cafeSlug }) {
         <>
             {/* Mobile Header */}
             <div aria-hidden={isMobileMenuOpen} className="md:hidden fixed top-0 left-0 right-0 bg-white border-b border-wood/10 p-4 flex justify-between items-center z-30">
-                <h2 className="text-lg font-bold text-wood truncate pr-3">{displayName}</h2>
+                <div className="flex items-center gap-2.5 min-w-0 pr-3">
+                    <CafeBrandLogo
+                        logoUrl={cafe?.logoUrl}
+                        cafeName={displayName}
+                        sizeClass="w-8 h-8"
+                        textClass="text-xs"
+                        shapeClass="rounded-lg"
+                    />
+                    <h2 className="text-lg font-bold text-wood truncate">{displayName}</h2>
+                </div>
                 <button
                     type="button"
                     onClick={toggleMenu}
@@ -151,13 +161,33 @@ export default function Sidebar({ cafeSlug }) {
                 md:translate-x-0 md:flex
             `}>
                 <div className="p-6 border-b border-wood/5 hidden md:block">
-                    <h2 className="text-xl font-bold text-wood tracking-tight truncate">{displayName}</h2>
-                    <p className="text-xs text-dark/40 uppercase tracking-widest mt-1">Manager • {cafeSlug}</p>
+                    <div className="flex items-center gap-3">
+                        <CafeBrandLogo
+                            logoUrl={cafe?.logoUrl}
+                            cafeName={displayName}
+                            sizeClass="w-10 h-10"
+                            textClass="text-sm"
+                            shapeClass="rounded-xl"
+                        />
+                        <div className="min-w-0">
+                            <h2 className="text-xl font-bold text-wood tracking-tight truncate">{displayName}</h2>
+                            <p className="text-xs text-dark/40 uppercase tracking-widest mt-0.5">Manager • {cafeSlug}</p>
+                        </div>
+                    </div>
                 </div>
 
                 {/* Mobile Menu Header inside Sidebar */}
                 <div className="p-6 border-b border-wood/5 md:hidden flex justify-between items-center">
-                    <h2 className="text-xl font-bold text-wood truncate pr-2">{displayName}</h2>
+                    <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                        <CafeBrandLogo
+                            logoUrl={cafe?.logoUrl}
+                            cafeName={displayName}
+                            sizeClass="w-8 h-8"
+                            textClass="text-xs"
+                            shapeClass="rounded-lg"
+                        />
+                        <h2 className="text-xl font-bold text-wood truncate">{displayName}</h2>
+                    </div>
                     <button
                         type="button"
                         onClick={() => setIsMobileMenuOpen(false)}

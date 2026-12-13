@@ -1,11 +1,13 @@
 'use client';
 
-import { use, useEffect, useState } from 'react';
-import { CheckCircle2, AlertCircle, ExternalLink, Eye, EyeOff, KeyRound, QrCode, Store } from 'lucide-react';
+import { use, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, AlertCircle, ExternalLink, Eye, EyeOff, KeyRound, QrCode, Store, Trash2, Upload } from 'lucide-react';
+import CafeBrandLogo from '@/components/CafeBrandLogo';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 import { MAX_CAFE_NAME_LENGTH, validateCafeName } from '@/lib/cafeValidation';
+import { prepareCompressedLogo, uploadLogoAsset } from '@/lib/logoUpload';
 import {
     getUtf8ByteLength,
     MAX_PASSWORD_BCRYPT_BYTES,
@@ -17,10 +19,16 @@ const CLIENT_UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,64}$/;
 
 export default function SettingsPage({ params }) {
     const { cafe_slug } = use(params);
-    const { cafe, loading, updateCafeName, refreshCafe } = useCafe();
+    const { cafe, loading, updateCafeProfile, refreshCafe } = useCafe();
 
     const currentName = cafe?.name || cafe_slug;
+    const currentLogoUrl = cafe?.logoUrl || null;
     const [draftName, setDraftName] = useState(null);
+    const [draftLogoUrl, setDraftLogoUrl] = useState(undefined);
+    const [pendingLogo, setPendingLogo] = useState(null);
+    const [logoProcessing, setLogoProcessing] = useState(false);
+    const [logoError, setLogoError] = useState('');
+    const logoInputRef = useRef(null);
     const [saving, setSaving] = useState(false);
     const [toast, setToast] = useState(null);
 
@@ -65,8 +73,36 @@ export default function SettingsPage({ params }) {
 
     const inputValue = draftName !== null ? draftName : currentName;
     const trimmedInput = inputValue.trim();
-    const isUnchanged = trimmedInput === currentName.trim();
-    const isDisabled = loading || saving || trimmedInput.length === 0 || isUnchanged;
+    const isNameUnchanged = trimmedInput === currentName.trim();
+    const previewLogoUrl = draftLogoUrl !== undefined ? (draftLogoUrl || null) : currentLogoUrl;
+    const isLogoChanged = draftLogoUrl !== undefined && (previewLogoUrl || null) !== currentLogoUrl;
+    const isDisabled = loading || saving || logoProcessing || trimmedInput.length === 0 || (isNameUnchanged && !isLogoChanged);
+
+    const handleLogoFileChange = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setLogoError('');
+        setToast(null);
+        setLogoProcessing(true);
+        try {
+            const compressed = await prepareCompressedLogo(file);
+            setPendingLogo(compressed);
+            setDraftLogoUrl(compressed.dataUrl);
+        } catch (err) {
+            setLogoError(err.message || 'Failed to process logo image');
+        } finally {
+            setLogoProcessing(false);
+            if (e.target) e.target.value = '';
+        }
+    };
+
+    const handleRemoveLogo = () => {
+        setLogoError('');
+        setToast(null);
+        setPendingLogo(null);
+        setDraftLogoUrl('');
+        if (logoInputRef.current) logoInputRef.current.value = '';
+    };
 
     const newPasswordBytes = getUtf8ByteLength(newPassword);
     const newPasswordPolicy = newPassword
@@ -88,6 +124,7 @@ export default function SettingsPage({ params }) {
     const handleSubmit = async (e) => {
         e.preventDefault();
         setToast(null);
+        setLogoError('');
 
         const check = validateCafeName(inputValue);
         if (!check.valid) {
@@ -97,11 +134,30 @@ export default function SettingsPage({ params }) {
 
         setSaving(true);
         try {
-            const updated = await updateCafeName(check.name);
+            let finalLogoUrl;
+            if (isLogoChanged) {
+                if (pendingLogo) {
+                    finalLogoUrl = await uploadLogoAsset({
+                        cafeSlug: cafe?.slug || cafe_slug,
+                        compressed: pendingLogo,
+                    });
+                } else {
+                    finalLogoUrl = previewLogoUrl || null;
+                }
+            }
+
+            const updated = await updateCafeProfile({
+                name: check.name,
+                ...(isLogoChanged ? { logoUrl: finalLogoUrl } : {}),
+            });
             setDraftName(null);
+            setDraftLogoUrl(undefined);
+            setPendingLogo(null);
             setToast({
                 type: 'success',
-                message: `Cafe name updated to "${updated?.name || check.name}"`,
+                message: isLogoChanged
+                    ? `Branding updated for "${updated?.name || check.name}"`
+                    : `Cafe name updated to "${updated?.name || check.name}"`,
             });
         } catch (err) {
             setToast({
@@ -256,59 +312,119 @@ export default function SettingsPage({ params }) {
                 </div>
 
                 <form onSubmit={handleSubmit} className="space-y-6">
-                    <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                            <label htmlFor="cafe-name" className="block text-sm font-semibold text-dark/80">
-                                Cafe Display Name
-                            </label>
-                            <span className="text-xs text-dark/45">
-                                {inputValue.length}/{MAX_CAFE_NAME_LENGTH}
-                            </span>
+                    {/* Cafe Logo + Display Name */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
+                        <div className="bg-cream/40 border border-wood/15 rounded-2xl p-4 flex flex-col items-center text-center gap-3">
+                            <CafeBrandLogo
+                                logoUrl={previewLogoUrl}
+                                cafeName={trimmedInput || currentName}
+                                sizeClass="w-20 h-20"
+                                textClass="text-2xl"
+                                shapeClass="rounded-2xl"
+                            />
+                            <div className="space-y-2 w-full">
+                                <input
+                                    ref={logoInputRef}
+                                    id="cafe-logo-input"
+                                    type="file"
+                                    accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                                    disabled={loading || saving || logoProcessing}
+                                    onChange={handleLogoFileChange}
+                                    className="sr-only"
+                                />
+                                <label
+                                    htmlFor="cafe-logo-input"
+                                    className={`w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-wood/25 bg-white text-wood hover:bg-cream transition-colors cursor-pointer ${loading || saving || logoProcessing ? 'opacity-50 pointer-events-none' : ''}`}
+                                >
+                                    <Upload size={14} />
+                                    {logoProcessing
+                                        ? 'Processing...'
+                                        : previewLogoUrl
+                                            ? 'Change Logo'
+                                            : 'Upload Logo'}
+                                </label>
+                                {previewLogoUrl && (
+                                    <button
+                                        type="button"
+                                        disabled={loading || saving || logoProcessing}
+                                        onClick={handleRemoveLogo}
+                                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 transition-colors disabled:opacity-50"
+                                    >
+                                        <Trash2 size={13} />
+                                        Remove Logo
+                                    </button>
+                                )}
+                                <p className="text-[11px] text-dark/50">
+                                    PNG, JPG, WEBP • Max 2MB
+                                </p>
+                                {logoError && (
+                                    <p role="alert" className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 text-left">
+                                        {logoError}
+                                    </p>
+                                )}
+                            </div>
                         </div>
-                        <input
-                            id="cafe-name"
-                            type="text"
-                            maxLength={MAX_CAFE_NAME_LENGTH}
-                            value={inputValue}
-                            disabled={loading || saving}
-                            onChange={(e) => {
-                                setDraftName(e.target.value);
-                                if (toast) setToast(null);
-                            }}
-                            placeholder="e.g. Brew & Bites"
-                            className="w-full px-4 py-3 rounded-xl border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/25 text-dark font-medium disabled:opacity-60"
-                            required
-                        />
-                        <p className="mt-1.5 text-xs text-dark/50">
-                            Updates your sidebar, mobile header, and browser tab immediately.
-                        </p>
-                    </div>
 
-                    <div>
-                        <label htmlFor="cafe-code" className="block text-sm font-semibold text-dark/80 mb-1.5">
-                            Cafe Code / Route Identifier
-                        </label>
-                        <input
-                            id="cafe-code"
-                            type="text"
-                            value={cafe?.slug || cafe_slug}
-                            readOnly
-                            disabled
-                            className="w-full px-4 py-3 rounded-xl border border-wood/10 bg-gray-50 text-dark/60 font-mono text-sm cursor-not-allowed"
-                        />
-                        <p className="mt-1.5 text-xs text-dark/45">
-                            Your Cafe Code stays fixed so printed table QR codes and dashboard URLs remain valid.
-                        </p>
+                        <div className="md:col-span-2 space-y-5">
+                            <div>
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <label htmlFor="cafe-name" className="block text-sm font-semibold text-dark/80">
+                                        Cafe Display Name
+                                    </label>
+                                    <span className="text-xs text-dark/45">
+                                        {inputValue.length}/{MAX_CAFE_NAME_LENGTH}
+                                    </span>
+                                </div>
+                                <input
+                                    id="cafe-name"
+                                    type="text"
+                                    maxLength={MAX_CAFE_NAME_LENGTH}
+                                    value={inputValue}
+                                    disabled={loading || saving}
+                                    onChange={(e) => {
+                                        setDraftName(e.target.value);
+                                        if (toast) setToast(null);
+                                    }}
+                                    placeholder="e.g. Brew & Bites"
+                                    className="w-full px-4 py-3 rounded-xl border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/25 text-dark font-medium disabled:opacity-60"
+                                    required
+                                />
+                                <p className="mt-1.5 text-xs text-dark/50">
+                                    Updates your sidebar, mobile header, QR menu, and browser tab immediately.
+                                </p>
+                            </div>
+
+                            <div>
+                                <label htmlFor="cafe-code" className="block text-sm font-semibold text-dark/80 mb-1.5">
+                                    Cafe Code / Route Identifier
+                                </label>
+                                <input
+                                    id="cafe-code"
+                                    type="text"
+                                    value={cafe?.slug || cafe_slug}
+                                    readOnly
+                                    disabled
+                                    className="w-full px-4 py-3 rounded-xl border border-wood/10 bg-gray-50 text-dark/60 font-mono text-sm cursor-not-allowed"
+                                />
+                                <p className="mt-1.5 text-xs text-dark/45">
+                                    Your Cafe Code stays fixed so printed table QR codes and dashboard URLs remain valid.
+                                </p>
+                            </div>
+                        </div>
                     </div>
 
                     <div className="pt-2 flex items-center justify-end gap-3">
-                        {draftName !== null && !isUnchanged && (
+                        {(!isNameUnchanged || isLogoChanged) && (
                             <button
                                 type="button"
-                                disabled={saving}
+                                disabled={saving || logoProcessing}
                                 onClick={() => {
                                     setDraftName(null);
+                                    setDraftLogoUrl(undefined);
+                                    setPendingLogo(null);
+                                    setLogoError('');
                                     setToast(null);
+                                    if (logoInputRef.current) logoInputRef.current.value = '';
                                 }}
                                 className="px-5 py-2.5 rounded-xl border border-wood/20 text-sm font-medium text-dark/70 hover:bg-cream/50 transition-colors disabled:opacity-50"
                             >

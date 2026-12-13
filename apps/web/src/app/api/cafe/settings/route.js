@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireCafeAdmin } from '@/lib/serverAuth';
-import { getCafeBySlug, updateCafeProfileName } from '@/lib/cafeSettings';
+import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
 import { buildUpiPaymentPayload } from '@/lib/upi';
 
 export const runtime = 'nodejs';
@@ -42,7 +42,14 @@ export async function PATCH(request) {
             return NextResponse.json({ message: 'Forbidden: cross-cafe access denied' }, { status: 403 });
         }
 
-        const result = await updateCafeProfileName(auth.cafe.slug, body.name);
+        const hasLogoField = Object.prototype.hasOwnProperty.call(body, 'logoUrl')
+            || Object.prototype.hasOwnProperty.call(body, 'logo_url');
+        const incomingLogo = Object.prototype.hasOwnProperty.call(body, 'logoUrl') ? body.logoUrl : body.logo_url;
+
+        const result = await updateCafeProfile(auth.cafe.slug, {
+            name: body.name,
+            ...(hasLogoField ? { logoUrl: incomingLogo } : {}),
+        });
         if (result.error) {
             return NextResponse.json({ message: result.error }, { status: result.status });
         }

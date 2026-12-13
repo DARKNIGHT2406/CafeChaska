@@ -18,7 +18,7 @@ export async function GET(_request, context) {
                 LIMIT 1
             `,
             sql`
-                SELECT name, slug, upi_id
+                SELECT name, slug, logo_url, upi_id
                 FROM cafes
                 WHERE slug = ${cafeId}
                 LIMIT 1
@@ -29,11 +29,14 @@ export async function GET(_request, context) {
             return NextResponse.json({ message: 'Invalid table for this cafe' }, { status: 404 });
         }
 
+        const cafeLogoUrl = cafeRows[0]?.logo_url || null;
         return NextResponse.json({
             id: tableRows[0].id,
             tableNumber: tableRows[0].table_number,
             cafeId: tableRows[0].cafe_id,
             cafeName: cafeRows[0]?.name || cafeId,
+            cafeLogoUrl,
+            logo_url: cafeLogoUrl,
             upiEnabled: Boolean(cafeRows[0]?.upi_id),
         });
     } catch (err) {

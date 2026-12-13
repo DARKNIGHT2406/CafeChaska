@@ -176,23 +176,23 @@ export default function Sidebar({ cafeSlug }) {
                                 key={link.href}
                                 href={link.href}
                                 onClick={() => setIsMobileMenuOpen(false)}
-                                className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl transition-all ${isActive
+                                className={`flex items-center justify-between gap-2 px-3 py-3 rounded-xl transition-all ${isActive
                                     ? 'bg-wood text-cream shadow-md'
                                     : 'text-dark/60 hover:bg-cream hover:text-wood'
                                     }`}
                             >
-                                <span className="flex items-center gap-3 min-w-0">
+                                <span className="flex items-center gap-2.5 min-w-0">
                                     {IconComponent ? (
-                                        <IconComponent size={20} className="shrink-0" />
+                                        <IconComponent size={18} className="shrink-0" />
                                     ) : (
-                                        <span className="text-xl shrink-0">{link.icon}</span>
+                                        <span className="text-lg shrink-0">{link.icon}</span>
                                     )}
-                                    <span className="font-medium truncate">{link.name}</span>
+                                    <span className="text-sm font-medium whitespace-nowrap">{link.name}</span>
                                 </span>
 
                                 {typeof link.badge === 'number' && link.badge > 0 && (
                                     <span
-                                        aria-label={`${link.badge} pending orders`}
+                                        aria-label={`${link.badge} pending order${link.badge === 1 ? '' : 's'}`}
                                         className={`px-2 py-0.5 text-xs font-bold rounded-full shrink-0 ${isActive
                                             ? 'bg-cream text-wood'
                                             : 'bg-amber-500 text-white animate-pulse'

@@ -53,7 +53,8 @@ function formatTimeAgo(isoDate) {
 export default function Dashboard({ params }) {
     const { cafe_slug } = use(params);
     const router = useRouter();
-    const { isAuthenticated, loading: cafeLoading } = useCafe();
+    const { cafe, isAuthenticated, loading: cafeLoading } = useCafe();
+    const displayCafeName = cafe?.name || cafe_slug;
 
     const [range, setRange] = useState('today');
     const [chartMetric, setChartMetric] = useState('revenue');
@@ -214,7 +215,7 @@ export default function Dashboard({ params }) {
                         </span>
                     </div>
                     <p className="text-dark/60 mt-1">
-                        Live performance overview for <span className="font-semibold text-wood">{cafe_slug}</span>
+                        Live performance overview for <span className="font-semibold text-wood">{displayCafeName}</span>
                     </p>
                 </div>
 
@@ -293,7 +294,7 @@ export default function Dashboard({ params }) {
                     <KpiCard
                         title="Tables & Menu"
                         value={`${kpis.busyTablesCount} / ${kpis.totalTables}`}
-                        subtitle={`Busy Tables • ${kpis.totalMenuItems} Menu Items`}
+                        subtitle={`Busy Tables • ${kpis.totalMenuItems} Menu Item${kpis.totalMenuItems === 1 ? '' : 's'}`}
                         icon={<UtensilsCrossed size={18} className="text-wood" />}
                     />
                 </div>
@@ -438,7 +439,7 @@ export default function Dashboard({ params }) {
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                     <div>
                         <h2 className="text-lg font-bold text-dark">Recent Orders</h2>
-                        <p className="text-xs text-dark/50">Latest incoming QR table orders for {cafe_slug}</p>
+                        <p className="text-xs text-dark/50">Latest incoming QR table orders for {displayCafeName}</p>
                     </div>
                     <Link
                         href={`/${cafe_slug}/order-management`}
@@ -456,7 +457,7 @@ export default function Dashboard({ params }) {
                     </div>
                 ) : recentOrders.length === 0 ? (
                     <div className="py-12 rounded-xl border border-dashed border-wood/20 bg-cream/25 text-center">
-                        <p className="font-medium text-wood/70">No orders yet for {cafe_slug}</p>
+                        <p className="font-medium text-wood/70">No orders yet for {displayCafeName}</p>
                         <p className="text-xs text-dark/45 mt-1">
                             Scan a table QR code to place your first order and watch metrics update live.
                         </p>

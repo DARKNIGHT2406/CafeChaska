@@ -1,12 +1,14 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 
 const CafeContext = createContext(null);
 
 export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
+    const pathname = usePathname();
     const [cafe, setCafe] = useState(() => initialCafe || { slug: cafeSlug, name: cafeSlug, theme: 'japandi' });
     const [loading, setLoading] = useState(!initialCafe);
     const isAuthenticated = Boolean(cafe?.id && cafe?.slug === cafeSlug);
@@ -66,10 +68,14 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
 
     useEffect(() => {
         const displayName = cafe?.name || cafeSlug;
-        if (displayName) {
-            document.title = `${displayName} | Dashboard`;
-        }
-    }, [cafe?.name, cafeSlug]);
+        if (!displayName) return;
+        let section = 'Dashboard';
+        if (pathname?.includes('/order-management')) section = 'Order Management';
+        else if (pathname?.includes('/menu-management')) section = 'Menu';
+        else if (pathname?.includes('/table-management')) section = 'Tables';
+        else if (pathname?.includes('/settings')) section = 'Settings';
+        document.title = `${displayName} | ${section}`;
+    }, [cafe?.name, cafeSlug, pathname]);
 
     const updateCafeName = useCallback(async (rawName) => {
         const nextName = String(rawName || '').trim();

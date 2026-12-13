@@ -55,7 +55,8 @@ function playNewOrderChime() {
 export default function OrderManagementPage({ params }) {
     const { cafe_slug } = use(params);
     const router = useRouter();
-    const { isAuthenticated, loading: cafeLoading } = useCafe();
+    const { cafe, isAuthenticated, loading: cafeLoading } = useCafe();
+    const displayCafeName = cafe?.name || cafe_slug;
 
     const [orders, setOrders] = useState([]);
     const [activeTab, setActiveTab] = useState('pending');
@@ -270,7 +271,7 @@ export default function OrderManagementPage({ params }) {
                             {streamConnected ? 'Live' : 'Syncing'}
                         </span>
                     </div>
-                    <p className="text-dark/60 mt-1">Incoming QR table orders for <span className="font-semibold text-wood">{cafe_slug}</span></p>
+                    <p className="text-dark/60 mt-1">Incoming QR table orders for <span className="font-semibold text-wood">{displayCafeName}</span></p>
                 </div>
 
                 <button

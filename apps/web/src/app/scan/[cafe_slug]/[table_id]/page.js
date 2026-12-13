@@ -114,6 +114,12 @@ export default function CustomerOrderPage({ params }) {
     const displayTable = tableInfo?.tableNumber || table_id?.slice(0, 4);
     const displayCafeName = tableInfo?.cafeName || cafe_slug;
 
+    useEffect(() => {
+        if (tableInfo?.cafeName) {
+            document.title = `${tableInfo.cafeName} | Menu`;
+        }
+    }, [tableInfo?.cafeName]);
+
     const placeOrder = async () => {
         setOrderStatus('processing');
         setOrderError('');
@@ -304,7 +310,7 @@ export default function CustomerOrderPage({ params }) {
                 <div className="fixed bottom-4 left-4 right-4 z-40">
                     <div className="bg-wood text-cream rounded-xl p-4 shadow-xl shadow-wood/30 flex justify-between items-center animate-in slide-in-from-bottom-10 fade-in duration-300">
                         <div className="flex flex-col">
-                            <span className="text-xs font-medium text-cream/70 uppercase tracking-wider">{cartCount} Items • Table {displayTable}</span>
+                            <span className="text-xs font-medium text-cream/70 uppercase tracking-wider">{cartCount} Item{cartCount === 1 ? '' : 's'} • Table {displayTable}</span>
                             <span className="font-bold text-lg">₹{cartTotal}</span>
                         </div>
                         <button

@@ -95,3 +95,30 @@ export async function PUT(request, context) {
         return NextResponse.json({ message: 'Failed to update menu item' }, { status: 500 });
     }
 }
+
+// DELETE /api/menu-items/:id (Protected)
+export async function DELETE(request, context) {
+    try {
+        const auth = requireCafeAdmin(request);
+        if (auth.errorResponse) return auth.errorResponse;
+
+        const { id } = await context.params;
+        const cafeId = auth.cafe.slug;
+
+        await ensureSchema();
+        const sql = getSql();
+        const rows = await sql`
+            DELETE FROM menu_items
+            WHERE id = ${id} AND cafe_id = ${cafeId}
+            RETURNING id
+        `;
+        if (rows.length === 0) {
+            return NextResponse.json({ message: 'Item not found' }, { status: 404 });
+        }
+
+        return NextResponse.json({ message: 'Item deleted' });
+    } catch (err) {
+        console.error('Delete menu item error:', err);
+        return NextResponse.json({ message: 'Failed to delete menu item' }, { status: 500 });
+    }
+}

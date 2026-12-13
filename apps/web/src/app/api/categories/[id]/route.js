@@ -52,3 +52,46 @@ export async function PUT(request, context) {
         return NextResponse.json({ message: 'Failed to update category' }, { status: 500 });
     }
 }
+
+// DELETE /api/categories/:id (Protected; blocks if category still has menu items)
+export async function DELETE(request, context) {
+    try {
+        const auth = requireCafeAdmin(request);
+        if (auth.errorResponse) return auth.errorResponse;
+
+        const { id } = await context.params;
+        const cafeId = auth.cafe.slug;
+
+        await ensureSchema();
+        const sql = getSql();
+
+        const catRows = await sql`
+            SELECT id FROM categories
+            WHERE id = ${id} AND cafe_id = ${cafeId}
+            LIMIT 1
+        `;
+        if (catRows.length === 0) {
+            return NextResponse.json({ message: 'Category not found' }, { status: 404 });
+        }
+
+        const countRows = await sql`
+            SELECT COUNT(*)::int AS count FROM menu_items
+            WHERE category_id = ${id} AND cafe_id = ${cafeId}
+        `;
+        if ((countRows[0]?.count || 0) > 0) {
+            return NextResponse.json(
+                { message: 'Cannot delete a category that has menu items. Delete or move its items first.' },
+                { status: 409 }
+            );
+        }
+
+        await sql`
+            DELETE FROM categories
+            WHERE id = ${id} AND cafe_id = ${cafeId}
+        `;
+        return NextResponse.json({ message: 'Category deleted' });
+    } catch (err) {
+        console.error('Delete category error:', err);
+        return NextResponse.json({ message: 'Failed to delete category' }, { status: 500 });
+    }
+}

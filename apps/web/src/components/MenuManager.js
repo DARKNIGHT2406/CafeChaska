@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Edit, Trash2, X } from 'lucide-react';
+import { AlertCircle, Trash2 } from 'lucide-react';
 import ItemModal from '@/components/ItemModal';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -12,6 +12,7 @@ export default function MenuManager({ cafeSlug }) {
     const [items, setItems] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [errorMessage, setErrorMessage] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingItem, setEditingItem] = useState(null);
 
@@ -19,31 +20,76 @@ export default function MenuManager({ cafeSlug }) {
     const [editingCategoryId, setEditingCategoryId] = useState(null);
     const [tempName, setTempName] = useState('');
 
+    // Add Category State
+    const [isAddingCategory, setIsAddingCategory] = useState(false);
+    const [newCategoryName, setNewCategoryName] = useState('');
+    const [categoryBusy, setCategoryBusy] = useState(false);
+
     // Fetch Categories on Mount
     useEffect(() => {
-        fetch(`${API_URL}/api/categories/${cafeSlug}`, { headers: { 'ngrok-skip-browser-warning': 'true' } })
-            .then(res => res.json())
-            .then(data => {
-                setCategories(data);
-                if (data.length > 0) setSelectedCategory(data[0].id);
-            })
-            .catch(err => console.error(err));
+        let active = true;
+        const loadCategories = async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/categories/${cafeSlug}`, {
+                    headers: getAuthHeaders(),
+                    credentials: 'include',
+                });
+                const data = await res.json().catch(() => []);
+                if (!res.ok) {
+                    throw new Error(data.message || 'Failed to load categories');
+                }
+                if (active) {
+                    const list = Array.isArray(data) ? data : [];
+                    setCategories(list);
+                    if (list.length > 0) {
+                        setSelectedCategory(list[0].id);
+                    } else {
+                        setLoading(false);
+                    }
+                    setErrorMessage('');
+                }
+            } catch (err) {
+                console.error(err);
+                if (active) {
+                    setErrorMessage(err.message || 'Failed to load categories');
+                    setLoading(false);
+                }
+            }
+        };
+        loadCategories();
+        return () => { active = false; };
     }, [cafeSlug]);
 
     // Fetch Items when Category changes
     useEffect(() => {
         if (!selectedCategory) return;
-        setLoading(true);
-        fetch(`${API_URL}/api/menu-items/${cafeSlug}?categoryId=${selectedCategory}`, { headers: { 'ngrok-skip-browser-warning': 'true' } })
-            .then(res => res.json())
-            .then(data => {
-                setItems(data);
-                setLoading(false);
-            })
-            .catch(err => {
+        let active = true;
+        const loadItems = async () => {
+            setLoading(true);
+            try {
+                const res = await fetch(`${API_URL}/api/menu-items/${cafeSlug}?categoryId=${selectedCategory}`, {
+                    headers: getAuthHeaders(),
+                    credentials: 'include',
+                });
+                const data = await res.json().catch(() => []);
+                if (!res.ok) {
+                    throw new Error(data.message || 'Failed to load menu items');
+                }
+                if (active) {
+                    setItems(Array.isArray(data) ? data : []);
+                    setErrorMessage('');
+                }
+            } catch (err) {
                 console.error(err);
-                setLoading(false);
-            });
+                if (active) {
+                    setErrorMessage(err.message || 'Failed to load menu items');
+                }
+            } finally {
+                if (active) setLoading(false);
+            }
+        };
+        loadItems();
+        return () => { active = false; };
     }, [selectedCategory, cafeSlug]);
 
     // Item CRUD
@@ -51,7 +97,6 @@ export default function MenuManager({ cafeSlug }) {
         const url = id
             ? `${API_URL}/api/menu-items/${id}`
             : `${API_URL}/api/menu-items`;
-
         const method = id ? 'PUT' : 'POST';
 
         try {
@@ -59,7 +104,7 @@ export default function MenuManager({ cafeSlug }) {
                 method,
                 headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 credentials: 'include',
-                body: JSON.stringify(payload)
+                body: JSON.stringify(payload),
             });
             const savedItem = await res.json().catch(() => ({}));
             if (!res.ok) {
@@ -67,18 +112,44 @@ export default function MenuManager({ cafeSlug }) {
             }
 
             if (id) {
-                setItems(items.map(i => i.id === id ? savedItem : i));
+                setItems(items.map(i => (i.id === id ? savedItem : i)));
             } else {
                 setItems([...items, savedItem]);
             }
+            setErrorMessage('');
             setIsModalOpen(false);
         } catch (err) {
             console.error('Save failed', err);
+            setErrorMessage(err.message || 'Failed to save item');
             alert(err.message || 'Failed to save item');
         }
     };
 
+    const handleDeleteItem = async (item) => {
+        if (!confirm(`Delete "${item.name}" from the menu?`)) return;
+        try {
+            const res = await fetch(`${API_URL}/api/menu-items/${item.id}`, {
+                method: 'DELETE',
+                headers: getAuthHeaders(),
+                credentials: 'include',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.message || 'Failed to delete item');
+            }
+            setItems((prev) => prev.filter((i) => i.id !== item.id));
+            setErrorMessage('');
+        } catch (err) {
+            console.error(err);
+            setErrorMessage(err.message || 'Failed to delete item');
+        }
+    };
+
     const openAddModal = () => {
+        if (!selectedCategory) {
+            setErrorMessage('Create or select a category before adding a menu item.');
+            return;
+        }
         setEditingItem(null);
         setIsModalOpen(true);
     };
@@ -88,22 +159,52 @@ export default function MenuManager({ cafeSlug }) {
         setIsModalOpen(true);
     };
 
-    // Category Editing Logic
+    // Category Create / Edit / Delete
+    const handleCreateCategory = async (e) => {
+        e.preventDefault();
+        const trimmed = newCategoryName.trim();
+        if (!trimmed || categoryBusy) return;
+
+        setCategoryBusy(true);
+        try {
+            const res = await fetch(`${API_URL}/api/categories`, {
+                method: 'POST',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
+                body: JSON.stringify({ name: trimmed }),
+            });
+            const created = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(created.message || 'Failed to create category');
+            }
+            setCategories((prev) => [...prev, created]);
+            setSelectedCategory(created.id);
+            setNewCategoryName('');
+            setIsAddingCategory(false);
+            setErrorMessage('');
+        } catch (err) {
+            console.error(err);
+            setErrorMessage(err.message || 'Failed to create category');
+        } finally {
+            setCategoryBusy(false);
+        }
+    };
+
     const handleStartEdit = (e, cat) => {
-        e.stopPropagation(); // prevent triggering selection
+        e.stopPropagation();
         setEditingCategoryId(cat.id);
         setTempName(cat.name);
     };
 
     const handleSaveCategory = async (id) => {
-        if (!tempName.trim()) {
+        const trimmed = tempName.trim();
+        if (!trimmed) {
             setEditingCategoryId(null);
             return;
         }
 
-        // Optimistic Update
         const originalCategories = [...categories];
-        const updatedCategories = categories.map(c => c.id === id ? { ...c, name: tempName } : c);
+        const updatedCategories = categories.map(c => (c.id === id ? { ...c, name: trimmed } : c));
         setCategories(updatedCategories);
         setEditingCategoryId(null);
 
@@ -112,21 +213,72 @@ export default function MenuManager({ cafeSlug }) {
                 method: 'PUT',
                 headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 credentials: 'include',
-                body: JSON.stringify({ name: tempName })
+                body: JSON.stringify({ name: trimmed }),
             });
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.message || 'Failed to update');
+                throw new Error(data.message || 'Failed to update category name');
             }
+            setErrorMessage('');
         } catch (err) {
             console.error(err);
-            alert(err.message || 'Failed to update category name');
-            setCategories(originalCategories); // Revert
+            setErrorMessage(err.message || 'Failed to update category name');
+            setCategories(originalCategories);
+        }
+    };
+
+    const handleDeleteCategory = async (e, cat) => {
+        e.stopPropagation();
+        if (categoryBusy) return;
+        if (!confirm(`Delete category "${cat.name}"? (Categories with items cannot be deleted.)`)) return;
+
+        setCategoryBusy(true);
+        try {
+            const res = await fetch(`${API_URL}/api/categories/${cat.id}`, {
+                method: 'DELETE',
+                headers: getAuthHeaders(),
+                credentials: 'include',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.message || 'Failed to delete category');
+            }
+            const remaining = categories.filter((c) => c.id !== cat.id);
+            setCategories(remaining);
+            if (selectedCategory === cat.id) {
+                setSelectedCategory(remaining[0]?.id || null);
+                if (remaining.length === 0) setItems([]);
+            }
+            setErrorMessage('');
+        } catch (err) {
+            console.error(err);
+            setErrorMessage(err.message || 'Failed to delete category');
+        } finally {
+            setCategoryBusy(false);
         }
     };
 
     return (
         <div className="w-full max-w-full">
+            {errorMessage && (
+                <div
+                    role="alert"
+                    className="mb-4 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center justify-between gap-3"
+                >
+                    <div className="flex items-center gap-2">
+                        <AlertCircle size={16} className="shrink-0" />
+                        <span>{errorMessage}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setErrorMessage('')}
+                        className="text-xs underline shrink-0"
+                    >
+                        Dismiss
+                    </button>
+                </div>
+            )}
+
             {/* Category Navigation */}
             <div className="flex overflow-x-auto gap-4 py-4 mb-4 md:mb-6 border-b border-wood/10 scrollbar-hide items-center">
                 {categories.map(cat => {
@@ -148,7 +300,7 @@ export default function MenuManager({ cafeSlug }) {
                     }
 
                     return (
-                        <div key={cat.id} className="relative group">
+                        <div key={cat.id} className="relative group shrink-0">
                             <button
                                 onClick={() => setSelectedCategory(cat.id)}
                                 onDoubleClick={(e) => handleStartEdit(e, cat)}
@@ -159,21 +311,64 @@ export default function MenuManager({ cafeSlug }) {
                             >
                                 {cat.name}
                             </button>
-                            {/* Tiny Edit Icon */}
                             <button
+                                type="button"
                                 onClick={(e) => handleStartEdit(e, cat)}
-                                className="absolute -top-1 -right-1 bg-white border border-wood/20 text-wood text-[10px] w-5 h-5 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
+                                className="absolute -top-1 right-4 bg-white border border-wood/20 text-wood text-[10px] w-5 h-5 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
                                 title="Edit Name"
                             >
                                 ✎
+                            </button>
+                            <button
+                                type="button"
+                                onClick={(e) => handleDeleteCategory(e, cat)}
+                                className="absolute -top-1 -right-1 bg-white border border-red-200 text-red-600 text-[11px] w-5 h-5 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
+                                title="Delete Category"
+                            >
+                                ×
                             </button>
                         </div>
                     );
                 })}
 
-                <button className="whitespace-nowrap px-6 py-2 rounded-full border border-dashed border-wood/30 text-wood hover:bg-wood/5 flex items-center gap-2">
-                    <span>+</span> Add Category
-                </button>
+                {isAddingCategory ? (
+                    <form onSubmit={handleCreateCategory} className="flex items-center gap-2 shrink-0">
+                        <input
+                            autoFocus
+                            value={newCategoryName}
+                            onChange={(e) => setNewCategoryName(e.target.value)}
+                            placeholder="Category name"
+                            maxLength={60}
+                            disabled={categoryBusy}
+                            className="px-4 py-2 rounded-full text-sm bg-white border border-wood/30 text-dark outline-none min-w-[140px]"
+                        />
+                        <button
+                            type="submit"
+                            disabled={categoryBusy || !newCategoryName.trim()}
+                            className="px-4 py-2 rounded-full text-sm font-semibold bg-wood text-cream disabled:opacity-50"
+                        >
+                            Add
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsAddingCategory(false);
+                                setNewCategoryName('');
+                            }}
+                            className="px-3 py-2 rounded-full text-sm text-dark/60 hover:bg-wood/10"
+                        >
+                            Cancel
+                        </button>
+                    </form>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={() => setIsAddingCategory(true)}
+                        className="whitespace-nowrap px-6 py-2 rounded-full border border-dashed border-wood/30 text-wood hover:bg-wood/5 flex items-center gap-2 shrink-0"
+                    >
+                        <span>+</span> Add Category
+                    </button>
+                )}
             </div>
 
             {/* Items Grid */}
@@ -186,6 +381,7 @@ export default function MenuManager({ cafeSlug }) {
                             key={item.id}
                             item={item}
                             onEdit={() => openEditModal(item)}
+                            onDelete={() => handleDeleteItem(item)}
                         />
                     ))}
 
@@ -212,7 +408,7 @@ export default function MenuManager({ cafeSlug }) {
     );
 }
 
-function ManagerItemCard({ item, onEdit }) {
+function ManagerItemCard({ item, onEdit, onDelete }) {
     const [isExpanded, setIsExpanded] = useState(false);
     const [currentImageIndex, setCurrentImageIndex] = useState(0);
 
@@ -247,7 +443,7 @@ function ManagerItemCard({ item, onEdit }) {
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.5 }}
                         className="w-full h-full object-cover"
-                        onError={(e) => e.target.src = 'https://placehold.co/400?text=Error'}
+                        onError={(e) => { e.target.src = 'https://placehold.co/400?text=Error'; }}
                     />
                 </AnimatePresence>
 
@@ -273,23 +469,34 @@ function ManagerItemCard({ item, onEdit }) {
 
             {/* Content */}
             <div className="p-4">
-                <div className="flex justify-between items-start mb-1">
-                    <div className="flex-1">
+                <div className="flex justify-between items-start gap-2 mb-1">
+                    <div className="flex-1 min-w-0">
                         <h3 className="font-bold text-lg text-dark leading-tight">{item.name}</h3>
                         <div className="font-bold text-wood">₹{item.price}</div>
                     </div>
 
-                    {/* Edit Button Area (Styled exactly like ADD button) */}
-                    <div className="flex flex-col items-end">
+                    <div className="flex items-center gap-2 shrink-0">
                         <motion.button
                             whileTap={{ scale: 0.9 }}
                             onClick={(e) => {
                                 e.stopPropagation();
                                 onEdit();
                             }}
-                            className="bg-cream text-wood border border-wood/20 px-6 py-2 rounded-lg font-bold shadow-sm uppercase text-sm hover:bg-wood hover:text-cream transition-colors"
+                            className="bg-cream text-wood border border-wood/20 px-4 py-2 rounded-lg font-bold shadow-sm uppercase text-xs hover:bg-wood hover:text-cream transition-colors"
                         >
                             EDIT
+                        </motion.button>
+                        <motion.button
+                            whileTap={{ scale: 0.9 }}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onDelete();
+                            }}
+                            title="Delete Item"
+                            aria-label={`Delete ${item.name}`}
+                            className="p-2 rounded-lg text-red-600 border border-red-200 hover:bg-red-50 transition-colors"
+                        >
+                            <Trash2 size={16} />
                         </motion.button>
                     </div>
                 </div>

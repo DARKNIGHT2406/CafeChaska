@@ -65,10 +65,20 @@ export default function OrderManagementPage({ params }) {
     const [updatingIds, setUpdatingIds] = useState({});
     const [nowMs, setNowMs] = useState(() => Date.now());
     const soundEnabledRef = useRef(true);
+    const chimedOrderIdsRef = useRef(new Set());
+    const initialLoadDoneRef = useRef(false);
 
     useEffect(() => {
         soundEnabledRef.current = soundEnabled;
     }, [soundEnabled]);
+
+    const triggerChimeOnce = useCallback((orderId) => {
+        if (!orderId || chimedOrderIdsRef.current.has(orderId)) return;
+        chimedOrderIdsRef.current.add(orderId);
+        if (soundEnabledRef.current) {
+            playNewOrderChime();
+        }
+    }, []);
 
     // Tick elapsed timestamps every 30 seconds
     useEffect(() => {
@@ -96,14 +106,28 @@ export default function OrderManagementPage({ params }) {
                 throw new Error('Failed to load orders');
             }
             const data = await res.json();
-            setOrders(Array.isArray(data) ? data : []);
+            const list = Array.isArray(data) ? data : [];
+            if (!initialLoadDoneRef.current) {
+                for (const o of list) {
+                    if (o?.id) chimedOrderIdsRef.current.add(o.id);
+                }
+                initialLoadDoneRef.current = true;
+            } else {
+                for (const o of list) {
+                    if (o?.id && o.status === 'pending' && !chimedOrderIdsRef.current.has(o.id)) {
+                        triggerChimeOnce(o.id);
+                        setNewOrderBanner(`New order from Table ${o.tableNumber || o.tableId?.slice(0, 4)}!`);
+                    }
+                }
+            }
+            setOrders(list);
             setError('');
         } catch (err) {
             setError(err.message || 'Unable to load orders');
         } finally {
             setLoading(false);
         }
-    }, [cafe_slug, router]);
+    }, [cafe_slug, router, triggerChimeOnce]);
 
     useEffect(() => {
         const authSlug = getAuthenticatedCafeSlug();
@@ -132,9 +156,9 @@ export default function OrderManagementPage({ params }) {
                     if (prev.some((o) => o.id === incoming.id)) return prev;
                     return [incoming, ...prev];
                 });
-                setNewOrderBanner(`New order from Table ${incoming.tableNumber || incoming.tableId?.slice(0, 4)}!`);
-                if (soundEnabledRef.current) {
-                    playNewOrderChime();
+                if (!chimedOrderIdsRef.current.has(incoming.id)) {
+                    setNewOrderBanner(`New order from Table ${incoming.tableNumber || incoming.tableId?.slice(0, 4)}!`);
+                    triggerChimeOnce(incoming.id);
                 }
             });
 
@@ -156,7 +180,7 @@ export default function OrderManagementPage({ params }) {
             if (eventSource) eventSource.close();
             clearInterval(fallbackPoll);
         };
-    }, [cafe_slug, fetchOrders, router]);
+    }, [cafe_slug, fetchOrders, router, triggerChimeOnce]);
 
     const updateOrder = async (orderId, payload) => {
         setUpdatingIds((prev) => ({ ...prev, [orderId]: true }));

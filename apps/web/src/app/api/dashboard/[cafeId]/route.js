@@ -4,33 +4,44 @@ import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+function toIstParts(date) {
+    const shifted = new Date(date.getTime() + IST_OFFSET_MS);
+    return {
+        year: shifted.getUTCFullYear(),
+        month: shifted.getUTCMonth(),
+        day: shifted.getUTCDate(),
+        hour: shifted.getUTCHours(),
+    };
+}
+
+function istMidnightToUtcDate(year, monthIndex, day) {
+    return new Date(Date.UTC(year, monthIndex, day) - IST_OFFSET_MS);
+}
+
 function getRangeBounds(range) {
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const nowParts = toIstParts(new Date());
+    const startOfToday = istMidnightToUtcDate(nowParts.year, nowParts.month, nowParts.day);
 
     if (range === 'today') {
-        const prevStart = new Date(startOfToday);
-        prevStart.setDate(prevStart.getDate() - 1);
-        return { startDate: startOfToday, prevStart, prevEnd: startOfToday, bucketType: 'hour', days: 1 };
+        const prevStart = new Date(startOfToday.getTime() - 24 * 3600 * 1000);
+        return { startDate: startOfToday, prevStart, prevEnd: startOfToday, bucketType: 'hour', days: 1, todayParts: nowParts };
     }
 
     if (range === '7d') {
-        const startDate = new Date(startOfToday);
-        startDate.setDate(startDate.getDate() - 6);
-        const prevStart = new Date(startDate);
-        prevStart.setDate(prevStart.getDate() - 7);
-        return { startDate, prevStart, prevEnd: startDate, bucketType: 'day', days: 7 };
+        const startDate = new Date(startOfToday.getTime() - 6 * 24 * 3600 * 1000);
+        const prevStart = new Date(startDate.getTime() - 7 * 24 * 3600 * 1000);
+        return { startDate, prevStart, prevEnd: startDate, bucketType: 'day', days: 7, todayParts: nowParts };
     }
 
     if (range === '30d') {
-        const startDate = new Date(startOfToday);
-        startDate.setDate(startDate.getDate() - 29);
-        const prevStart = new Date(startDate);
-        prevStart.setDate(prevStart.getDate() - 30);
-        return { startDate, prevStart, prevEnd: startDate, bucketType: 'day', days: 30 };
+        const startDate = new Date(startOfToday.getTime() - 29 * 24 * 3600 * 1000);
+        const prevStart = new Date(startDate.getTime() - 30 * 24 * 3600 * 1000);
+        return { startDate, prevStart, prevEnd: startDate, bucketType: 'day', days: 30, todayParts: nowParts };
     }
 
-    return { startDate: null, prevStart: null, prevEnd: null, bucketType: 'all', days: null };
+    return { startDate: null, prevStart: null, prevEnd: null, bucketType: 'all', days: null, todayParts: nowParts };
 }
 
 function calcTrendPercent(current, previous) {
@@ -39,14 +50,19 @@ function calcTrendPercent(current, previous) {
 }
 
 function formatDayKey(date) {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const d = String(date.getDate()).padStart(2, '0');
+    const parts = toIstParts(date);
+    const y = parts.year;
+    const m = String(parts.month + 1).padStart(2, '0');
+    const d = String(parts.day).padStart(2, '0');
     return `${y}-${m}-${d}`;
 }
 
 function formatDayLabel(date) {
-    return date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
+    return date.toLocaleDateString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        month: 'short',
+        day: 'numeric',
+    });
 }
 
 function formatHourLabel(hour) {
@@ -57,8 +73,7 @@ function formatHourLabel(hour) {
 }
 
 function buildTrendSeries(validOrders, bounds) {
-    const { bucketType, days } = bounds;
-    const now = new Date();
+    const { bucketType, days, startDate } = bounds;
 
     if (bucketType === 'hour') {
         const buckets = Array.from({ length: 24 }, (_, hour) => ({
@@ -68,23 +83,19 @@ function buildTrendSeries(validOrders, bounds) {
             orders: 0,
         }));
         for (const order of validOrders) {
-            const h = new Date(order.createdAt).getHours();
-            if (buckets[h]) {
-                buckets[h].revenue += Number(order.totalAmount) || 0;
-                buckets[h].orders += 1;
+            const { hour } = toIstParts(new Date(order.createdAt));
+            if (buckets[hour]) {
+                buckets[hour].revenue += Number(order.totalAmount) || 0;
+                buckets[hour].orders += 1;
             }
         }
         return buckets;
     }
 
-    if (bucketType === 'day' && days) {
+    if (bucketType === 'day' && days && startDate) {
         const bucketsMap = new Map();
-        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        start.setDate(start.getDate() - (days - 1));
-
         for (let i = 0; i < days; i++) {
-            const d = new Date(start);
-            d.setDate(start.getDate() + i);
+            const d = new Date(startDate.getTime() + i * 24 * 3600 * 1000);
             const key = formatDayKey(d);
             bucketsMap.set(key, {
                 key,

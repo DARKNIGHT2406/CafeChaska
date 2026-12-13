@@ -158,10 +158,27 @@ export async function GET(request, context) {
             activeOrderRows,
         ] = await Promise.all([
             bounds.startDate
-                ? sql`SELECT * FROM orders WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.startDate.toISOString()} ORDER BY created_at DESC`
-                : sql`SELECT * FROM orders WHERE cafe_id = ${cafeId} ORDER BY created_at DESC`,
+                ? sql`
+                    SELECT id, table_id, table_number, items, total_amount, status, payment_status, customer_name, created_at
+                    FROM orders
+                    WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.startDate.toISOString()}
+                    ORDER BY created_at DESC
+                    LIMIT 5000
+                `
+                : sql`
+                    SELECT id, table_id, table_number, items, total_amount, status, payment_status, customer_name, created_at
+                    FROM orders
+                    WHERE cafe_id = ${cafeId}
+                    ORDER BY created_at DESC
+                    LIMIT 5000
+                `,
             bounds.prevStart && bounds.prevEnd
-                ? sql`SELECT total_amount, status FROM orders WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.prevStart.toISOString()} AND created_at < ${bounds.prevEnd.toISOString()}`
+                ? sql`
+                    SELECT total_amount, status
+                    FROM orders
+                    WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.prevStart.toISOString()} AND created_at < ${bounds.prevEnd.toISOString()}
+                    LIMIT 5000
+                `
                 : Promise.resolve(null),
             sql`SELECT id, table_number FROM cafe_tables WHERE cafe_id = ${cafeId}`,
             sql`SELECT COUNT(*)::int AS count FROM menu_items WHERE cafe_id = ${cafeId}`,

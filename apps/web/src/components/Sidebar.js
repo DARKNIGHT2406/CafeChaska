@@ -21,14 +21,14 @@ export default function Sidebar({ cafeSlug }) {
     const fetchPendingCount = useCallback(async () => {
         if (!cafeSlug || !isAuthorizedAdmin) return;
         try {
-            const res = await fetch(`${API_URL}/api/orders/${cafeSlug}`, {
+            const res = await fetch(`${API_URL}/api/orders/${cafeSlug}?summary=pendingCount`, {
                 headers: getAuthHeaders(),
                 credentials: 'include',
             });
             if (!res.ok) return;
-            const orders = await res.json();
-            if (Array.isArray(orders)) {
-                setPendingCount(orders.filter((o) => o.status === 'pending').length);
+            const data = await res.json();
+            if (typeof data?.pendingCount === 'number') {
+                setPendingCount(data.pendingCount);
             }
         } catch {
             // Keep existing badge count on transient network hiccups
@@ -41,14 +41,14 @@ export default function Sidebar({ cafeSlug }) {
         let active = true;
         const loadCount = async () => {
             try {
-                const res = await fetch(`${API_URL}/api/orders/${cafeSlug}`, {
+                const res = await fetch(`${API_URL}/api/orders/${cafeSlug}?summary=pendingCount`, {
                     headers: getAuthHeaders(),
                     credentials: 'include',
                 });
                 if (!res.ok || !active) return;
-                const orders = await res.json();
-                if (active && Array.isArray(orders)) {
-                    setPendingCount(orders.filter((o) => o.status === 'pending').length);
+                const data = await res.json();
+                if (active && typeof data?.pendingCount === 'number') {
+                    setPendingCount(data.pendingCount);
                 }
             } catch {
                 // Keep existing badge count on transient network hiccups

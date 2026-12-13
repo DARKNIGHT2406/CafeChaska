@@ -18,11 +18,13 @@ export async function GET(request, context) {
                 SELECT * FROM menu_items
                 WHERE cafe_id = ${cafeId} AND category_id = ${categoryId}
                 ORDER BY created_at ASC
+                LIMIT 500
             `
             : await sql`
                 SELECT * FROM menu_items
                 WHERE cafe_id = ${cafeId}
                 ORDER BY created_at ASC
+                LIMIT 500
             `;
 
         return NextResponse.json(rows.map(mapMenuItem));

@@ -12,8 +12,22 @@ export async function GET(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const { searchParams } = new URL(request.url);
+
+        if (searchParams.get('summary') === 'pendingCount') {
+            const countRows = await sql`
+                SELECT COUNT(*)::int AS count
+                FROM orders
+                WHERE cafe_id = ${cafeId} AND status = 'pending'
+            `;
+            return NextResponse.json({ pendingCount: countRows[0]?.count || 0 });
+        }
+
+        const rawLimit = Number(searchParams.get('limit') || 200);
+        const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 200;
+
         const [orderRows, tableRows] = await Promise.all([
-            sql`SELECT * FROM orders WHERE cafe_id = ${cafeId} ORDER BY created_at DESC`,
+            sql`SELECT * FROM orders WHERE cafe_id = ${cafeId} ORDER BY created_at DESC LIMIT ${limit}`,
             sql`SELECT id, table_number FROM cafe_tables WHERE cafe_id = ${cafeId}`,
         ]);
 

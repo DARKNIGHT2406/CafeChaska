@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { ensureSchema, getSql, mapOrder } from '@/lib/db';
+import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
 import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
@@ -12,13 +12,16 @@ export async function GET(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        await expireStaleUpiOrders(sql, cafeId);
         const { searchParams } = new URL(request.url);
 
         if (searchParams.get('summary') === 'pendingCount') {
             const countRows = await sql`
                 SELECT COUNT(*)::int AS count
                 FROM orders
-                WHERE cafe_id = ${cafeId} AND status = 'pending'
+                WHERE cafe_id = ${cafeId}
+                  AND status = 'pending'
+                  AND NOT (payment_method = 'upi' AND payment_status = 'pending')
             `;
             return NextResponse.json({ pendingCount: countRows[0]?.count || 0 });
         }

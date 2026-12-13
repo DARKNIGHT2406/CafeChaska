@@ -18,7 +18,7 @@ export async function GET(_request, context) {
                 LIMIT 1
             `,
             sql`
-                SELECT name, slug
+                SELECT name, slug, upi_id
                 FROM cafes
                 WHERE slug = ${cafeId}
                 LIMIT 1
@@ -34,6 +34,7 @@ export async function GET(_request, context) {
             tableNumber: tableRows[0].table_number,
             cafeId: tableRows[0].cafe_id,
             cafeName: cafeRows[0]?.name || cafeId,
+            upiEnabled: Boolean(cafeRows[0]?.upi_id),
         });
     } catch (err) {
         console.error('Public table lookup error:', err);

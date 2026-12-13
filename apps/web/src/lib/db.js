@@ -23,9 +23,13 @@ export async function ensureSchema() {
                 name TEXT NOT NULL,
                 password TEXT NOT NULL,
                 theme TEXT DEFAULT 'japandi',
+                upi_id TEXT DEFAULT '',
+                upi_payee_name TEXT DEFAULT '',
                 created_at TIMESTAMPTZ DEFAULT NOW()
             )
         `;
+        await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS upi_id TEXT DEFAULT ''`;
+        await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS upi_payee_name TEXT DEFAULT ''`;
 
         await sql`
             CREATE TABLE IF NOT EXISTS categories (
@@ -75,6 +79,14 @@ export async function ensureSchema() {
                 items JSONB NOT NULL,
                 total_amount NUMERIC NOT NULL,
                 payment_status TEXT DEFAULT 'pending',
+                payment_method TEXT NOT NULL DEFAULT 'counter',
+                payment_utr TEXT,
+                payment_reference TEXT DEFAULT '',
+                payment_claimed_at TIMESTAMPTZ,
+                payment_verified_at TIMESTAMPTZ,
+                payment_verified_by TEXT DEFAULT '',
+                payment_token_hash TEXT DEFAULT '',
+                expires_at TIMESTAMPTZ,
                 status TEXT DEFAULT 'pending',
                 notes TEXT DEFAULT '',
                 customer_name TEXT DEFAULT 'Guest',
@@ -82,9 +94,19 @@ export async function ensureSchema() {
                 updated_at TIMESTAMPTZ DEFAULT NOW()
             )
         `;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'counter'`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_utr TEXT`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT DEFAULT ''`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_claimed_at TIMESTAMPTZ`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_verified_at TIMESTAMPTZ`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_verified_by TEXT DEFAULT ''`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_token_hash TEXT DEFAULT ''`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`;
+
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_created ON orders (cafe_id, created_at DESC)`;
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_status ON orders (cafe_id, status)`;
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_updated ON orders (cafe_id, updated_at DESC)`;
+        await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_cafe_utr_unique ON orders (cafe_id, payment_utr) WHERE payment_utr IS NOT NULL AND payment_utr <> ''`;
 
         await sql`
             CREATE TABLE IF NOT EXISTS rate_limits (
@@ -94,6 +116,36 @@ export async function ensureSchema() {
             )
         `;
         await sql`CREATE INDEX IF NOT EXISTS idx_rate_limits_reset ON rate_limits (reset_at)`;
+
+        await sql`
+            CREATE TABLE IF NOT EXISTS upi_settings_audit_logs (
+                id TEXT PRIMARY KEY,
+                cafe_slug TEXT NOT NULL,
+                old_upi_id TEXT DEFAULT '',
+                new_upi_id TEXT DEFAULT '',
+                old_payee_name TEXT DEFAULT '',
+                new_payee_name TEXT DEFAULT '',
+                ip TEXT NOT NULL,
+                success BOOLEAN NOT NULL,
+                reason TEXT DEFAULT '',
+                created_at TIMESTAMPTZ DEFAULT NOW()
+            )
+        `;
+        await sql`CREATE INDEX IF NOT EXISTS idx_upi_audit_cafe_created ON upi_settings_audit_logs (cafe_slug, created_at DESC)`;
+
+        await sql`
+            CREATE TABLE IF NOT EXISTS payment_audit_logs (
+                id TEXT PRIMARY KEY,
+                cafe_slug TEXT NOT NULL,
+                order_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                ip TEXT NOT NULL,
+                details TEXT DEFAULT '',
+                created_at TIMESTAMPTZ DEFAULT NOW()
+            )
+        `;
+        await sql`CREATE INDEX IF NOT EXISTS idx_payment_audit_cafe_created ON payment_audit_logs (cafe_slug, created_at DESC)`;
     })().catch((err) => {
         _schemaPromise = null;
         throw err;
@@ -146,10 +198,37 @@ export function mapOrder(row) {
         items: Array.isArray(row.items) ? row.items : [],
         totalAmount: Number(row.total_amount),
         paymentStatus: row.payment_status || 'pending',
+        paymentMethod: row.payment_method || 'counter',
+        paymentUtr: row.payment_utr || '',
+        paymentReference: row.payment_reference || '',
+        paymentClaimedAt: row.payment_claimed_at || null,
+        paymentVerifiedAt: row.payment_verified_at || null,
+        paymentVerifiedBy: row.payment_verified_by || '',
+        expiresAt: row.expires_at || null,
         status: row.status || 'pending',
         notes: row.notes || '',
         customerName: row.customer_name || 'Guest',
         createdAt: row.created_at,
         updatedAt: row.updated_at,
     };
+}
+
+/**
+ * Transitions expired unpaid online UPI orders without ever auto-deleting or expiring claimed payments.
+ */
+export async function expireStaleUpiOrders(sql, cafeId) {
+    await sql`
+        UPDATE orders
+        SET
+            payment_status = 'expired',
+            status = 'cancelled',
+            updated_at = NOW()
+        WHERE cafe_id = ${cafeId}
+          AND payment_method = 'upi'
+          AND payment_status = 'pending'
+          AND payment_claimed_at IS NULL
+          AND status <> 'cancelled'
+          AND expires_at IS NOT NULL
+          AND expires_at <= NOW()
+    `.catch(() => {});
 }

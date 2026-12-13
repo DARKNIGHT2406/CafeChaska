@@ -2,17 +2,27 @@
 
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bell, CheckCircle2, Clock, Flame, ReceiptText, Volume2, VolumeX, XCircle } from 'lucide-react';
+import { Bell, CheckCircle2, Clock, Flame, QrCode, ReceiptText, ShieldAlert, Volume2, VolumeX, XCircle } from 'lucide-react';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 
 const STATUS_TABS = [
-    { id: 'pending', label: 'New / Pending', statuses: ['pending'] },
-    { id: 'preparing', label: 'Preparing', statuses: ['preparing', 'confirmed'] },
-    { id: 'ready', label: 'Ready / Served', statuses: ['ready'] },
-    { id: 'history', label: 'Completed / Cancelled', statuses: ['completed', 'cancelled'] },
+    { id: 'pending', label: 'New / Pending' },
+    { id: 'awaiting_payment', label: 'Awaiting UPI Payment' },
+    { id: 'preparing', label: 'Preparing' },
+    { id: 'ready', label: 'Ready / Served' },
+    { id: 'history', label: 'Completed / Cancelled' },
 ];
+
+function isUnpaidOnlineUpi(order) {
+    return order?.paymentMethod === 'upi' && order?.paymentStatus !== 'paid' && order?.status !== 'cancelled';
+}
+
+function isActionablePending(order) {
+    if (!order || order.status !== 'pending') return false;
+    return !(order.paymentMethod === 'upi' && order.paymentStatus === 'pending');
+}
 
 function formatElapsedTime(isoDate, nowMs) {
     if (!isoDate) return 'Just now';
@@ -91,7 +101,7 @@ export default function OrderManagementPage({ params }) {
 
     // Keep sidebar badge synchronized whenever orders state updates
     useEffect(() => {
-        const pendingCount = orders.filter((o) => o.status === 'pending').length;
+        const pendingCount = orders.filter((o) => isActionablePending(o)).length;
         window.dispatchEvent(new CustomEvent('orders:pending-count', { detail: pendingCount }));
     }, [orders]);
 
@@ -117,9 +127,13 @@ export default function OrderManagementPage({ params }) {
                 initialLoadDoneRef.current = true;
             } else {
                 for (const o of list) {
-                    if (o?.id && o.status === 'pending' && !chimedOrderIdsRef.current.has(o.id)) {
+                    if (o?.id && isActionablePending(o) && !chimedOrderIdsRef.current.has(o.id)) {
                         triggerChimeOnce(o.id);
-                        setNewOrderBanner(`New order from Table ${o.tableNumber || o.tableId?.slice(0, 4)}!`);
+                        setNewOrderBanner(
+                            o.paymentMethod === 'upi' && o.paymentStatus === 'claimed'
+                                ? `UPI payment claimed for Table ${o.tableNumber || o.tableId?.slice(0, 4)}!`
+                                : `New order from Table ${o.tableNumber || o.tableId?.slice(0, 4)}!`
+                        );
                     }
                 }
             }
@@ -189,7 +203,7 @@ export default function OrderManagementPage({ params }) {
                     if (prev.some((o) => o.id === incoming.id)) return prev;
                     return [incoming, ...prev];
                 });
-                if (!chimedOrderIdsRef.current.has(incoming.id)) {
+                if (isActionablePending(incoming) && !chimedOrderIdsRef.current.has(incoming.id)) {
                     setNewOrderBanner(`New order from Table ${incoming.tableNumber || incoming.tableId?.slice(0, 4)}!`);
                     triggerChimeOnce(incoming.id);
                 }
@@ -199,6 +213,14 @@ export default function OrderManagementPage({ params }) {
                 const updated = JSON.parse(event.data);
                 if (!updated || updated.cafeId !== cafe_slug) return;
                 setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+                if (
+                    updated.paymentMethod === 'upi' &&
+                    updated.paymentStatus === 'claimed' &&
+                    !chimedOrderIdsRef.current.has(updated.id)
+                ) {
+                    setNewOrderBanner(`UPI payment claimed for Table ${updated.tableNumber || updated.tableId?.slice(0, 4)}!`);
+                    triggerChimeOnce(updated.id);
+                }
             });
 
             eventSource.onerror = () => {
@@ -243,18 +265,25 @@ export default function OrderManagementPage({ params }) {
         }
     };
 
+    const ordersByTab = useMemo(() => ({
+        awaiting_payment: orders.filter((o) => isUnpaidOnlineUpi(o)),
+        pending: orders.filter((o) => o.status === 'pending' && !isUnpaidOnlineUpi(o)),
+        preparing: orders.filter((o) => ['preparing', 'confirmed'].includes(o.status) && !isUnpaidOnlineUpi(o)),
+        ready: orders.filter((o) => o.status === 'ready' && !isUnpaidOnlineUpi(o)),
+        history: orders.filter((o) => ['completed', 'cancelled'].includes(o.status)),
+    }), [orders]);
+
     const tabCounts = useMemo(() => {
         const counts = {};
         for (const tab of STATUS_TABS) {
-            counts[tab.id] = orders.filter((o) => tab.statuses.includes(o.status)).length;
+            counts[tab.id] = ordersByTab[tab.id]?.length || 0;
         }
         return counts;
-    }, [orders]);
+    }, [ordersByTab]);
 
     const visibleOrders = useMemo(() => {
-        const currentTab = STATUS_TABS.find((t) => t.id === activeTab) || STATUS_TABS[0];
-        return orders.filter((o) => currentTab.statuses.includes(o.status));
-    }, [orders, activeTab]);
+        return ordersByTab[activeTab] || [];
+    }, [ordersByTab, activeTab]);
 
     return (
         <div className="max-w-6xl mx-auto">
@@ -317,7 +346,7 @@ export default function OrderManagementPage({ params }) {
                 {STATUS_TABS.map((tab) => {
                     const isActive = activeTab === tab.id;
                     const count = tabCounts[tab.id] || 0;
-                    const isPendingTab = tab.id === 'pending';
+                    const isAlertTab = (tab.id === 'pending' || tab.id === 'awaiting_payment') && count > 0;
                     return (
                         <button
                             key={tab.id}
@@ -327,7 +356,7 @@ export default function OrderManagementPage({ params }) {
                             onClick={() => setActiveTab(tab.id)}
                             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${isActive
                                 ? 'bg-wood text-cream shadow-md'
-                                : isPendingTab && count > 0
+                                : isAlertTab
                                     ? 'bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100'
                                     : 'bg-white text-dark/70 border border-wood/10 hover:bg-white/80'
                                 }`}
@@ -335,7 +364,7 @@ export default function OrderManagementPage({ params }) {
                             <span>{tab.label}</span>
                             <span className={`px-2 py-0.5 text-xs rounded-full font-bold ${isActive
                                 ? 'bg-cream text-wood'
-                                : isPendingTab && count > 0
+                                : isAlertTab
                                     ? 'bg-amber-500 text-white'
                                     : 'bg-cream text-dark/70'
                                 }`}>
@@ -366,15 +395,25 @@ export default function OrderManagementPage({ params }) {
             ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                     {visibleOrders.map((order) => {
-                        const isPending = order.status === 'pending';
-                        const isPreparing = order.status === 'preparing' || order.status === 'confirmed';
-                        const isReady = order.status === 'ready';
+                        const isAwaitingPayment = isUnpaidOnlineUpi(order);
+                        const isPending = order.status === 'pending' && !isAwaitingPayment;
+                        const isPreparing = (order.status === 'preparing' || order.status === 'confirmed') && !isAwaitingPayment;
+                        const isReady = order.status === 'ready' && !isAwaitingPayment;
                         const isUpdating = !!updatingIds[order.id];
+                        const isUpi = order.paymentMethod === 'upi';
+                        const paymentBadgeClass =
+                            order.paymentStatus === 'paid'
+                                ? 'bg-green-100 text-green-700'
+                                : order.paymentStatus === 'claimed'
+                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                    : order.paymentStatus === 'rejected' || order.paymentStatus === 'expired' || order.paymentStatus === 'failed'
+                                        ? 'bg-red-100 text-red-700'
+                                        : 'bg-gray-100 text-gray-700';
 
                         return (
                             <div
                                 key={order.id}
-                                className={`bg-white rounded-2xl p-5 shadow-sm border transition-all flex flex-col justify-between ${isPending
+                                className={`bg-white rounded-2xl p-5 shadow-sm border transition-all flex flex-col justify-between ${isPending || (isAwaitingPayment && order.paymentStatus === 'claimed')
                                     ? 'border-amber-400 ring-2 ring-amber-200/70'
                                     : 'border-wood/10'
                                     }`}
@@ -443,21 +482,22 @@ export default function OrderManagementPage({ params }) {
 
                                 {/* Footer: Total, Payment Status, Actions */}
                                 <div className="pt-4 border-t border-wood/10 space-y-3">
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div>
                                             <span className="text-xs text-dark/50 block">Total Amount</span>
                                             <span className="text-xl font-extrabold text-wood">₹{order.totalAmount}</span>
                                         </div>
 
-                                        <div className="flex items-center gap-2">
-                                            <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${order.paymentStatus === 'paid'
-                                                ? 'bg-green-100 text-green-700'
-                                                : 'bg-gray-100 text-gray-700'
-                                                }`}>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wide ${isUpi ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-cream text-wood border border-wood/15'}`}>
+                                                {isUpi ? 'UPI Online' : 'Counter / Waiter'}
+                                            </span>
+                                            <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${paymentBadgeClass}`}>
                                                 Payment: {order.paymentStatus || 'pending'}
                                             </span>
-                                            {order.paymentStatus !== 'paid' && order.status !== 'cancelled' && (
+                                            {!isUpi && order.paymentStatus !== 'paid' && order.status !== 'cancelled' && (
                                                 <button
+                                                    type="button"
                                                     disabled={isUpdating}
                                                     onClick={() => updateOrder(order.id, { paymentStatus: 'paid' })}
                                                     className="text-xs font-semibold text-green-700 hover:bg-green-50 border border-green-200 px-2.5 py-1 rounded-lg transition-colors disabled:opacity-50"
@@ -468,11 +508,65 @@ export default function OrderManagementPage({ params }) {
                                         </div>
                                     </div>
 
-                                    {/* Status Transition Buttons */}
+                                    {isUpi && (
+                                        <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 text-xs space-y-2">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 text-dark/80">
+                                                <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
+                                                    <QrCode size={14} />
+                                                    Ref: <span className="font-mono">{order.paymentReference || 'N/A'}</span>
+                                                </span>
+                                                <span>
+                                                    UTR:{' '}
+                                                    {order.paymentUtr ? (
+                                                        <span className="font-mono font-bold text-dark bg-white px-2 py-0.5 rounded border border-indigo-200">
+                                                            {order.paymentUtr}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-dark/50 italic">Not submitted yet</span>
+                                                    )}
+                                                </span>
+                                            </div>
+                                            {isAwaitingPayment && (
+                                                <div className="flex items-start gap-2 text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                                                    <ShieldAlert size={15} className="shrink-0 mt-0.5 text-amber-600" />
+                                                    <span>
+                                                        Verify <strong>₹{order.totalAmount}</strong> directly in your bank or UPI merchant app before approving — do not rely on a customer screenshot.
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* Payment Verification Actions (Unpaid Online UPI Only) */}
+                                    {isAwaitingPayment && (
+                                        <div className="flex flex-wrap gap-2">
+                                            <button
+                                                type="button"
+                                                disabled={isUpdating}
+                                                onClick={() => updateOrder(order.id, { action: 'approve_payment' })}
+                                                className="flex-1 inline-flex items-center justify-center gap-2 bg-green-600 text-white py-2.5 px-4 rounded-xl font-semibold text-sm hover:bg-green-700 transition-colors disabled:opacity-60"
+                                            >
+                                                <CheckCircle2 size={16} />
+                                                Payment received
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={isUpdating}
+                                                onClick={() => updateOrder(order.id, { action: 'reject_payment' })}
+                                                className="inline-flex items-center justify-center gap-1.5 text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 py-2.5 px-4 rounded-xl font-semibold text-sm transition-colors disabled:opacity-60"
+                                            >
+                                                <XCircle size={16} />
+                                                Reject
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {/* Status Transition Buttons (Kitchen Queue Only) */}
                                     <div className="flex flex-wrap gap-2">
                                         {isPending && (
                                             <>
                                                 <button
+                                                    type="button"
                                                     disabled={isUpdating}
                                                     onClick={() => updateOrder(order.id, { status: 'preparing' })}
                                                     className="flex-1 inline-flex items-center justify-center gap-2 bg-wood text-cream py-2.5 px-4 rounded-xl font-semibold text-sm hover:opacity-90 transition-opacity disabled:opacity-60"
@@ -481,6 +575,7 @@ export default function OrderManagementPage({ params }) {
                                                     Accept & Prepare
                                                 </button>
                                                 <button
+                                                    type="button"
                                                     disabled={isUpdating}
                                                     onClick={() => updateOrder(order.id, { status: 'cancelled' })}
                                                     className="inline-flex items-center justify-center gap-1.5 text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 py-2.5 px-4 rounded-xl font-semibold text-sm transition-colors disabled:opacity-60"
@@ -494,6 +589,7 @@ export default function OrderManagementPage({ params }) {
                                         {isPreparing && (
                                             <>
                                                 <button
+                                                    type="button"
                                                     disabled={isUpdating}
                                                     onClick={() => updateOrder(order.id, { status: 'ready' })}
                                                     className="flex-1 inline-flex items-center justify-center gap-2 bg-amber-600 text-white py-2.5 px-4 rounded-xl font-semibold text-sm hover:bg-amber-700 transition-colors disabled:opacity-60"
@@ -502,6 +598,7 @@ export default function OrderManagementPage({ params }) {
                                                     Mark Ready
                                                 </button>
                                                 <button
+                                                    type="button"
                                                     disabled={isUpdating}
                                                     onClick={() => updateOrder(order.id, { status: 'cancelled' })}
                                                     className="inline-flex items-center justify-center gap-1.5 text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 py-2.5 px-4 rounded-xl font-semibold text-sm transition-colors disabled:opacity-60"
@@ -514,8 +611,16 @@ export default function OrderManagementPage({ params }) {
 
                                         {isReady && (
                                             <button
+                                                type="button"
                                                 disabled={isUpdating}
-                                                onClick={() => updateOrder(order.id, { status: 'completed', paymentStatus: 'paid' })}
+                                                onClick={() =>
+                                                    updateOrder(
+                                                        order.id,
+                                                        order.paymentStatus === 'paid'
+                                                            ? { status: 'completed' }
+                                                            : { status: 'completed', paymentStatus: 'paid' }
+                                                    )
+                                                }
                                                 className="flex-1 inline-flex items-center justify-center gap-2 bg-green-600 text-white py-2.5 px-4 rounded-xl font-semibold text-sm hover:bg-green-700 transition-colors disabled:opacity-60"
                                             >
                                                 <CheckCircle2 size={16} />

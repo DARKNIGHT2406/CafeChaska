@@ -267,9 +267,9 @@ export default function Dashboard({ params }) {
                         title="Total Revenue"
                         value={formatINR(kpis.totalRevenue)}
                         subtitle={
-                            kpis.cancelledOrdersCount > 0
-                                ? `Excludes ${kpis.cancelledOrdersCount} cancelled`
-                                : 'From valid orders'
+                            kpis.validOrderCount > 0
+                                ? `From ${kpis.validOrderCount} paid order${kpis.validOrderCount === 1 ? '' : 's'}`
+                                : 'Counts paid orders only'
                         }
                         trend={kpis.revenueTrend}
                         icon={<IndianRupee size={18} className="text-wood" />}
@@ -286,8 +286,8 @@ export default function Dashboard({ params }) {
                         value={formatINR(kpis.averageOrderValue)}
                         subtitle={
                             kpis.validOrderCount > 0
-                                ? `Across ${kpis.validOrderCount} valid order${kpis.validOrderCount === 1 ? '' : 's'}`
-                                : 'No orders in selected range'
+                                ? `Across ${kpis.validOrderCount} paid order${kpis.validOrderCount === 1 ? '' : 's'}`
+                                : 'No paid orders in range'
                         }
                         icon={<ReceiptText size={18} className="text-wood" />}
                     />

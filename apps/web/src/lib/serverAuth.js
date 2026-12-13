@@ -51,6 +51,54 @@ export function clearAuthCookie(response, request) {
     return response;
 }
 
+function getExpectedOrigin(request) {
+    if (process.env.FRONTEND_URL) {
+        try {
+            return new URL(process.env.FRONTEND_URL).origin;
+        } catch {
+            // Fall through to request host
+        }
+    }
+    const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
+    if (!host) return null;
+    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim()
+        || (isHttpsRequest(request) ? 'https' : 'http');
+    return `${proto}://${host}`;
+}
+
+export function verifySameOrigin(request) {
+    const secFetchSite = request.headers.get('sec-fetch-site');
+    if (secFetchSite && secFetchSite.toLowerCase() === 'cross-site') {
+        return NextResponse.json({ message: 'Forbidden: cross-origin request rejected' }, { status: 403 });
+    }
+
+    const expectedOrigin = getExpectedOrigin(request);
+    const originHeader = request.headers.get('origin');
+    if (originHeader) {
+        try {
+            const parsedOrigin = new URL(originHeader).origin;
+            if (!expectedOrigin || parsedOrigin !== expectedOrigin) {
+                return NextResponse.json({ message: 'Forbidden: cross-origin request rejected' }, { status: 403 });
+            }
+        } catch {
+            return NextResponse.json({ message: 'Forbidden: invalid Origin header' }, { status: 403 });
+        }
+    }
+
+    const refererHeader = request.headers.get('referer');
+    if (!originHeader && refererHeader && expectedOrigin) {
+        try {
+            if (new URL(refererHeader).origin !== expectedOrigin) {
+                return NextResponse.json({ message: 'Forbidden: cross-origin request rejected' }, { status: 403 });
+            }
+        } catch {
+            return NextResponse.json({ message: 'Forbidden: invalid Referer header' }, { status: 403 });
+        }
+    }
+
+    return null;
+}
+
 export function extractTokenFromRequest(request) {
     const authHeader = request.headers.get('authorization');
     if (authHeader && authHeader.startsWith('Bearer ')) {

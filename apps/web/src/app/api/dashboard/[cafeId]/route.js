@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { ensureSchema, getSql, mapOrder } from '@/lib/db';
+import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
 import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
@@ -149,6 +149,7 @@ export async function GET(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        await expireStaleUpiOrders(sql, cafeId);
 
         const [
             orderRows,
@@ -174,7 +175,7 @@ export async function GET(request, context) {
                 `,
             bounds.prevStart && bounds.prevEnd
                 ? sql`
-                    SELECT total_amount, status
+                    SELECT total_amount, status, payment_status
                     FROM orders
                     WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.prevStart.toISOString()} AND created_at < ${bounds.prevEnd.toISOString()}
                     LIMIT 5000
@@ -186,10 +187,12 @@ export async function GET(request, context) {
         ]);
 
         const ordersInRange = orderRows.map(mapOrder);
-        const validOrders = ordersInRange.filter((o) => o.status !== 'cancelled');
-        const totalRevenue = validOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+        const paidOrders = ordersInRange.filter(
+            (o) => o.status !== 'cancelled' && o.paymentStatus === 'paid'
+        );
+        const totalRevenue = paidOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
         const totalOrders = ordersInRange.length;
-        const validOrderCount = validOrders.length;
+        const validOrderCount = paidOrders.length;
         const averageOrderValue = validOrderCount > 0 ? Math.round(totalRevenue / validOrderCount) : 0;
 
         const activeOrdersCount = ordersInRange.filter((o) =>
@@ -202,8 +205,10 @@ export async function GET(request, context) {
         let revenueTrend = null;
         let ordersTrend = null;
         if (Array.isArray(prevOrderRows)) {
-            const prevValid = prevOrderRows.filter((o) => o.status !== 'cancelled');
-            const prevRevenue = prevValid.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+            const prevPaid = prevOrderRows.filter(
+                (o) => o.status !== 'cancelled' && o.payment_status === 'paid'
+            );
+            const prevRevenue = prevPaid.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
             revenueTrend = calcTrendPercent(totalRevenue, prevRevenue);
             ordersTrend = calcTrendPercent(totalOrders, prevOrderRows.length);
         }
@@ -213,7 +218,7 @@ export async function GET(request, context) {
         const totalMenuItems = menuCountRows[0]?.count || 0;
 
         const itemStats = new Map();
-        for (const order of validOrders) {
+        for (const order of paidOrders) {
             for (const item of order.items || []) {
                 const key = item.itemId || item.name;
                 const qty = Number(item.quantity) || 0;
@@ -248,7 +253,7 @@ export async function GET(request, context) {
             createdAt: order.createdAt,
         }));
 
-        const trendSeries = buildTrendSeries(validOrders, bounds);
+        const trendSeries = buildTrendSeries(paidOrders, bounds);
 
         return NextResponse.json({
             cafeId,

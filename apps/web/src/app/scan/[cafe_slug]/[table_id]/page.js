@@ -1,7 +1,18 @@
 'use client';
 
-import { useState, useEffect, use, useRef } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { useState, useEffect, use, useRef, useCallback } from 'react';
+import {
+    CheckCircle2,
+    ChevronRight,
+    Clock,
+    Copy,
+    Download,
+    ExternalLink,
+    RefreshCw,
+    ShieldAlert,
+    Smartphone,
+    Store,
+} from 'lucide-react';
 import MenuItemCard from '@/components/MenuItemCard';
 import { API_URL } from '@/config';
 
@@ -14,6 +25,7 @@ function makeSubmissionKey() {
 
 export default function CustomerOrderPage({ params }) {
     const { cafe_slug, table_id } = use(params);
+    const storageKey = cafe_slug && table_id ? `cafechaska_qr_order_${cafe_slug}_${table_id}` : '';
 
     const [tableInfo, setTableInfo] = useState(null);
     const [tableInvalid, setTableInvalid] = useState(false);
@@ -23,9 +35,17 @@ export default function CustomerOrderPage({ params }) {
     const [cart, setCart] = useState([]);
     const [customerName, setCustomerName] = useState('');
     const [orderNotes, setOrderNotes] = useState('');
+    const [paymentMethod, setPaymentMethod] = useState('counter');
     const [isCartOpen, setIsCartOpen] = useState(false);
     const [orderStatus, setOrderStatus] = useState('idle');
     const [placedOrder, setPlacedOrder] = useState(null);
+    const [paymentToken, setPaymentToken] = useState('');
+    const [upiPayload, setUpiPayload] = useState(null);
+    const [utrInput, setUtrInput] = useState('');
+    const [utrSubmitting, setUtrSubmitting] = useState(false);
+    const [utrError, setUtrError] = useState('');
+    const [copiedUpi, setCopiedUpi] = useState(false);
+    const [refreshingOrder, setRefreshingOrder] = useState(false);
     const [orderError, setOrderError] = useState('');
     const [menuError, setMenuError] = useState('');
     const [reloadTick, setReloadTick] = useState(0);
@@ -36,6 +56,50 @@ export default function CustomerOrderPage({ params }) {
         submissionKeyRef.current = makeSubmissionKey();
     };
 
+    const clearSavedOrder = useCallback(() => {
+        if (typeof window !== 'undefined' && storageKey) {
+            try {
+                window.localStorage.removeItem(storageKey);
+            } catch {
+                // Ignore storage errors
+            }
+        }
+        setPlacedOrder(null);
+        setPaymentToken('');
+        setUpiPayload(null);
+        setUtrInput('');
+        setUtrError('');
+        setOrderStatus('idle');
+    }, [storageKey]);
+
+    const fetchPublicOrder = useCallback(
+        async (orderId, token, { clearOnUnauthorized = false } = {}) => {
+            if (!orderId || !token) return null;
+            const res = await fetch(`${API_URL}/api/orders/public/${orderId}`, {
+                headers: {
+                    'x-order-token': token,
+                    'ngrok-skip-browser-warning': 'true',
+                },
+            });
+            if (res.status === 401 || res.status === 403 || res.status === 404) {
+                if (clearOnUnauthorized) {
+                    clearSavedOrder();
+                }
+                return null;
+            }
+            if (!res.ok) return null;
+            const data = await res.json().catch(() => null);
+            if (data?.order) {
+                setPaymentToken(token);
+                setPlacedOrder(data.order);
+                setUpiPayload(data.upi || null);
+                setOrderStatus('success');
+            }
+            return data;
+        },
+        [clearSavedOrder]
+    );
+
     // Validate Table & Fetch Menu
     useEffect(() => {
         let active = true;
@@ -45,7 +109,7 @@ export default function CustomerOrderPage({ params }) {
                 const [tableRes, catRes, itemRes] = await Promise.all([
                     fetch(`${API_URL}/api/tables/${cafe_slug}/${table_id}`, { headers }),
                     fetch(`${API_URL}/api/categories/${cafe_slug}`, { headers }),
-                    fetch(`${API_URL}/api/menu-items/${cafe_slug}?categoryId=all`, { headers })
+                    fetch(`${API_URL}/api/menu-items/${cafe_slug}?categoryId=all`, { headers }),
                 ]);
 
                 if (!active) return;
@@ -61,11 +125,14 @@ export default function CustomerOrderPage({ params }) {
                 const [tableData, cats, menuItems] = await Promise.all([
                     tableRes.json(),
                     catRes.json(),
-                    itemRes.json()
+                    itemRes.json(),
                 ]);
                 if (!active) return;
 
                 setTableInfo(tableData);
+                if (!tableData?.upiEnabled) {
+                    setPaymentMethod('counter');
+                }
                 setCategories(Array.isArray(cats) ? cats : []);
                 setItems(Array.isArray(menuItems) ? menuItems : []);
                 setMenuError('');
@@ -82,34 +149,95 @@ export default function CustomerOrderPage({ params }) {
         return () => { active = false; };
     }, [cafe_slug, table_id, reloadTick]);
 
+    // Restore persisted active order after page reload
+    useEffect(() => {
+        if (!storageKey || tableInvalid || typeof window === 'undefined') return;
+        let saved = null;
+        try {
+            const raw = window.localStorage.getItem(storageKey);
+            if (raw) saved = JSON.parse(raw);
+        } catch {
+            saved = null;
+        }
+        if (!saved?.orderId || !saved?.paymentToken) return;
+
+        let active = true;
+        const restoreOrder = async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/orders/public/${saved.orderId}`, {
+                    headers: {
+                        'x-order-token': saved.paymentToken,
+                        'ngrok-skip-browser-warning': 'true',
+                    },
+                });
+                if (!active) return;
+                if (res.status === 401 || res.status === 403 || res.status === 404) {
+                    try {
+                        window.localStorage.removeItem(storageKey);
+                    } catch {
+                        // Ignore storage errors
+                    }
+                    return;
+                }
+                if (!res.ok) return;
+                const data = await res.json().catch(() => null);
+                if (active && data?.order) {
+                    setPaymentToken(saved.paymentToken);
+                    setPlacedOrder(data.order);
+                    setUpiPayload(data.upi || null);
+                    setOrderStatus('success');
+                }
+            } catch {
+                // Keep quiet on offline startup
+            }
+        };
+        restoreOrder();
+        return () => { active = false; };
+    }, [storageKey, tableInvalid]);
+
+    // Poll order verification updates while waiting for staff confirmation
+    useEffect(() => {
+        if (
+            orderStatus !== 'success' ||
+            !placedOrder?.id ||
+            !paymentToken ||
+            placedOrder.paymentMethod !== 'upi' ||
+            !['pending', 'claimed'].includes(placedOrder.paymentStatus) ||
+            placedOrder.status === 'cancelled'
+        ) {
+            return;
+        }
+
+        const interval = setInterval(() => {
+            fetchPublicOrder(placedOrder.id, paymentToken);
+        }, 4000);
+
+        return () => clearInterval(interval);
+    }, [orderStatus, placedOrder, paymentToken, fetchPublicOrder]);
+
     // Cart Logic
     const handleAdd = (item) => {
         refreshSubmissionKey();
-        setCart(prev => [...prev, { itemId: item.id, name: item.name, price: item.price, quantity: 1, notes: '' }]);
+        setCart((prev) => [...prev, { itemId: item.id, name: item.name, price: item.price, quantity: 1, notes: '' }]);
     };
 
     const handleUpdate = (itemId, delta) => {
         refreshSubmissionKey();
-        setCart(prev => {
-            return prev.map(i => {
-                if (i.itemId === itemId) {
-                    return { ...i, quantity: i.quantity + delta };
-                }
-                return i;
-            }).filter(i => i.quantity > 0);
-        });
+        setCart((prev) =>
+            prev
+                .map((i) => (i.itemId === itemId ? { ...i, quantity: i.quantity + delta } : i))
+                .filter((i) => i.quantity > 0)
+        );
     };
 
     const handleItemNote = (itemId, notes) => {
-        setCart(prev => prev.map(i => (i.itemId === itemId ? { ...i, notes } : i)));
+        setCart((prev) => prev.map((i) => (i.itemId === itemId ? { ...i, notes } : i)));
     };
 
-    const getQuantity = (itemId) => {
-        return cart.find(i => i.itemId === itemId)?.quantity || 0;
-    };
+    const getQuantity = (itemId) => cart.find((i) => i.itemId === itemId)?.quantity || 0;
 
     const roundMoney = (val) => Math.round((Number(val) || 0) * 100) / 100;
-    const cartTotal = roundMoney(cart.reduce((sum, item) => sum + (item.price * item.quantity), 0));
+    const cartTotal = roundMoney(cart.reduce((sum, item) => sum + item.price * item.quantity, 0));
     const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
     const displayTable = tableInfo?.tableNumber || table_id?.slice(0, 4);
     const displayCafeName = tableInfo?.cafeName || cafe_slug;
@@ -126,12 +254,13 @@ export default function CustomerOrderPage({ params }) {
         if (!submissionKeyRef.current) {
             submissionKeyRef.current = makeSubmissionKey();
         }
+        const selectedMethod = tableInfo?.upiEnabled && paymentMethod === 'upi' ? 'upi' : 'counter';
         try {
             const res = await fetch(`${API_URL}/api/orders`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'ngrok-skip-browser-warning': 'true'
+                    'ngrok-skip-browser-warning': 'true',
                 },
                 body: JSON.stringify({
                     cafeId: cafe_slug,
@@ -140,13 +269,28 @@ export default function CustomerOrderPage({ params }) {
                     totalAmount: cartTotal,
                     notes: orderNotes.trim(),
                     customerName: customerName.trim() || 'Guest',
-                    paymentStatus: 'pending',
+                    paymentMethod: selectedMethod,
                     idempotencyKey: submissionKeyRef.current,
-                })
+                }),
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok) {
-                setPlacedOrder(data);
+                const { paymentToken: token, upi, ...orderData } = data;
+                setPlacedOrder(orderData);
+                setPaymentToken(token || '');
+                setUpiPayload(upi || null);
+                setUtrInput('');
+                setUtrError('');
+                if (typeof window !== 'undefined' && storageKey && orderData?.id && token) {
+                    try {
+                        window.localStorage.setItem(
+                            storageKey,
+                            JSON.stringify({ orderId: orderData.id, paymentToken: token })
+                        );
+                    } catch {
+                        // Ignore storage errors
+                    }
+                }
                 setOrderStatus('success');
                 setCart([]);
                 setOrderNotes('');
@@ -156,9 +300,69 @@ export default function CustomerOrderPage({ params }) {
                 setOrderStatus('idle');
                 setOrderError(data.message || 'Order failed. Try again.');
             }
-        } catch (err) {
+        } catch {
             setOrderStatus('idle');
             setOrderError('Network error. Please try again.');
+        }
+    };
+
+    const handleSubmitUtr = async (e) => {
+        e.preventDefault();
+        setUtrError('');
+        const cleanUtr = utrInput.trim();
+        if (!/^\d{12}$/.test(cleanUtr)) {
+            setUtrError('Please enter your exact 12-digit UPI UTR / Transaction ID.');
+            return;
+        }
+        if (!placedOrder?.id || !paymentToken) {
+            setUtrError('Order verification session expired. Please refresh the page.');
+            return;
+        }
+
+        setUtrSubmitting(true);
+        try {
+            const res = await fetch(`${API_URL}/api/orders/public/${placedOrder.id}/claim-payment`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-order-token': paymentToken,
+                    'ngrok-skip-browser-warning': 'true',
+                },
+                body: JSON.stringify({ utr: cleanUtr }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.message || 'Failed to submit UTR');
+            }
+            if (data?.order) {
+                setPlacedOrder(data.order);
+                setUpiPayload(null);
+            }
+        } catch (err) {
+            setUtrError(err.message || 'Failed to submit UTR');
+        } finally {
+            setUtrSubmitting(false);
+        }
+    };
+
+    const handleCopyUpi = async () => {
+        if (!upiPayload?.upiId) return;
+        try {
+            await navigator.clipboard.writeText(upiPayload.upiId);
+            setCopiedUpi(true);
+            setTimeout(() => setCopiedUpi(false), 2000);
+        } catch {
+            setUtrError('Copy failed. Please copy the UPI ID manually.');
+        }
+    };
+
+    const handleManualRefresh = async () => {
+        if (!placedOrder?.id || !paymentToken) return;
+        setRefreshingOrder(true);
+        try {
+            await fetchPublicOrder(placedOrder.id, paymentToken);
+        } finally {
+            setRefreshingOrder(false);
         }
     };
 
@@ -178,52 +382,230 @@ export default function CustomerOrderPage({ params }) {
         );
     }
 
-    if (orderStatus === 'success') {
+    if (orderStatus === 'success' && placedOrder) {
+        const isUpi = placedOrder.paymentMethod === 'upi';
+        const pStatus = placedOrder.paymentStatus || 'pending';
+        const isClosed = placedOrder.status === 'cancelled' || ['rejected', 'expired'].includes(pStatus);
+        const isPaid = pStatus === 'paid';
+        const isClaimed = isUpi && pStatus === 'claimed' && !isClosed;
+        const isAwaitingPay = isUpi && pStatus === 'pending' && !isClosed;
+
         return (
-            <div className="flex flex-col items-center justify-center min-h-screen bg-cream px-6 text-center animate-in fade-in zoom-in duration-500">
-                <div className="bg-white p-6 rounded-full shadow-lg mb-6">
-                    <div className="text-6xl">🎉</div>
-                </div>
-                <h1 className="text-3xl font-bold text-dark mb-2">Order Confirmed!</h1>
-                <p className="text-dark/60 mb-8 max-w-[280px]">Your food is being prepared with love.</p>
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-wood/5 w-full max-w-xs space-y-2 text-left">
-                    <div className="text-center space-y-1">
-                        <p className="font-bold text-wood text-lg">Table {displayTable}</p>
-                        {placedOrder?.id && (
-                            <p className="text-xs font-mono text-dark/60">Order #{placedOrder.id.slice(0, 8).toUpperCase()}</p>
+            <div className="flex flex-col items-center justify-center min-h-screen bg-cream px-4 py-8 text-center animate-in fade-in zoom-in duration-300">
+                <div className="bg-white p-6 rounded-3xl shadow-md border border-wood/10 w-full max-w-sm space-y-5">
+                    {!isUpi && (
+                        <>
+                            <div className="w-16 h-16 mx-auto rounded-full bg-cream flex items-center justify-center text-wood">
+                                <Store size={32} />
+                            </div>
+                            <div>
+                                <h1 className="text-2xl font-bold text-dark">Order received, please pay at counter</h1>
+                                <p className="text-sm text-dark/60 mt-1">
+                                    Your order has been sent to the kitchen. Please settle ₹{placedOrder.totalAmount} with your waiter or at the counter.
+                                </p>
+                            </div>
+                        </>
+                    )}
+
+                    {isAwaitingPay && (
+                        <>
+                            <div className="w-14 h-14 mx-auto rounded-full bg-indigo-50 flex items-center justify-center text-indigo-600">
+                                <Smartphone size={28} />
+                            </div>
+                            <div>
+                                <h1 className="text-2xl font-bold text-dark">Pay via UPI</h1>
+                                <p className="text-xs text-dark/60 mt-1">
+                                    Pay ₹{placedOrder.totalAmount} and enter your 12-digit UTR below so staff can confirm your order.
+                                </p>
+                            </div>
+
+                            {upiPayload ? (
+                                <div className="bg-cream/60 border border-wood/15 rounded-2xl p-4 space-y-3">
+                                    <img
+                                        src={upiPayload.qrCodeData}
+                                        alt="UPI Payment QR Code"
+                                        className="w-48 h-48 mx-auto rounded-xl bg-white p-2 border border-wood/10"
+                                    />
+                                    <div className="text-xs space-y-1 text-dark/75">
+                                        <p className="font-bold text-base text-wood">Amount: ₹{upiPayload.amount}</p>
+                                        <p>Payee: <span className="font-semibold text-dark">{upiPayload.payeeName}</span></p>
+                                        <p className="font-mono break-all text-dark">{upiPayload.upiId}</p>
+                                        <p className="text-[11px] text-dark/50">Ref: {upiPayload.reference}</p>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 gap-2 pt-1">
+                                        <a
+                                            href={upiPayload.upiUri}
+                                            className="w-full inline-flex items-center justify-center gap-2 bg-wood text-cream py-2.5 px-4 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
+                                        >
+                                            <ExternalLink size={16} />
+                                            Open UPI app
+                                        </a>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <a
+                                                href={upiPayload.qrCodeData}
+                                                download={`upi-pay-${placedOrder.paymentReference || placedOrder.id.slice(0, 8)}.png`}
+                                                className="inline-flex items-center justify-center gap-1.5 bg-white text-wood border border-wood/20 py-2 px-3 rounded-xl font-semibold text-xs hover:bg-cream transition-colors"
+                                            >
+                                                <Download size={14} />
+                                                Download QR
+                                            </a>
+                                            <button
+                                                type="button"
+                                                onClick={handleCopyUpi}
+                                                className="inline-flex items-center justify-center gap-1.5 bg-white text-wood border border-wood/20 py-2 px-3 rounded-xl font-semibold text-xs hover:bg-cream transition-colors"
+                                            >
+                                                <Copy size={14} />
+                                                {copiedUpi ? 'Copied!' : 'Copy UPI ID'}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="text-xs text-red-600 bg-red-50 p-3 rounded-xl">
+                                    UPI payment details are temporarily unavailable. Please check with cafe staff.
+                                </p>
+                            )}
+
+                            <form onSubmit={handleSubmitUtr} className="space-y-2.5 text-left pt-1">
+                                <label htmlFor="utr-input" className="block text-xs font-bold text-dark/80">
+                                    Already paid? Enter 12-digit UTR / Ref Number
+                                </label>
+                                <input
+                                    id="utr-input"
+                                    type="text"
+                                    inputMode="numeric"
+                                    maxLength={12}
+                                    value={utrInput}
+                                    disabled={utrSubmitting}
+                                    onChange={(e) => setUtrInput(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                                    placeholder="e.g. 412345678901"
+                                    className="w-full px-3.5 py-2.5 rounded-xl border border-wood/25 focus:border-wood focus:outline-none text-dark font-mono text-sm bg-cream/20"
+                                    required
+                                />
+                                {utrError && (
+                                    <p className="text-xs text-red-600 bg-red-50 px-3 py-2 rounded-lg">{utrError}</p>
+                                )}
+                                <button
+                                    type="submit"
+                                    disabled={utrSubmitting || utrInput.length !== 12}
+                                    className="w-full bg-dark text-white py-3 rounded-xl font-bold text-sm hover:bg-wood transition-colors disabled:opacity-50"
+                                >
+                                    {utrSubmitting ? 'Submitting UTR...' : 'I have paid • Submit UTR'}
+                                </button>
+                            </form>
+                        </>
+                    )}
+
+                    {isClaimed && (
+                        <>
+                            <div className="w-16 h-16 mx-auto rounded-full bg-amber-50 flex items-center justify-center text-amber-600">
+                                <Clock size={32} />
+                            </div>
+                            <div>
+                                <h1 className="text-2xl font-bold text-dark">Waiting for payment verification</h1>
+                                <p className="text-sm text-dark/65 mt-1">
+                                    UTR <span className="font-mono font-bold text-dark">{placedOrder.paymentUtr}</span> submitted for ₹{placedOrder.totalAmount}. Staff are confirming receipt — do not leave or place a duplicate order.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleManualRefresh}
+                                disabled={refreshingOrder}
+                                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-wood bg-cream px-4 py-2 rounded-xl border border-wood/15 hover:bg-cream/80 disabled:opacity-60"
+                            >
+                                <RefreshCw size={14} className={refreshingOrder ? 'animate-spin' : ''} />
+                                {refreshingOrder ? 'Checking...' : 'Check verification status'}
+                            </button>
+                        </>
+                    )}
+
+                    {isPaid && (
+                        <>
+                            <div className="w-16 h-16 mx-auto rounded-full bg-green-50 flex items-center justify-center text-green-600">
+                                <CheckCircle2 size={36} />
+                            </div>
+                            <div>
+                                <h1 className="text-2xl font-bold text-dark">Order confirmed</h1>
+                                <p className="text-sm text-dark/60 mt-1">
+                                    Payment verified! Status: <span className="font-semibold capitalize text-wood">{placedOrder.status}</span>.
+                                </p>
+                            </div>
+                        </>
+                    )}
+
+                    {isClosed && (
+                        <>
+                            <div className="w-16 h-16 mx-auto rounded-full bg-red-50 flex items-center justify-center text-red-600">
+                                <ShieldAlert size={32} />
+                            </div>
+                            <div>
+                                <h1 className="text-2xl font-bold text-dark">
+                                    {pStatus === 'rejected'
+                                        ? 'Payment verification rejected'
+                                        : pStatus === 'expired'
+                                            ? 'Payment window expired'
+                                            : 'Order cancelled'}
+                                </h1>
+                                <p className="text-sm text-dark/60 mt-1">
+                                    {pStatus === 'rejected'
+                                        ? 'Staff could not confirm this UPI payment. Please check with the counter or place a fresh order.'
+                                        : 'This order is no longer active. Please start a new order below.'}
+                                </p>
+                            </div>
+                        </>
+                    )}
+
+                    {/* Shared Order Summary Card */}
+                    <div className="bg-cream/40 p-4 rounded-2xl border border-wood/10 space-y-2 text-left">
+                        <div className="text-center space-y-0.5">
+                            <p className="font-bold text-wood text-base">Table {displayTable}</p>
+                            {placedOrder?.id && (
+                                <p className="text-xs font-mono text-dark/60">Order #{placedOrder.id.slice(0, 8).toUpperCase()}</p>
+                            )}
+                            <p className="text-xs text-dark/45">{displayCafeName}</p>
+                        </div>
+                        {Array.isArray(placedOrder?.items) && placedOrder.items.length > 0 && (
+                            <ul className="border-t border-wood/10 pt-2 space-y-1 text-xs text-dark/75">
+                                {placedOrder.items.map((it, idx) => (
+                                    <li key={`${it.itemId}-${idx}`} className="flex justify-between gap-2">
+                                        <span className="truncate">{it.quantity}× {it.name}</span>
+                                        <span className="font-medium shrink-0">₹{roundMoney(it.price * it.quantity)}</span>
+                                    </li>
+                                ))}
+                            </ul>
                         )}
-                        <p className="text-xs text-dark/40">{displayCafeName}</p>
+                        <div className="text-sm font-bold text-dark pt-2 border-t border-wood/10 flex justify-between">
+                            <span>Total</span>
+                            <span>
+                                ₹{placedOrder.totalAmount} ({isPaid ? 'Paid' : isUpi ? `UPI • ${pStatus}` : 'Pay at Counter'})
+                            </span>
+                        </div>
                     </div>
-                    {Array.isArray(placedOrder?.items) && placedOrder.items.length > 0 && (
-                        <ul className="border-t border-wood/10 pt-2 space-y-1 text-xs text-dark/75">
-                            {placedOrder.items.map((it, idx) => (
-                                <li key={`${it.itemId}-${idx}`} className="flex justify-between gap-2">
-                                    <span className="truncate">{it.quantity}× {it.name}</span>
-                                    <span className="font-medium shrink-0">₹{roundMoney(it.price * it.quantity)}</span>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                    {typeof placedOrder?.totalAmount === 'number' && (
-                        <p className="text-sm font-bold text-dark pt-2 border-t border-wood/10 text-center">
-                            Total: ₹{placedOrder.totalAmount} (Pay at Counter)
-                        </p>
+
+                    {(!isAwaitingPay && !isClaimed) || isClosed ? (
+                        <button
+                            type="button"
+                            onClick={clearSavedOrder}
+                            className="w-full bg-wood text-cream px-6 py-3 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
+                        >
+                            Order More Items
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={clearSavedOrder}
+                            className="text-xs text-dark/50 hover:text-wood underline"
+                        >
+                            Back to Menu (Cancel tracking here)
+                        </button>
                     )}
                 </div>
-                <button
-                    onClick={() => {
-                        setOrderStatus('idle');
-                        setPlacedOrder(null);
-                    }}
-                    className="mt-8 bg-wood text-cream px-6 py-3 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
-                >
-                    Order More Items
-                </button>
             </div>
         );
     }
 
-    const filteredItems = activeCategory === 'all' ? items : items.filter(i => i.categoryId === activeCategory);
+    const filteredItems = activeCategory === 'all' ? items : items.filter((i) => i.categoryId === activeCategory);
 
     return (
         <div className="min-h-screen bg-cream pb-32 font-sans selection:bg-wood/20">
@@ -251,7 +633,7 @@ export default function CustomerOrderPage({ params }) {
                 >
                     All
                 </button>
-                {categories.map(cat => (
+                {categories.map((cat) => (
                     <button
                         type="button"
                         key={cat.id}
@@ -287,7 +669,7 @@ export default function CustomerOrderPage({ params }) {
             {/* Menu List */}
             <div className="px-4 pt-2">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
-                    {filteredItems.map(item => (
+                    {filteredItems.map((item) => (
                         <MenuItemCard
                             key={item.id}
                             item={item}
@@ -305,7 +687,7 @@ export default function CustomerOrderPage({ params }) {
                 </div>
             </div>
 
-            {/* Floating Cart Bar (Swiggy Style) */}
+            {/* Floating Cart Bar */}
             {cart.length > 0 && (
                 <div className="fixed bottom-4 left-4 right-4 z-40">
                     <div className="bg-wood text-cream rounded-xl p-4 shadow-xl shadow-wood/30 flex justify-between items-center animate-in slide-in-from-bottom-10 fade-in duration-300">
@@ -314,6 +696,7 @@ export default function CustomerOrderPage({ params }) {
                             <span className="font-bold text-lg">₹{cartTotal}</span>
                         </div>
                         <button
+                            type="button"
                             onClick={() => setIsCartOpen(true)}
                             className="bg-white text-wood px-6 py-2 rounded-lg font-bold text-sm flex items-center gap-2 hover:bg-cream transition-colors"
                         >
@@ -326,17 +709,19 @@ export default function CustomerOrderPage({ params }) {
             {/* Cart Modal */}
             {isCartOpen && (
                 <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-                    <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl animate-in slide-in-from-bottom-full duration-300">
+                    <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl animate-in slide-in-from-bottom-full duration-300 max-h-[92vh] overflow-y-auto">
                         <div className="flex justify-between items-center mb-4">
                             <div>
                                 <h2 className="text-2xl font-bold text-dark">Your Cart</h2>
                                 <p className="text-xs text-wood font-medium">Table {displayTable}</p>
                             </div>
-                            <button type="button" aria-label="Close cart" onClick={() => setIsCartOpen(false)} className="bg-gray-100 p-2 rounded-full text-dark"><ChevronRight className="rotate-90" /></button>
+                            <button type="button" aria-label="Close cart" onClick={() => setIsCartOpen(false)} className="bg-gray-100 p-2 rounded-full text-dark">
+                                <ChevronRight className="rotate-90" />
+                            </button>
                         </div>
 
-                        <div className="max-h-[38vh] overflow-y-auto mb-4 pr-2 space-y-3">
-                            {cart.map(item => (
+                        <div className="max-h-[30vh] overflow-y-auto mb-4 pr-2 space-y-3">
+                            {cart.map((item) => (
                                 <div key={item.itemId} className="py-3 border-b border-gray-100 last:border-0">
                                     <div className="flex justify-between items-center">
                                         <div>
@@ -378,6 +763,39 @@ export default function CustomerOrderPage({ params }) {
                                 placeholder="Special kitchen instructions for this order (optional)..."
                                 className="w-full text-sm px-3 py-2 rounded-xl border border-wood/20 focus:border-wood focus:outline-none text-dark bg-cream/20 resize-none"
                             />
+
+                            {/* Payment Method Selector */}
+                            <div className="pt-1">
+                                <p className="text-xs font-bold text-dark/75 mb-2 uppercase tracking-wide">Payment Method</p>
+                                <div className={`grid gap-2 ${tableInfo?.upiEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                                    <button
+                                        type="button"
+                                        aria-pressed={paymentMethod === 'counter'}
+                                        onClick={() => setPaymentMethod('counter')}
+                                        className={`p-3 rounded-xl border text-left transition-all ${paymentMethod === 'counter'
+                                            ? 'border-wood bg-cream/70 ring-2 ring-wood/20'
+                                            : 'border-wood/15 bg-white hover:bg-cream/30'
+                                            }`}
+                                    >
+                                        <p className="text-xs font-bold text-dark">Pay at counter / waiter</p>
+                                        <p className="text-[11px] text-dark/55 mt-0.5">Cash or card with staff</p>
+                                    </button>
+                                    {tableInfo?.upiEnabled && (
+                                        <button
+                                            type="button"
+                                            aria-pressed={paymentMethod === 'upi'}
+                                            onClick={() => setPaymentMethod('upi')}
+                                            className={`p-3 rounded-xl border text-left transition-all ${paymentMethod === 'upi'
+                                                ? 'border-wood bg-cream/70 ring-2 ring-wood/20'
+                                                : 'border-wood/15 bg-white hover:bg-cream/30'
+                                                }`}
+                                        >
+                                            <p className="text-xs font-bold text-dark">Pay online (UPI)</p>
+                                            <p className="text-[11px] text-dark/55 mt-0.5">QR / UPI app + UTR</p>
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
                         </div>
 
                         {orderError && (
@@ -387,11 +805,16 @@ export default function CustomerOrderPage({ params }) {
                         )}
 
                         <button
+                            type="button"
                             onClick={placeOrder}
                             disabled={orderStatus === 'processing'}
                             className="w-full bg-wood text-cream py-4 rounded-xl font-bold text-lg hover:brightness-110 active:scale-[0.98] transition-all flex justify-center items-center gap-2 shadow-lg shadow-wood/20 disabled:opacity-70"
                         >
-                            {orderStatus === 'processing' ? 'Placing Order...' : `Place Order • ₹${cartTotal}`}
+                            {orderStatus === 'processing'
+                                ? 'Placing Order...'
+                                : paymentMethod === 'upi' && tableInfo?.upiEnabled
+                                    ? `Continue to UPI Pay • ₹${cartTotal}`
+                                    : `Place Order • ₹${cartTotal}`}
                         </button>
                     </div>
                 </div>

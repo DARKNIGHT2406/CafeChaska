@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { ensureSchema, getSql, mapOrder } from '@/lib/db';
-import { enforceRateLimit } from '@/lib/rateLimit';
+import { generateOrderToken, hashOrderToken, recordPaymentAudit } from '@/lib/paymentAudit';
+import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import { buildUpiPaymentPayload, makeOrderPaymentReference } from '@/lib/upi';
 
 export const runtime = 'nodejs';
 
 const MAX_ORDER_ITEMS = 50;
 const MAX_ITEM_QUANTITY = 99;
+const UPI_ORDER_EXPIRY_MINUTES = 20;
 const IDEMPOTENCY_TTL_MS = 5 * 60_000;
 const idempotencyCache = new Map();
 
@@ -22,45 +25,50 @@ function getCachedIdempotentOrder(cacheKey) {
         idempotencyCache.delete(cacheKey);
         return null;
     }
-    return entry.order;
+    return entry.payload;
 }
 
-function cacheIdempotentOrder(cacheKey, order) {
-    if (!cacheKey || !order) return;
+function cacheIdempotentOrder(cacheKey, payload) {
+    if (!cacheKey || !payload) return;
     if (idempotencyCache.size >= 1000) {
         const now = Date.now();
         for (const [k, v] of idempotencyCache.entries()) {
             if (v.expiresAt <= now) idempotencyCache.delete(k);
         }
     }
-    idempotencyCache.set(cacheKey, { order, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
+    idempotencyCache.set(cacheKey, { payload, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
 }
 
 // POST /api/orders (Public QR customer ordering)
 export async function POST(request) {
     try {
-        const { cafeId, tableId, items, customerName, notes, idempotencyKey } = await request.json().catch(() => ({}));
+        const {
+            cafeId,
+            tableId,
+            items,
+            customerName,
+            notes,
+            idempotencyKey,
+            paymentMethod: rawPaymentMethod,
+        } = await request.json().catch(() => ({}));
 
         if (!cafeId || !tableId || !Array.isArray(items) || items.length === 0) {
             return NextResponse.json({ message: 'Missing required order details' }, { status: 400 });
         }
 
+        const paymentMethod = rawPaymentMethod === undefined ? 'counter' : String(rawPaymentMethod).trim().toLowerCase();
+        if (!['counter', 'upi'].includes(paymentMethod)) {
+            return NextResponse.json({ message: 'Invalid payment method' }, { status: 400 });
+        }
+
         const cleanIdempotencyKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
             ? idempotencyKey.trim().slice(0, 80)
             : '';
-        const cacheKey = cleanIdempotencyKey ? `${cafeId}:${tableId}:${cleanIdempotencyKey}` : '';
-        const cachedOrder = getCachedIdempotentOrder(cacheKey);
-        if (cachedOrder) {
-            return NextResponse.json(cachedOrder, { status: 201 });
+        const cacheKey = cleanIdempotencyKey ? `${cafeId}:${tableId}:${paymentMethod}:${cleanIdempotencyKey}` : '';
+        const cachedPayload = getCachedIdempotentOrder(cacheKey);
+        if (cachedPayload) {
+            return NextResponse.json(cachedPayload, { status: 201 });
         }
-
-        const limited = enforceRateLimit(request, {
-            keyPrefix: 'create-order',
-            identifier: `${cafeId}:${tableId}`,
-            maxRequests: 30,
-            windowMs: 5 * 60_000,
-        });
-        if (limited) return limited;
 
         if (items.length > MAX_ORDER_ITEMS) {
             return NextResponse.json({ message: `Order cannot exceed ${MAX_ORDER_ITEMS} line items` }, { status: 400 });
@@ -69,14 +77,43 @@ export async function POST(request) {
         await ensureSchema();
         const sql = getSql();
 
-        const tableRows = await sql`
-            SELECT id, table_number
-            FROM cafe_tables
-            WHERE id = ${tableId} AND cafe_id = ${cafeId}
-            LIMIT 1
-        `;
-        if (tableRows.length === 0) {
+        const limited =
+            (await enforcePersistentRateLimit(sql, request, {
+                keyPrefix: 'order-create-table',
+                identifier: `${cafeId}:${tableId}`,
+                maxRequests: 30,
+                windowMs: 5 * 60_000,
+            })) ||
+            (await enforcePersistentRateLimit(sql, request, {
+                keyPrefix: 'order-create-ip',
+                identifier: cafeId,
+                maxRequests: 40,
+                windowMs: 5 * 60_000,
+            }));
+        if (limited) return limited;
+
+        const [tableRows, cafeRows] = await Promise.all([
+            sql`
+                SELECT id, table_number
+                FROM cafe_tables
+                WHERE id = ${tableId} AND cafe_id = ${cafeId}
+                LIMIT 1
+            `,
+            sql`
+                SELECT slug, name, upi_id, upi_payee_name
+                FROM cafes
+                WHERE slug = ${cafeId}
+                LIMIT 1
+            `,
+        ]);
+
+        if (tableRows.length === 0 || cafeRows.length === 0) {
             return NextResponse.json({ message: 'Invalid table for this cafe' }, { status: 404 });
+        }
+
+        const cafeInfo = cafeRows[0];
+        if (paymentMethod === 'upi' && !cafeInfo.upi_id) {
+            return NextResponse.json({ message: 'Online UPI payment is not available for this cafe' }, { status: 400 });
         }
 
         const requestedIds = [];
@@ -121,10 +158,30 @@ export async function POST(request) {
 
         const id = crypto.randomUUID();
         const tableNumber = tableRows[0].table_number;
+        const paymentToken = generateOrderToken();
+        const paymentTokenHash = hashOrderToken(paymentToken);
+        const paymentReference = makeOrderPaymentReference(id);
+        const expiresAt = paymentMethod === 'upi'
+            ? new Date(Date.now() + UPI_ORDER_EXPIRY_MINUTES * 60_000).toISOString()
+            : null;
 
         const rows = await sql`
             INSERT INTO orders (
-                id, cafe_id, table_id, table_number, items, total_amount, payment_status, status, notes, customer_name
+                id,
+                cafe_id,
+                table_id,
+                table_number,
+                items,
+                total_amount,
+                payment_status,
+                payment_method,
+                payment_utr,
+                payment_reference,
+                payment_token_hash,
+                expires_at,
+                status,
+                notes,
+                customer_name
             )
             VALUES (
                 ${id},
@@ -134,6 +191,11 @@ export async function POST(request) {
                 ${JSON.stringify(sanitizedItems)}::jsonb,
                 ${computedTotal},
                 'pending',
+                ${paymentMethod},
+                NULL,
+                ${paymentReference},
+                ${paymentTokenHash},
+                ${expiresAt},
                 'pending',
                 ${notes ? String(notes).trim().slice(0, 500) : ''},
                 ${customerName ? String(customerName).trim().slice(0, 80) : 'Guest'}
@@ -142,8 +204,34 @@ export async function POST(request) {
         `;
 
         const order = mapOrder(rows[0]);
-        cacheIdempotentOrder(cacheKey, order);
-        return NextResponse.json(order, { status: 201 });
+        let upiPayload = null;
+        if (paymentMethod === 'upi') {
+            upiPayload = await buildUpiPaymentPayload({
+                upiId: cafeInfo.upi_id,
+                payeeName: cafeInfo.upi_payee_name || cafeInfo.name,
+                cafeName: cafeInfo.name,
+                amount: order.totalAmount,
+                reference: paymentReference,
+                expiresAt: order.expiresAt,
+            });
+        }
+
+        await recordPaymentAudit(sql, {
+            cafeSlug: cafeId,
+            orderId: id,
+            action: paymentMethod === 'upi' ? 'upi_order_created' : 'counter_order_created',
+            actor: 'customer',
+            ip: getClientIp(request),
+            details: `amount=${order.totalAmount};method=${paymentMethod};ref=${paymentReference}`,
+        });
+
+        const responsePayload = {
+            ...order,
+            paymentToken,
+            ...(upiPayload ? { upi: upiPayload } : {}),
+        };
+        cacheIdempotentOrder(cacheKey, responsePayload);
+        return NextResponse.json(responsePayload, { status: 201 });
     } catch (err) {
         console.error('Order Error:', err);
         return NextResponse.json({ message: 'Failed to place order' }, { status: 500 });

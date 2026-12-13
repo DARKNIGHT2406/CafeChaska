@@ -1,11 +1,15 @@
 import { NextResponse } from 'next/server';
-import { ensureSchema, getSql, mapOrder } from '@/lib/db';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { getClientIp } from '@/lib/rateLimit';
+import { recordPaymentAudit } from '@/lib/paymentAudit';
 
 export const runtime = 'nodejs';
 
 const ALLOWED_STATUSES = ['pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'];
 const ALLOWED_PAYMENT_STATUSES = ['pending', 'paid', 'failed'];
+const KITCHEN_PROGRESS_STATUSES = ['confirmed', 'preparing', 'ready', 'completed'];
+
 const VALID_TRANSITIONS = {
     pending: ['pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'],
     confirmed: ['confirmed', 'preparing', 'ready', 'completed', 'cancelled'],
@@ -17,74 +21,212 @@ const VALID_TRANSITIONS = {
 
 export async function PATCH(request, context) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const { cafeId, orderId } = await context.params;
         const auth = requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
 
-        const { status, paymentStatus } = await request.json().catch(() => ({}));
-
-        let nextStatus = null;
-        if (status !== undefined) {
-            const normalized = status === 'new' ? 'pending' : status;
-            if (!ALLOWED_STATUSES.includes(normalized)) {
-                return NextResponse.json({ message: 'Invalid order status' }, { status: 400 });
-            }
-            nextStatus = normalized;
-        }
-
-        let nextPaymentStatus = null;
-        if (paymentStatus !== undefined) {
-            if (!ALLOWED_PAYMENT_STATUSES.includes(paymentStatus)) {
-                return NextResponse.json({ message: 'Invalid payment status' }, { status: 400 });
-            }
-            nextPaymentStatus = paymentStatus;
-        }
-
-        if (!nextStatus && !nextPaymentStatus) {
-            return NextResponse.json({ message: 'No valid status updates provided' }, { status: 400 });
-        }
+        const body = await request.json().catch(() => ({}));
+        const action = typeof body.action === 'string' ? body.action.trim() : '';
+        const nextStatus = typeof body.status === 'string' ? body.status : undefined;
+        const nextPaymentStatus = typeof body.paymentStatus === 'string' ? body.paymentStatus : undefined;
+        const ip = getClientIp(request);
 
         await ensureSchema();
         const sql = getSql();
+        await expireStaleUpiOrders(sql, cafeId);
 
         const currentRows = await sql`
-            SELECT status, payment_status
+            SELECT id, status, payment_status, payment_method, payment_utr, total_amount
             FROM orders
             WHERE id = ${orderId} AND cafe_id = ${cafeId}
             LIMIT 1
         `;
         if (currentRows.length === 0) {
-            return NextResponse.json({ message: 'Order not found for this cafe' }, { status: 404 });
+            return NextResponse.json({ message: 'Order not found' }, { status: 404 });
         }
 
-        const currentStatus = currentRows[0].status || 'pending';
-        if (nextStatus && !(VALID_TRANSITIONS[currentStatus] || []).includes(nextStatus)) {
+        const current = currentRows[0];
+
+        if (action === 'approve_payment') {
+            if (current.payment_status === 'paid') {
+                return NextResponse.json({ message: 'Payment has already been verified' }, { status: 409 });
+            }
+            if (current.status === 'cancelled' || ['expired', 'rejected', 'failed'].includes(current.payment_status)) {
+                return NextResponse.json(
+                    { message: 'Cannot approve payment for a cancelled, rejected, or expired order' },
+                    { status: 409 }
+                );
+            }
+
+            const approvedRows = await sql`
+                UPDATE orders
+                SET
+                    payment_status = 'paid',
+                    payment_verified_at = NOW(),
+                    payment_verified_by = ${auth.cafe.slug},
+                    updated_at = NOW()
+                WHERE id = ${orderId}
+                  AND cafe_id = ${cafeId}
+                  AND payment_status IN ('pending', 'claimed')
+                  AND status <> 'cancelled'
+                RETURNING *
+            `;
+
+            if (approvedRows.length === 0) {
+                return NextResponse.json(
+                    { message: 'Order payment state changed concurrently; please refresh' },
+                    { status: 409 }
+                );
+            }
+
+            await recordPaymentAudit(sql, {
+                cafeSlug: cafeId,
+                orderId,
+                action: 'payment_approved',
+                actor: auth.cafe.slug,
+                ip,
+                details: current.payment_utr ? `utr:${current.payment_utr}` : `method:${current.payment_method || 'counter'}`,
+            });
+
+            return NextResponse.json(mapOrder(approvedRows[0]));
+        }
+
+        if (action === 'reject_payment') {
+            if (current.payment_status === 'paid' || current.status === 'completed') {
+                return NextResponse.json(
+                    { message: 'Cannot reject an already paid or completed order' },
+                    { status: 409 }
+                );
+            }
+            if (current.status === 'cancelled' || ['rejected', 'expired'].includes(current.payment_status)) {
+                return NextResponse.json(
+                    { message: 'Order payment has already been closed or rejected' },
+                    { status: 409 }
+                );
+            }
+
+            const rejectedRows = await sql`
+                UPDATE orders
+                SET
+                    payment_status = 'rejected',
+                    status = 'cancelled',
+                    payment_verified_at = NOW(),
+                    payment_verified_by = ${auth.cafe.slug},
+                    updated_at = NOW()
+                WHERE id = ${orderId}
+                  AND cafe_id = ${cafeId}
+                  AND payment_status IN ('pending', 'claimed')
+                  AND status NOT IN ('completed', 'cancelled')
+                RETURNING *
+            `;
+
+            if (rejectedRows.length === 0) {
+                return NextResponse.json(
+                    { message: 'Order payment state changed concurrently; please refresh' },
+                    { status: 409 }
+                );
+            }
+
+            await recordPaymentAudit(sql, {
+                cafeSlug: cafeId,
+                orderId,
+                action: 'payment_rejected',
+                actor: auth.cafe.slug,
+                ip,
+                details: current.payment_utr ? `utr:${current.payment_utr}` : 'no-utr',
+            });
+
+            return NextResponse.json(mapOrder(rejectedRows[0]));
+        }
+
+        if (action) {
+            return NextResponse.json({ message: 'Invalid payment action' }, { status: 400 });
+        }
+
+        if (nextStatus !== undefined && !ALLOWED_STATUSES.includes(nextStatus)) {
+            return NextResponse.json({ message: 'Invalid order status' }, { status: 400 });
+        }
+        if (nextPaymentStatus !== undefined && !ALLOWED_PAYMENT_STATUSES.includes(nextPaymentStatus)) {
+            return NextResponse.json({ message: 'Invalid payment status' }, { status: 400 });
+        }
+        if (nextStatus === undefined && nextPaymentStatus === undefined) {
+            return NextResponse.json({ message: 'Nothing to update' }, { status: 400 });
+        }
+
+        if (nextStatus && !VALID_TRANSITIONS[current.status]?.includes(nextStatus)) {
             return NextResponse.json(
-                { message: `Cannot change order from ${currentStatus} to ${nextStatus}` },
+                { message: `Cannot transition order from ${current.status} to ${nextStatus}` },
+                { status: 409 }
+            );
+        }
+
+        const effectivePaymentStatus = nextPaymentStatus ?? current.payment_status;
+        if (
+            current.payment_method === 'upi' &&
+            nextStatus &&
+            KITCHEN_PROGRESS_STATUSES.includes(nextStatus) &&
+            effectivePaymentStatus !== 'paid'
+        ) {
+            return NextResponse.json(
+                { message: 'Online UPI payment must be verified before moving order to preparing' },
                 { status: 400 }
             );
         }
-        if (currentStatus === 'cancelled' && nextPaymentStatus === 'paid') {
-            return NextResponse.json({ message: 'Cannot mark a cancelled order as paid' }, { status: 400 });
+
+        if (nextPaymentStatus === 'paid' && current.payment_status === 'paid') {
+            return NextResponse.json({ message: 'Payment has already been verified' }, { status: 409 });
         }
 
+        if (
+            nextPaymentStatus === 'paid' &&
+            (current.status === 'cancelled' || ['expired', 'rejected', 'failed'].includes(current.payment_status))
+        ) {
+            return NextResponse.json(
+                { message: 'Cannot mark a cancelled, rejected, or expired order as paid' },
+                { status: 409 }
+            );
+        }
+
+        const markVerified = nextPaymentStatus === 'paid';
         const rows = await sql`
             UPDATE orders
             SET
-                status = COALESCE(${nextStatus}, status),
-                payment_status = COALESCE(${nextPaymentStatus}, payment_status),
+                status = COALESCE(${nextStatus ?? null}, status),
+                payment_status = COALESCE(${nextPaymentStatus ?? null}, payment_status),
+                payment_verified_at = CASE WHEN ${markVerified} THEN NOW() ELSE payment_verified_at END,
+                payment_verified_by = CASE WHEN ${markVerified} THEN ${auth.cafe.slug} ELSE payment_verified_by END,
                 updated_at = NOW()
-            WHERE id = ${orderId} AND cafe_id = ${cafeId}
+            WHERE id = ${orderId}
+              AND cafe_id = ${cafeId}
+              AND status = ${current.status}
+              AND payment_status = ${current.payment_status}
             RETURNING *
         `;
 
         if (rows.length === 0) {
-            return NextResponse.json({ message: 'Order not found for this cafe' }, { status: 404 });
+            return NextResponse.json(
+                { message: 'Order was updated concurrently; please refresh' },
+                { status: 409 }
+            );
+        }
+
+        if (markVerified || nextStatus === 'cancelled') {
+            await recordPaymentAudit(sql, {
+                cafeSlug: cafeId,
+                orderId,
+                action: markVerified ? 'payment_approved' : 'order_cancelled',
+                actor: auth.cafe.slug,
+                ip,
+                details: `method:${current.payment_method || 'counter'}`,
+            });
         }
 
         return NextResponse.json(mapOrder(rows[0]));
     } catch (err) {
-        console.error('Order Status Update Error:', err);
+        console.error('Update order status error:', err?.code || err?.message || 'unknown');
         return NextResponse.json({ message: 'Failed to update order status' }, { status: 500 });
     }
 }

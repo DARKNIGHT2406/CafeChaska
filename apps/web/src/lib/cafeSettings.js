@@ -8,6 +8,9 @@ export function mapCafeProfile(row) {
         slug: row.slug,
         name: row.name || row.slug,
         theme: row.theme || 'japandi',
+        upiId: row.upi_id || '',
+        upiPayeeName: row.upi_payee_name || row.name || row.slug,
+        upiEnabled: Boolean(row.upi_id),
         createdAt: row.created_at,
     };
 }
@@ -17,7 +20,7 @@ export async function getCafeBySlug(slug) {
     await ensureSchema();
     const sql = getSql();
     const rows = await sql`
-        SELECT id, slug, name, theme, created_at
+        SELECT id, slug, name, theme, upi_id, upi_payee_name, created_at
         FROM cafes
         WHERE slug = ${slug}
         LIMIT 1
@@ -37,7 +40,7 @@ export async function updateCafeProfileName(slug, rawName) {
         UPDATE cafes
         SET name = ${check.name}
         WHERE slug = ${slug}
-        RETURNING id, slug, name, theme, created_at
+        RETURNING id, slug, name, theme, upi_id, upi_payee_name, created_at
     `;
 
     if (rows.length === 0) {

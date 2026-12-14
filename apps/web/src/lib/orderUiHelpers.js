@@ -22,7 +22,8 @@ export function isConfirmedKitchen(order) {
 }
 
 export function isActionablePending(order) {
-    return isUnconfirmedCounter(order) || isConfirmedKitchen(order);
+    if (isUnconfirmedCounter(order) || isConfirmedKitchen(order)) return true;
+    return order?.paymentMethod === 'upi' && order?.paymentStatus === 'claimed' && order?.status !== 'cancelled';
 }
 
 export function formatElapsedTime(isoDate, nowMs) {

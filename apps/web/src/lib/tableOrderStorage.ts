@@ -40,6 +40,30 @@ export function isTerminalOrderState(order: OrderStateLike | null | undefined): 
     return false;
 }
 
+export function shouldAutoOpenOrderView(
+    order: (OrderStateLike & { paymentMethod?: string; expiresAt?: string | null }) | null | undefined,
+    nowMs = Date.now(),
+    graceMs = 30 * 60_000
+): boolean {
+    if (!order?.id) return false;
+    const status = String(order.status || '').toLowerCase();
+    const paymentStatus = String(order.paymentStatus || '').toLowerCase();
+    const paymentMethod = String(order.paymentMethod || '').toLowerCase();
+
+    if (paymentStatus === 'rejected') return false;
+    if (paymentMethod === 'upi' && paymentStatus === 'expired' && order.expiresAt) {
+        const expMs = new Date(order.expiresAt).getTime();
+        return Number.isFinite(expMs) && expMs + graceMs > nowMs;
+    }
+    return !isTerminalOrderState(order);
+}
+
+export function formatTableLabel(rawTable: unknown): string {
+    const clean = String(rawTable || '').trim();
+    if (!clean) return 'Table';
+    return /^table\b/i.test(clean) ? clean : `Table ${clean}`;
+}
+
 export function shouldPollPublicOrder(order: OrderStateLike | null | undefined): boolean {
     if (!order?.id) return false;
     return !isTerminalOrderState(order);

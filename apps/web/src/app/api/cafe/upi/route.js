@@ -123,7 +123,12 @@ export async function PATCH(request) {
             SET upi_id = ${nextUpiId},
                 upi_payee_name = ${nextPayeeName}
             WHERE slug = ${cafeSlug}
-            RETURNING id, slug, name, logo_url, theme, upi_id, upi_payee_name, created_at
+            RETURNING id, slug, name, logo_url, theme, upi_id, upi_payee_name,
+                      COALESCE(order_code_enabled, false) AS order_code_enabled,
+                      COALESCE(gst_enabled, false) AS gst_enabled,
+                      COALESCE(gstin, '') AS gstin,
+                      COALESCE(gst_rate, 5) AS gst_rate,
+                      created_at
         `;
 
         const cafe = mapCafeProfile(updatedRows[0]);

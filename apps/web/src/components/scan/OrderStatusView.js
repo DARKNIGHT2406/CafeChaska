@@ -17,7 +17,7 @@ import {
 import CafeBrandLogo from '@/components/CafeBrandLogo';
 import PrintableBillModal from '@/components/PrintableBillModal';
 import { roundMoney } from '@/hooks/useTableScanOrders';
-import { ORDER_STEPS, getOrderStatusLabel } from '@/lib/tableOrderStorage';
+import { ORDER_STEPS, formatTableLabel, getOrderStatusLabel } from '@/lib/tableOrderStorage';
 import { LATE_UTR_GRACE_MINUTES, LATE_UTR_GRACE_MS } from '@/lib/upi';
 
 export default function OrderStatusView({
@@ -60,6 +60,7 @@ export default function OrderStatusView({
     const isClaimed = isUpi && pStatus === 'claimed' && !isRejectedOrCancelled;
     const isAwaitingPay = isUpi && pStatus === 'pending' && !isRejectedOrCancelled && !isExpired;
     const allowUtrEntry = isAwaitingPay || (isExpired && !isLateWindowClosed);
+    const tableLabel = formatTableLabel(displayTable);
 
     return (
         <div className="flex flex-col items-center justify-center min-h-screen bg-cream px-4 py-8 text-center animate-in fade-in zoom-in duration-300">
@@ -74,7 +75,7 @@ export default function OrderStatusView({
                     />
                     <div className="text-left min-w-0">
                         <p className="text-sm font-bold text-dark truncate leading-tight">{displayCafeName}</p>
-                        <p className="text-[10px] uppercase tracking-widest text-wood font-medium">Table {displayTable}</p>
+                        <p className="text-[10px] uppercase tracking-widest text-wood font-medium">{tableLabel}</p>
                     </div>
                 </div>
 
@@ -368,7 +369,7 @@ export default function OrderStatusView({
 
                 <div className="bg-cream/40 p-4 rounded-2xl border border-wood/10 space-y-2 text-left">
                     <div className="text-center space-y-0.5">
-                        <p className="font-bold text-wood text-base">Table {displayTable}</p>
+                        <p className="font-bold text-wood text-base">{tableLabel}</p>
                         {placedOrder?.id && (
                             <p className="text-xs font-mono text-dark/60">Order #{placedOrder.id.slice(0, 8).toUpperCase()}</p>
                         )}

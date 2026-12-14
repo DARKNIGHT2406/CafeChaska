@@ -64,6 +64,14 @@ export function makeOrderPaymentReference(orderId: unknown): string {
     return `CC${clean.slice(0, 10)}`;
 }
 
+function sanitizeUpiText(raw: unknown, fallback: string, maxLen: number): string {
+    const cleaned = String(raw || '')
+        .replace(/[^a-zA-Z0-9 ._-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return (cleaned || fallback).slice(0, maxLen).trim();
+}
+
 export function buildUpiUri({
     upiId,
     payeeName,
@@ -77,15 +85,21 @@ export function buildUpiUri({
     reference: string;
     note?: string;
 }): string {
-    const params = new URLSearchParams({
-        pa: upiId,
-        pn: payeeName || 'Cafe',
-        tr: reference,
-        tn: note || `Order ${reference}`,
-        am: (Math.round((Number(amount) || 0) * 100) / 100).toFixed(2),
-        cu: 'INR',
-    });
-    return `upi://pay?${params.toString()}`;
+    // Keep standard NPCI P2P/VPA fields only (omit PG-only `tr`/`mc` that trigger risk blocks on personal/standard VPAs)
+    // and use RFC 3986 `%20` percent-encoding rather than `URLSearchParams`'s `+` encoding.
+    const cleanPayee = sanitizeUpiText(payeeName, 'Cafe', MAX_PAYEE_NAME_LENGTH);
+    const formattedAmount = (Math.round((Number(amount) || 0) * 100) / 100).toFixed(2);
+    const cleanNote = sanitizeUpiText(note || `Order ${reference}`, `Order ${reference}`, 50);
+
+    const pairs: Array<[string, string]> = [
+        ['pa', upiId],
+        ['pn', cleanPayee],
+        ['am', formattedAmount],
+        ['cu', 'INR'],
+        ['tn', cleanNote],
+    ];
+    const query = pairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    return `upi://pay?${query}`;
 }
 
 export async function buildUpiPaymentPayload({
@@ -109,7 +123,7 @@ export async function buildUpiPaymentPayload({
         payeeName: cleanPayee,
         amount,
         reference,
-        note: `Order ${reference} - ${cafeName || cleanPayee}`.slice(0, 80),
+        note: `Order ${reference}`,
     });
     const qrCodeData = await QRCode.toDataURL(upiUri);
     return {

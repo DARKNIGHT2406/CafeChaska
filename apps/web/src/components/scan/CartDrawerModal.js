@@ -2,6 +2,7 @@
 
 import { ChevronRight } from 'lucide-react';
 import { roundMoney } from '@/hooks/useTableScanOrders';
+import { formatTableLabel } from '@/lib/tableOrderStorage';
 
 export default function CartDrawerModal({
     cart,
@@ -26,13 +27,14 @@ export default function CartDrawerModal({
     orderStatus,
     onPlaceOrder,
 }) {
+    const tableLabel = formatTableLabel(displayTable);
     return (
         <>
             {cart.length > 0 && (
                 <div className="fixed bottom-4 left-4 right-4 z-40">
                     <div className="bg-wood text-cream rounded-xl p-4 shadow-xl shadow-wood/30 flex justify-between items-center animate-in slide-in-from-bottom-10 fade-in duration-300">
                         <div className="flex flex-col">
-                            <span className="text-xs font-medium text-cream/70 uppercase tracking-wider">{cartCount} Item{cartCount === 1 ? '' : 's'} • Table {displayTable}</span>
+                            <span className="text-xs font-medium text-cream/70 uppercase tracking-wider">{cartCount} Item{cartCount === 1 ? '' : 's'} • {tableLabel}</span>
                             <span className="font-bold text-lg">₹{cartTotal}</span>
                         </div>
                         <button
@@ -48,11 +50,11 @@ export default function CartDrawerModal({
 
             {isCartOpen && (
                 <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-                    <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl animate-in slide-in-from-bottom-full duration-300 max-h-[92vh] overflow-y-auto">
+                    <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl animate-in slide-in-from-bottom-full duration-300 max-h-[92vh] max-h-[92dvh] overflow-y-auto">
                         <div className="flex justify-between items-center mb-4">
                             <div>
                                 <h2 className="text-2xl font-bold text-dark">Your Cart</h2>
-                                <p className="text-xs text-wood font-medium">Table {displayTable}</p>
+                                <p className="text-xs text-wood font-medium">{tableLabel}</p>
                             </div>
                             <button type="button" aria-label="Close cart" onClick={onCloseCart} className="bg-gray-100 p-2 rounded-full text-dark">
                                 <ChevronRight className="rotate-90" />
@@ -129,7 +131,9 @@ export default function CartDrawerModal({
                                                 }`}
                                         >
                                             <p className="text-xs font-bold text-dark">Pay online (UPI)</p>
-                                            <p className="text-[11px] text-dark/55 mt-0.5">QR / UPI app + UTR</p>
+                                            <p className="text-[11px] text-dark/55 mt-0.5 truncate">
+                                                {tableInfo?.upiId ? tableInfo.upiId : 'QR / UPI app + UTR'}
+                                            </p>
                                         </button>
                                     )}
                                 </div>

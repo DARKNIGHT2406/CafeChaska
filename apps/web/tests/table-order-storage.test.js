@@ -4,6 +4,8 @@ import {
     upsertTrackedOrder,
     removeTrackedOrder,
     shouldPollPublicOrder,
+    shouldAutoOpenOrderView,
+    formatTableLabel,
     isTerminalOrderState,
     getTrackedOrdersKey,
     getLegacyOrderKey,
@@ -54,5 +56,19 @@ describe('Multi-order localStorage tracking & polling states', () => {
         expect(shouldPollPublicOrder({ id: 'o1', paymentMethod: 'counter', status: 'completed', paymentStatus: 'pending' })).toBe(false);
         expect(shouldPollPublicOrder({ id: 'o1', paymentMethod: 'counter', status: 'cancelled', paymentStatus: 'pending' })).toBe(false);
         expect(shouldPollPublicOrder({ id: 'o1', paymentMethod: 'upi', status: 'pending', paymentStatus: 'rejected' })).toBe(false);
+    });
+
+    it('auto-opens order view only for active orders or expired UPI orders still in grace window, and formats table labels', () => {
+        const now = 1_700_000_000_000;
+        expect(shouldAutoOpenOrderView({ id: 'o1', paymentMethod: 'counter', status: 'pending', paymentStatus: 'pending' }, now)).toBe(true);
+        expect(shouldAutoOpenOrderView({ id: 'o2', paymentMethod: 'upi', status: 'pending', paymentStatus: 'claimed' }, now)).toBe(true);
+        expect(shouldAutoOpenOrderView({ id: 'o3', paymentMethod: 'upi', status: 'cancelled', paymentStatus: 'expired', expiresAt: new Date(now - 5 * 60_000).toISOString() }, now, 30 * 60_000)).toBe(true);
+        expect(shouldAutoOpenOrderView({ id: 'o4', paymentMethod: 'upi', status: 'cancelled', paymentStatus: 'expired', expiresAt: new Date(now - 35 * 60_000).toISOString() }, now, 30 * 60_000)).toBe(false);
+        expect(shouldAutoOpenOrderView({ id: 'o5', paymentMethod: 'counter', status: 'completed', paymentStatus: 'paid' }, now)).toBe(false);
+        expect(shouldAutoOpenOrderView({ id: 'o6', paymentMethod: 'upi', status: 'cancelled', paymentStatus: 'rejected' }, now)).toBe(false);
+
+        expect(formatTableLabel('Table 1')).toBe('Table 1');
+        expect(formatTableLabel('5')).toBe('Table 5');
+        expect(formatTableLabel('')).toBe('Table');
     });
 });

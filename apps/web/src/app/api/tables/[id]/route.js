@@ -26,7 +26,10 @@ function isAllowedQrHost(host) {
     if (hostname.endsWith('.vercel.app')) return true;
     if (process.env.FRONTEND_URL) {
         try {
-            return new URL(process.env.FRONTEND_URL).host.toLowerCase() === clean;
+            const configuredHost = new URL(process.env.FRONTEND_URL).host.toLowerCase();
+            const bareConfigured = configuredHost.replace(/^www\./, '');
+            const bareClean = clean.replace(/^www\./, '');
+            return bareConfigured === bareClean;
         } catch {
             return false;
         }
@@ -35,17 +38,18 @@ function isAllowedQrHost(host) {
 }
 
 function resolveFrontendUrl(request) {
+    const rawHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+    const host = rawHost ? rawHost.split(',')[0].trim() : '';
+    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || (isLocalHost(host) ? 'http' : 'https');
+    if (host && isAllowedQrHost(host)) {
+        return `${proto}://${host}`.replace(/\/+$/, '');
+    }
     if (process.env.FRONTEND_URL) {
         try {
             return new URL(process.env.FRONTEND_URL).origin;
         } catch {
-            return process.env.FRONTEND_URL.replace(/\/$/, '');
+            return process.env.FRONTEND_URL.replace(/\/+$/, '');
         }
-    }
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
-    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || (isLocalHost(host) ? 'http' : 'https');
-    if (host && isAllowedQrHost(host)) {
-        return `${proto}://${host}`;
     }
     return 'https://cafe-chaska-nine.vercel.app';
 }

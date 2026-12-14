@@ -5,6 +5,7 @@ import CafeBrandLogo from '@/components/CafeBrandLogo';
 import MenuItemCard from '@/components/MenuItemCard';
 import CartDrawerModal from '@/components/scan/CartDrawerModal';
 import OrderStatusView from '@/components/scan/OrderStatusView';
+import { formatTableLabel } from '@/lib/tableOrderStorage';
 import { roundMoney, useTableScanOrders } from '@/hooks/useTableScanOrders';
 
 export default function CustomerOrderPage({ params }) {
@@ -28,6 +29,7 @@ export default function CustomerOrderPage({ params }) {
     const cartTotal = roundMoney(cart.reduce((sum, item) => sum + item.price * item.quantity, 0));
     const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
     const displayTable = tableInfo?.tableNumber || table_id?.slice(0, 4);
+    const displayTableLabel = formatTableLabel(displayTable);
     const displayCafeName = tableInfo?.cafeName || cafe_slug;
 
     useEffect(() => {
@@ -95,7 +97,7 @@ export default function CustomerOrderPage({ params }) {
                     />
                     <div className="min-w-0">
                         <h1 className="font-extrabold text-xl text-dark tracking-tight leading-none truncate">{displayCafeName}</h1>
-                        <p className="text-[10px] uppercase tracking-widest text-wood font-medium mt-0.5">Table {displayTable}</p>
+                        <p className="text-[10px] uppercase tracking-widest text-wood font-medium mt-0.5">{displayTableLabel}</p>
                     </div>
                 </div>
                 {trackedOrders.length > 0 && (

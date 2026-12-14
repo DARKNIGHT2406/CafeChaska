@@ -63,19 +63,38 @@ export function clearAuthCookie(response, request) {
     return response;
 }
 
-function getExpectedOrigin(request) {
-    if (process.env.FRONTEND_URL) {
-        try {
-            return new URL(process.env.FRONTEND_URL).origin;
-        } catch {
-            // Fall through to request host
+function addWwwVariantOrigins(set, originStr) {
+    if (!originStr) return;
+    try {
+        const parsed = new URL(originStr);
+        set.add(parsed.origin);
+        if (parsed.hostname.startsWith('www.')) {
+            const apex = new URL(parsed.origin);
+            apex.hostname = parsed.hostname.slice(4);
+            set.add(apex.origin);
+        } else if (!parsed.hostname.includes('localhost') && !/^\d+\.\d+\.\d+\.\d+$/.test(parsed.hostname)) {
+            const withWww = new URL(parsed.origin);
+            withWww.hostname = `www.${parsed.hostname}`;
+            set.add(withWww.origin);
         }
+    } catch {
+        // Ignore invalid origin strings
     }
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
-    if (!host) return null;
+}
+
+function getExpectedOrigins(request) {
+    const allowed = new Set();
+    if (process.env.FRONTEND_URL) {
+        addWwwVariantOrigins(allowed, process.env.FRONTEND_URL);
+        if (allowed.size > 0) return allowed;
+    }
+    const rawHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+    const host = rawHost ? rawHost.split(',')[0].trim() : '';
+    if (!host) return allowed;
     const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim()
         || (isHttpsRequest(request) ? 'https' : 'http');
-    return `${proto}://${host}`;
+    addWwwVariantOrigins(allowed, `${proto}://${host}`);
+    return allowed;
 }
 
 export function verifySameOrigin(request) {
@@ -84,12 +103,12 @@ export function verifySameOrigin(request) {
         return NextResponse.json({ message: 'Forbidden: cross-origin request rejected' }, { status: 403 });
     }
 
-    const expectedOrigin = getExpectedOrigin(request);
+    const expectedOrigins = getExpectedOrigins(request);
     const originHeader = request.headers.get('origin');
     if (originHeader) {
         try {
             const parsedOrigin = new URL(originHeader).origin;
-            if (!expectedOrigin || parsedOrigin !== expectedOrigin) {
+            if (expectedOrigins.size === 0 || !expectedOrigins.has(parsedOrigin)) {
                 return NextResponse.json({ message: 'Forbidden: cross-origin request rejected' }, { status: 403 });
             }
         } catch {
@@ -101,9 +120,9 @@ export function verifySameOrigin(request) {
     if (!originHeader && !refererHeader) {
         return NextResponse.json({ message: 'Forbidden: Origin or Referer header is required' }, { status: 403 });
     }
-    if (!originHeader && refererHeader && expectedOrigin) {
+    if (!originHeader && refererHeader && expectedOrigins.size > 0) {
         try {
-            if (new URL(refererHeader).origin !== expectedOrigin) {
+            if (!expectedOrigins.has(new URL(refererHeader).origin)) {
                 return NextResponse.json({ message: 'Forbidden: cross-origin request rejected' }, { status: 403 });
             }
         } catch {

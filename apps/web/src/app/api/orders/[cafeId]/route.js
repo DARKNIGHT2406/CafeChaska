@@ -22,7 +22,7 @@ export async function GET(request, context) {
                 WHERE cafe_id = ${cafeId}
                   AND (
                       status = 'confirmed'
-                      OR (status = 'pending' AND (payment_method <> 'upi' OR payment_status = 'paid'))
+                      OR (status = 'pending' AND (payment_method <> 'upi' OR payment_status IN ('paid', 'claimed')))
                   )
             `;
             return NextResponse.json({ pendingCount: countRows[0]?.count || 0 });

@@ -5,9 +5,11 @@ import { API_URL } from '@/config';
 import {
     readTrackedOrders,
     removeTrackedOrder,
+    shouldAutoOpenOrderView,
     shouldPollPublicOrder,
     upsertTrackedOrder,
 } from '@/lib/tableOrderStorage';
+import { LATE_UTR_GRACE_MS } from '@/lib/upi';
 
 function makeSubmissionKey() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -200,10 +202,12 @@ export function useTableScanOrders(cafeSlug, tableId) {
                         totalAmount: data.order.totalAmount,
                     });
                     setTrackedOrders(updatedList);
-                    setPaymentToken(latest.paymentToken);
-                    setPlacedOrder(data.order);
-                    setUpiPayload(data.upi || null);
-                    setOrderStatus('success');
+                    if (shouldAutoOpenOrderView(data.order, Date.now(), LATE_UTR_GRACE_MS)) {
+                        setPaymentToken(latest.paymentToken);
+                        setPlacedOrder(data.order);
+                        setUpiPayload(data.upi || null);
+                        setOrderStatus('success');
+                    }
                 }
             } catch {
                 if (active) setTrackedOrders(savedList);
@@ -366,10 +370,45 @@ export function useTableScanOrders(cafeSlug, tableId) {
     const handleCopyUpi = async () => {
         if (!upiPayload?.upiId) return;
         try {
-            await navigator.clipboard.writeText(upiPayload.upiId);
+            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(upiPayload.upiId);
+            } else if (typeof document !== 'undefined') {
+                const ta = document.createElement('textarea');
+                ta.value = upiPayload.upiId;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (!ok) throw new Error('Copy unsupported');
+            } else {
+                throw new Error('Copy unsupported');
+            }
             setCopiedUpi(true);
             setTimeout(() => setCopiedUpi(false), 2000);
         } catch {
+            if (typeof document !== 'undefined') {
+                try {
+                    const ta = document.createElement('textarea');
+                    ta.value = upiPayload.upiId;
+                    ta.setAttribute('readonly', '');
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    const ok = document.execCommand('copy');
+                    document.body.removeChild(ta);
+                    if (ok) {
+                        setCopiedUpi(true);
+                        setTimeout(() => setCopiedUpi(false), 2000);
+                        return;
+                    }
+                } catch {
+                    // Fall through to error message
+                }
+            }
             setUtrError('Copy failed. Please copy the UPI ID manually.');
         }
     };
@@ -384,10 +423,15 @@ export function useTableScanOrders(cafeSlug, tableId) {
         }
     };
 
+    const handlePaymentMethodChange = (nextMethod) => {
+        refreshSubmissionKey();
+        setPaymentMethod(nextMethod);
+    };
+
     return {
         tableInfo, tableInvalid, categories, items, cart,
         customerName, setCustomerName, orderNotes, setOrderNotes,
-        orderCode, setOrderCode, paymentMethod, setPaymentMethod,
+        orderCode, setOrderCode, paymentMethod, setPaymentMethod: handlePaymentMethodChange,
         isCartOpen, setIsCartOpen, orderStatus, setOrderStatus,
         placedOrder, trackedOrders, upiPayload,
         utrInput, setUtrInput, utrSubmitting, utrError,

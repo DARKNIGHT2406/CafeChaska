@@ -18,7 +18,7 @@ export async function GET(_request, context) {
                 LIMIT 1
             `,
             sql`
-                SELECT name, slug, logo_url, upi_id, COALESCE(order_code_enabled, false) AS order_code_enabled
+                SELECT name, slug, logo_url, upi_id, upi_payee_name, COALESCE(order_code_enabled, false) AS order_code_enabled
                 FROM cafes
                 WHERE slug = ${cafeId}
                 LIMIT 1
@@ -30,6 +30,8 @@ export async function GET(_request, context) {
         }
 
         const cafeLogoUrl = cafeRows[0]?.logo_url || null;
+        const upiId = cafeRows[0]?.upi_id || '';
+        const upiPayeeName = upiId ? (cafeRows[0]?.upi_payee_name || cafeRows[0]?.name || cafeId) : '';
         return NextResponse.json({
             id: tableRows[0].id,
             tableNumber: tableRows[0].table_number,
@@ -37,7 +39,9 @@ export async function GET(_request, context) {
             cafeName: cafeRows[0]?.name || cafeId,
             cafeLogoUrl,
             logo_url: cafeLogoUrl,
-            upiEnabled: Boolean(cafeRows[0]?.upi_id),
+            upiEnabled: Boolean(upiId),
+            upiId,
+            upiPayeeName,
             orderCodeRequired: Boolean(cafeRows[0]?.order_code_enabled),
         });
     } catch (err) {

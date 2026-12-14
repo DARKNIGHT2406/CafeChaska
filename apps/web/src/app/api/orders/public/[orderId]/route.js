@@ -47,14 +47,17 @@ export async function GET(request, context) {
         const mapped = mapOrder(orderRow);
         let upiPayload = null;
 
+        const cafeRows = await sql`
+            SELECT name, logo_url, upi_id, upi_payee_name,
+                   COALESCE(gst_enabled, false) AS gst_enabled,
+                   COALESCE(gstin, '') AS gstin
+            FROM cafes
+            WHERE slug = ${mapped.cafeId}
+            LIMIT 1
+        `;
+        const cafe = cafeRows[0];
+
         if (mapped.paymentMethod === 'upi' && mapped.paymentStatus === 'pending' && mapped.status !== 'cancelled') {
-            const cafeRows = await sql`
-                SELECT name, upi_id, upi_payee_name
-                FROM cafes
-                WHERE slug = ${mapped.cafeId}
-                LIMIT 1
-            `;
-            const cafe = cafeRows[0];
             if (cafe?.upi_id) {
                 upiPayload = await buildUpiPaymentPayload({
                     upiId: cafe.upi_id,
@@ -69,6 +72,14 @@ export async function GET(request, context) {
 
         return NextResponse.json({
             order: mapped,
+            ...(cafe ? {
+                cafe: {
+                    name: cafe.name,
+                    logoUrl: cafe.logo_url || null,
+                    gstEnabled: Boolean(cafe.gst_enabled),
+                    gstin: cafe.gstin || '',
+                },
+            } : {}),
             ...(upiPayload ? { upi: upiPayload } : {}),
         });
     } catch (err) {

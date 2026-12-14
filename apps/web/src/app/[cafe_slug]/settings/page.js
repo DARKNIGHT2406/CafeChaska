@@ -1,7 +1,7 @@
 'use client';
 
 import { use, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, AlertCircle, ExternalLink, Eye, EyeOff, KeyRound, QrCode, Store, Trash2, Upload } from 'lucide-react';
+import { CheckCircle2, AlertCircle, ExternalLink, Eye, EyeOff, KeyRound, QrCode, ReceiptText, Store, Trash2, Upload } from 'lucide-react';
 import CafeBrandLogo from '@/components/CafeBrandLogo';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
@@ -41,6 +41,16 @@ export default function SettingsPage({ params }) {
     const [dailyOrderCode, setDailyOrderCode] = useState(null);
     const [orderCodeSaving, setOrderCodeSaving] = useState(false);
     const [orderCodeToast, setOrderCodeToast] = useState(null);
+
+    const [draftGstEnabled, setDraftGstEnabled] = useState(null);
+    const [draftGstin, setDraftGstin] = useState(null);
+    const [draftGstRate, setDraftGstRate] = useState(null);
+    const [gstSaving, setGstSaving] = useState(false);
+    const [gstToast, setGstToast] = useState(null);
+
+    const gstEnabledInput = draftGstEnabled !== null ? draftGstEnabled : Boolean(cafe?.gstEnabled);
+    const gstinInput = draftGstin !== null ? draftGstin : (cafe?.gstin || '');
+    const gstRateInput = draftGstRate !== null ? draftGstRate : String(cafe?.gstRate ?? 5);
 
     const upiIdInput = draftUpiId !== null ? draftUpiId : (cafe?.upiId || '');
     const upiPayeeInput = draftUpiPayee !== null ? draftUpiPayee : (cafe?.upiPayeeName || currentName);
@@ -300,6 +310,55 @@ export default function SettingsPage({ params }) {
             });
         } finally {
             setOrderCodeSaving(false);
+        }
+    };
+
+    const handleSaveGst = async (e) => {
+        e.preventDefault();
+        if (gstSaving) return;
+        setGstToast(null);
+        const normalizedGstin = gstinInput.trim().toUpperCase().replace(/[^0-9A-Z]/g, '');
+        const numericRate = Number(gstRateInput);
+        if (!Number.isFinite(numericRate) || numericRate < 0 || numericRate > 28) {
+            setGstToast({ type: 'error', message: 'GST rate must be between 0% and 28%.' });
+            return;
+        }
+        if (gstEnabledInput && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(normalizedGstin)) {
+            setGstToast({ type: 'error', message: 'Enter a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5) to enable GST billing.' });
+            return;
+        }
+
+        setGstSaving(true);
+        try {
+            const res = await fetch(`${API_URL}/api/cafe/settings`, {
+                method: 'PATCH',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
+                body: JSON.stringify({
+                    cafeId: cafe_slug,
+                    gstEnabled: Boolean(gstEnabledInput),
+                    gstin: normalizedGstin,
+                    gstRate: numericRate,
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.message || 'Failed to update GST settings');
+            }
+            setDraftGstEnabled(null);
+            setDraftGstin(null);
+            setDraftGstRate(null);
+            await refreshCafe();
+            setGstToast({
+                type: 'success',
+                message: data?.cafe?.gstEnabled
+                    ? `GST-inclusive billing enabled (${data.cafe.gstRate}% • GSTIN ${data.cafe.gstin}).`
+                    : 'GST billing disabled.',
+            });
+        } catch (err) {
+            setGstToast({ type: 'error', message: err.message || 'Failed to update GST settings' });
+        } finally {
+            setGstSaving(false);
         }
     };
 
@@ -670,6 +729,117 @@ export default function SettingsPage({ params }) {
                         Currently off by default. Customers can place counter orders without entering a daily code.
                     </p>
                 )}
+            </section>
+
+            {/* GST & Tax Billing Section */}
+            <section className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-wood/10">
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-5 mb-6 border-b border-wood/10">
+                    <div className="flex items-center gap-3">
+                        <div className="p-2.5 rounded-xl bg-cream text-wood">
+                            <ReceiptText size={20} />
+                        </div>
+                        <div>
+                            <h2 className="text-xl font-bold text-dark">GST &amp; Printable Bills</h2>
+                            <p className="text-xs text-dark/55">
+                                Menu prices stay GST-inclusive. Enable GST breakdown (CGST + SGST) with your GSTIN on customer bills.
+                            </p>
+                        </div>
+                    </div>
+                    <span className={`px-3 py-1 rounded-full text-xs font-bold ${cafe?.gstEnabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
+                        {cafe?.gstEnabled ? `GST On (${cafe.gstRate}%)` : 'GST Off'}
+                    </span>
+                </div>
+
+                {gstToast && (
+                    <div
+                        role="status"
+                        className={`mb-5 px-4 py-3 rounded-xl border text-xs font-medium ${
+                            gstToast.type === 'success'
+                                ? 'bg-green-50 border-green-200 text-green-800'
+                                : 'bg-red-50 border-red-200 text-red-700'
+                        }`}
+                    >
+                        {gstToast.message}
+                    </div>
+                )}
+
+                <form onSubmit={handleSaveGst} className="space-y-4">
+                    <div className="flex items-center justify-between p-4 rounded-xl bg-cream/40 border border-wood/15">
+                        <div>
+                            <p className="text-sm font-semibold text-dark">Show GST Breakdown on Bills</p>
+                            <p className="text-xs text-dark/55">Off by default. Splits existing GST-inclusive totals into taxable amount + CGST/SGST.</p>
+                        </div>
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(gstEnabledInput)}
+                            disabled={loading || gstSaving}
+                            onClick={() => {
+                                setDraftGstEnabled(!gstEnabledInput);
+                                if (gstToast) setGstToast(null);
+                            }}
+                            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                gstEnabledInput
+                                    ? 'bg-green-600 text-white border-green-600'
+                                    : 'bg-white text-dark/70 border-wood/25'
+                            }`}
+                        >
+                            {gstEnabledInput ? 'Enabled' : 'Disabled'}
+                        </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label htmlFor="gstin-input" className="block text-sm font-semibold text-dark/80 mb-1.5">
+                                Cafe GSTIN (15 characters)
+                            </label>
+                            <input
+                                id="gstin-input"
+                                type="text"
+                                maxLength={15}
+                                value={gstinInput}
+                                disabled={loading || gstSaving}
+                                onChange={(e) => {
+                                    setDraftGstin(e.target.value.toUpperCase());
+                                    if (gstToast) setGstToast(null);
+                                }}
+                                placeholder="e.g. 29ABCDE1234F1Z5"
+                                className="w-full px-4 py-2.5 rounded-xl border border-wood/20 focus:border-wood focus:outline-none bg-cream/20 text-dark font-mono text-sm uppercase"
+                            />
+                        </div>
+                        <div>
+                            <label htmlFor="gst-rate-select" className="block text-sm font-semibold text-dark/80 mb-1.5">
+                                Inclusive GST Rate (%)
+                            </label>
+                            <select
+                                id="gst-rate-select"
+                                value={gstRateInput}
+                                disabled={loading || gstSaving}
+                                onChange={(e) => {
+                                    setDraftGstRate(e.target.value);
+                                    if (gstToast) setGstToast(null);
+                                }}
+                                className="w-full px-4 py-2.5 rounded-xl border border-wood/20 focus:border-wood focus:outline-none bg-cream/20 text-dark font-medium text-sm"
+                            >
+                                <option value="0">0% (Exempt / Nil)</option>
+                                <option value="5">5% (CGST 2.5% + SGST 2.5%)</option>
+                                <option value="12">12% (CGST 6% + SGST 6%)</option>
+                                <option value="18">18% (CGST 9% + SGST 9%)</option>
+                                <option value="28">28% (CGST 14% + SGST 14%)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div className="flex justify-end">
+                        <button
+                            type="submit"
+                            disabled={loading || gstSaving}
+                            className="bg-wood text-cream px-5 py-2.5 rounded-xl font-semibold text-sm hover:opacity-90 transition-opacity disabled:opacity-50"
+                        >
+                            {gstSaving ? 'Saving GST...' : 'Save GST Settings'}
+                        </button>
+                    </div>
+                </form>
             </section>
 
             {/* Change Password Section */}

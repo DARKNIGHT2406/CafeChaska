@@ -49,11 +49,17 @@ export async function PATCH(request) {
         const incomingLogo = Object.prototype.hasOwnProperty.call(body, 'logoUrl') ? body.logoUrl : body.logo_url;
 
         const hasOrderCodeField = Object.prototype.hasOwnProperty.call(body, 'orderCodeEnabled');
+        const hasGstEnabledField = Object.prototype.hasOwnProperty.call(body, 'gstEnabled');
+        const hasGstinField = Object.prototype.hasOwnProperty.call(body, 'gstin');
+        const hasGstRateField = Object.prototype.hasOwnProperty.call(body, 'gstRate');
 
         const result = await updateCafeProfile(auth.cafe.slug, {
             name: body.name,
             ...(hasLogoField ? { logoUrl: incomingLogo } : {}),
             ...(hasOrderCodeField ? { orderCodeEnabled: body.orderCodeEnabled } : {}),
+            ...(hasGstEnabledField ? { gstEnabled: body.gstEnabled } : {}),
+            ...(hasGstinField ? { gstin: body.gstin } : {}),
+            ...(hasGstRateField ? { gstRate: body.gstRate } : {}),
         });
         if (result.error) {
             return NextResponse.json({ message: result.error }, { status: result.status });

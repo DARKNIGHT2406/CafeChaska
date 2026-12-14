@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { ensureSchema, getSql, mapOrder } from '@/lib/db';
+import { calculateInclusiveGstBreakdown } from '@/lib/gst';
 import { verifyDailyOrderCode } from '@/lib/orderCode';
 import {
     deriveVerifiedOrderTokenForRetry,
@@ -106,7 +107,11 @@ export async function POST(request) {
                 LIMIT 1
             `,
             sql`
-                SELECT slug, name, upi_id, upi_payee_name, COALESCE(order_code_enabled, false) AS order_code_enabled
+                SELECT slug, name, upi_id, upi_payee_name,
+                       COALESCE(order_code_enabled, false) AS order_code_enabled,
+                       COALESCE(gst_enabled, false) AS gst_enabled,
+                       COALESCE(gstin, '') AS gstin,
+                       COALESCE(gst_rate, 5) AS gst_rate
                 FROM cafes
                 WHERE slug = ${cafeId}
                 LIMIT 1
@@ -232,6 +237,13 @@ export async function POST(request) {
 
         const id = crypto.randomUUID();
         const tableNumber = tableRows[0].table_number;
+        const gstBreakdown = calculateInclusiveGstBreakdown({
+            totalAmount: computedTotal,
+            gstEnabled: Boolean(cafeInfo.gst_enabled),
+            gstin: cafeInfo.gstin,
+            gstRate: cafeInfo.gst_rate,
+        });
+        const gstBreakdownJson = gstBreakdown ? JSON.stringify(gstBreakdown) : null;
         const paymentToken = generateOrderToken(id);
         const paymentTokenHash = hashOrderToken(paymentToken);
         const paymentReference = makeOrderPaymentReference(id);
@@ -247,6 +259,7 @@ export async function POST(request) {
                 table_number,
                 items,
                 total_amount,
+                gst_breakdown,
                 payment_status,
                 payment_method,
                 payment_utr,
@@ -265,6 +278,7 @@ export async function POST(request) {
                 ${tableNumber},
                 ${JSON.stringify(sanitizedItems)}::jsonb,
                 ${computedTotal},
+                ${gstBreakdownJson}::jsonb,
                 'pending',
                 ${paymentMethod},
                 NULL,

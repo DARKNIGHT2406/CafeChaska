@@ -1,5 +1,6 @@
 import { ensureSchema, getSql } from '@/lib/db';
 import { validateCafeLogoUrl, validateCafeName } from '@/lib/cafeValidation';
+import { validateGstConfig } from '@/lib/gst';
 
 export function mapCafeProfile(row) {
     if (!row) return null;
@@ -15,6 +16,9 @@ export function mapCafeProfile(row) {
         upiPayeeName: row.upi_payee_name || row.name || row.slug,
         upiEnabled: Boolean(row.upi_id),
         orderCodeEnabled: Boolean(row.order_code_enabled),
+        gstEnabled: Boolean(row.gst_enabled),
+        gstin: row.gstin || '',
+        gstRate: row.gst_rate !== undefined && row.gst_rate !== null ? Number(row.gst_rate) : 5,
         createdAt: row.created_at,
     };
 }
@@ -24,7 +28,12 @@ export async function getCafeBySlug(slug) {
     await ensureSchema();
     const sql = getSql();
     const rows = await sql`
-        SELECT id, slug, name, logo_url, theme, upi_id, upi_payee_name, COALESCE(order_code_enabled, false) AS order_code_enabled, created_at
+        SELECT id, slug, name, logo_url, theme, upi_id, upi_payee_name,
+               COALESCE(order_code_enabled, false) AS order_code_enabled,
+               COALESCE(gst_enabled, false) AS gst_enabled,
+               COALESCE(gstin, '') AS gstin,
+               COALESCE(gst_rate, 5) AS gst_rate,
+               created_at
         FROM cafes
         WHERE slug = ${slug}
         LIMIT 1
@@ -32,7 +41,7 @@ export async function getCafeBySlug(slug) {
     return mapCafeProfile(rows[0]);
 }
 
-export async function updateCafeProfile(slug, { name, logoUrl, orderCodeEnabled }) {
+export async function updateCafeProfile(slug, { name, logoUrl, orderCodeEnabled, gstEnabled, gstin, gstRate }) {
     let nextName = null;
     if (name !== undefined) {
         const nameCheck = validateCafeName(name);
@@ -58,7 +67,30 @@ export async function updateCafeProfile(slug, { name, logoUrl, orderCodeEnabled 
     }
     const nextOrderCodeEnabled = Boolean(orderCodeEnabled);
 
-    if (nextName === null && !hasLogoUpdate && !hasOrderCodeUpdate) {
+    const hasGstUpdate = gstEnabled !== undefined || gstin !== undefined || gstRate !== undefined;
+    let nextGstEnabled = false;
+    let nextGstin = '';
+    let nextGstRate = 5;
+
+    if (hasGstUpdate) {
+        const existing = await getCafeBySlug(slug);
+        if (!existing) {
+            return { error: 'Cafe not found', status: 404 };
+        }
+        const gstCheck = validateGstConfig({
+            gstEnabled: gstEnabled !== undefined ? gstEnabled : existing.gstEnabled,
+            gstin: gstin !== undefined ? gstin : existing.gstin,
+            gstRate: gstRate !== undefined ? gstRate : existing.gstRate,
+        });
+        if (!gstCheck.valid) {
+            return { error: gstCheck.error, status: 400 };
+        }
+        nextGstEnabled = gstCheck.gstEnabled;
+        nextGstin = gstCheck.gstin;
+        nextGstRate = gstCheck.gstRate;
+    }
+
+    if (nextName === null && !hasLogoUpdate && !hasOrderCodeUpdate && !hasGstUpdate) {
         return { error: 'Nothing to update', status: 400 };
     }
 
@@ -69,9 +101,17 @@ export async function updateCafeProfile(slug, { name, logoUrl, orderCodeEnabled 
         SET
             name = COALESCE(${nextName}, name),
             logo_url = CASE WHEN ${hasLogoUpdate} THEN ${nextLogoUrl} ELSE logo_url END,
-            order_code_enabled = CASE WHEN ${hasOrderCodeUpdate} THEN ${nextOrderCodeEnabled} ELSE order_code_enabled END
+            order_code_enabled = CASE WHEN ${hasOrderCodeUpdate} THEN ${nextOrderCodeEnabled} ELSE order_code_enabled END,
+            gst_enabled = CASE WHEN ${hasGstUpdate} THEN ${nextGstEnabled} ELSE gst_enabled END,
+            gstin = CASE WHEN ${hasGstUpdate} THEN ${nextGstin} ELSE gstin END,
+            gst_rate = CASE WHEN ${hasGstUpdate} THEN ${nextGstRate} ELSE gst_rate END
         WHERE slug = ${slug}
-        RETURNING id, slug, name, logo_url, theme, upi_id, upi_payee_name, COALESCE(order_code_enabled, false) AS order_code_enabled, created_at
+        RETURNING id, slug, name, logo_url, theme, upi_id, upi_payee_name,
+                  COALESCE(order_code_enabled, false) AS order_code_enabled,
+                  COALESCE(gst_enabled, false) AS gst_enabled,
+                  COALESCE(gstin, '') AS gstin,
+                  COALESCE(gst_rate, 5) AS gst_rate,
+                  created_at
     `;
 
     if (rows.length === 0) {

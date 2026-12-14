@@ -163,12 +163,21 @@ export function createMockSql(state) {
         // Cafes profile update
         if (q.startsWith('UPDATE cafes SET name = COALESCE(')) {
             const hasOrderCode = q.includes('order_code_enabled = CASE');
+            const hasGst = q.includes('gst_enabled = CASE');
             const [nextName, hasLogoUpdate, nextLogoUrl] = values;
             const cafe = state.cafes.find((c) => c.slug === values[values.length - 1]);
             if (!cafe) return [];
             if (nextName !== null && nextName !== undefined) cafe.name = nextName;
             if (hasLogoUpdate) cafe.logo_url = nextLogoUrl;
             if (hasOrderCode && values[3]) cafe.order_code_enabled = Boolean(values[4]);
+            if (hasGst) {
+                const offset = hasOrderCode ? 5 : 3;
+                if (values[offset]) {
+                    cafe.gst_enabled = Boolean(values[offset + 1]);
+                    cafe.gstin = values[offset + 2];
+                    cafe.gst_rate = Number(values[offset + 3]);
+                }
+            }
             return [{ ...cafe }];
         }
 
@@ -361,8 +370,38 @@ export function createMockSql(state) {
         // Orders: insert
         if (q.startsWith('INSERT INTO orders')) {
             const hasIdempotencyCol = q.includes('idempotency_key');
+            const hasGstCol = q.includes('gst_breakdown');
             let row;
-            if (hasIdempotencyCol) {
+            if (hasIdempotencyCol && hasGstCol) {
+                const [id, cafe_id, table_id, table_number, itemsJson, total_amount, gstBreakdownJson, payment_method, payment_reference, payment_token_hash, idempotency_key, expires_at, notes, customer_name] = values;
+                if (idempotency_key && state.orders.some((o) => o.cafe_id === cafe_id && o.table_id === table_id && o.idempotency_key === idempotency_key)) {
+                    return [];
+                }
+                row = {
+                    id,
+                    cafe_id,
+                    table_id,
+                    table_number,
+                    items: JSON.parse(itemsJson),
+                    total_amount: Number(total_amount),
+                    gst_breakdown: gstBreakdownJson ? JSON.parse(gstBreakdownJson) : null,
+                    payment_status: 'pending',
+                    payment_method,
+                    payment_utr: null,
+                    payment_reference,
+                    payment_claimed_at: null,
+                    payment_verified_at: null,
+                    payment_verified_by: '',
+                    payment_token_hash,
+                    idempotency_key,
+                    expires_at,
+                    status: 'pending',
+                    notes,
+                    customer_name,
+                    created_at: nowIso,
+                    updated_at: nowIso,
+                };
+            } else if (hasIdempotencyCol) {
                 const [id, cafe_id, table_id, table_number, itemsJson, total_amount, payment_method, payment_reference, payment_token_hash, idempotency_key, expires_at, notes, customer_name] = values;
                 if (idempotency_key && state.orders.some((o) => o.cafe_id === cafe_id && o.table_id === table_id && o.idempotency_key === idempotency_key)) {
                     return [];
@@ -593,6 +632,7 @@ export function buildRealDbModuleExports(getSqlImpl) {
             tableNumber: row.table_number || '',
             items: Array.isArray(row.items) ? row.items : [],
             totalAmount: Number(row.total_amount),
+            gstBreakdown: row.gst_breakdown || null,
             paymentStatus: row.payment_status || 'pending',
             paymentMethod: row.payment_method || 'counter',
             paymentUtr: row.payment_utr || '',

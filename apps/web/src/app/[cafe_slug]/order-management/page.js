@@ -2,7 +2,8 @@
 
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bell, CheckCircle2, Clock, Flame, QrCode, ReceiptText, ShieldAlert, Volume2, VolumeX, XCircle } from 'lucide-react';
+import { Bell, CheckCircle2, Clock, Flame, Printer, QrCode, ReceiptText, ShieldAlert, Volume2, VolumeX, XCircle } from 'lucide-react';
+import PrintableBillModal from '@/components/PrintableBillModal';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -85,6 +86,7 @@ export default function OrderManagementPage({ params }) {
     const [soundEnabled, setSoundEnabled] = useState(true);
     const [newOrderBanner, setNewOrderBanner] = useState(null);
     const [updatingIds, setUpdatingIds] = useState({});
+    const [billOrder, setBillOrder] = useState(null);
     const [nowMs, setNowMs] = useState(() => Date.now());
     const soundEnabledRef = useRef(true);
     const chimedOrderIdsRef = useRef(new Set());
@@ -491,6 +493,14 @@ export default function OrderManagementPage({ params }) {
                                         </div>
 
                                         <div className="flex flex-wrap items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setBillOrder(order)}
+                                                className="inline-flex items-center gap-1 text-xs font-semibold text-wood hover:bg-cream border border-wood/20 px-2.5 py-1 rounded-lg transition-colors"
+                                            >
+                                                <Printer size={13} />
+                                                Bill
+                                            </button>
                                             <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wide ${isUpi ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-cream text-wood border border-wood/15'}`}>
                                                 {isUpi ? 'UPI Online' : 'Counter / Waiter'}
                                             </span>
@@ -676,6 +686,14 @@ export default function OrderManagementPage({ params }) {
                         );
                     })}
                 </div>
+            )}
+            {billOrder && (
+                <PrintableBillModal
+                    order={billOrder}
+                    cafeName={displayCafeName}
+                    tableNumber={billOrder.tableNumber}
+                    onClose={() => setBillOrder(null)}
+                />
             )}
         </div>
     );

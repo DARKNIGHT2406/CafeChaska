@@ -8,6 +8,7 @@ import {
     Copy,
     Download,
     ExternalLink,
+    Printer,
     RefreshCw,
     ShieldAlert,
     Smartphone,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import CafeBrandLogo from '@/components/CafeBrandLogo';
 import MenuItemCard from '@/components/MenuItemCard';
+import PrintableBillModal from '@/components/PrintableBillModal';
 import { API_URL } from '@/config';
 import { LATE_UTR_GRACE_MINUTES, LATE_UTR_GRACE_MS } from '@/lib/upi';
 import {
@@ -51,6 +53,7 @@ export default function CustomerOrderPage({ params }) {
     const [placedOrder, setPlacedOrder] = useState(null);
     const [paymentToken, setPaymentToken] = useState('');
     const [trackedOrders, setTrackedOrders] = useState([]);
+    const [showBillModal, setShowBillModal] = useState(false);
     const [upiPayload, setUpiPayload] = useState(null);
     const [utrInput, setUtrInput] = useState('');
     const [utrSubmitting, setUtrSubmitting] = useState(false);
@@ -822,7 +825,22 @@ export default function CustomerOrderPage({ params }) {
                                 ₹{placedOrder.totalAmount} ({isPaid ? 'Paid' : isUpi ? `UPI • ${pStatus}` : 'Pay at Counter'})
                             </span>
                         </div>
+                        {placedOrder.gstBreakdown?.enabled && (
+                            <p className="text-[11px] text-dark/55 flex justify-between">
+                                <span>Incl. GST ({placedOrder.gstBreakdown.rate}%)</span>
+                                <span>₹{placedOrder.gstBreakdown.totalTax}</span>
+                            </p>
+                        )}
                     </div>
+
+                    <button
+                        type="button"
+                        onClick={() => setShowBillModal(true)}
+                        className="w-full inline-flex items-center justify-center gap-2 bg-cream text-wood border border-wood/25 py-2.5 px-4 rounded-xl font-bold text-xs hover:bg-cream/80 transition-colors"
+                    >
+                        <Printer size={15} />
+                        View / Print Bill
+                    </button>
 
                     <div className="space-y-2">
                         {isExpired ? (
@@ -853,6 +871,14 @@ export default function CustomerOrderPage({ params }) {
                         ) : null}
                     </div>
                 </div>
+                {showBillModal && (
+                    <PrintableBillModal
+                        order={placedOrder}
+                        cafeName={displayCafeName}
+                        tableNumber={displayTable}
+                        onClose={() => setShowBillModal(false)}
+                    />
+                )}
             </div>
         );
     }

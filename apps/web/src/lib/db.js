@@ -68,6 +68,7 @@ export function mapOrder(row) {
         tableNumber: row.table_number || '',
         items: Array.isArray(row.items) ? row.items : [],
         totalAmount: Number(row.total_amount),
+        gstBreakdown: row.gst_breakdown || null,
         paymentStatus: row.payment_status || 'pending',
         paymentMethod: row.payment_method || 'counter',
         paymentUtr: row.payment_utr || '',

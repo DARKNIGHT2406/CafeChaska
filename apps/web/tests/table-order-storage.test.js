@@ -7,7 +7,7 @@ import {
     isTerminalOrderState,
     getTrackedOrdersKey,
     getLegacyOrderKey,
-} from '@/lib/tableOrderStorage.js';
+} from '@/lib/tableOrderStorage';
 
 function createMemoryStorage() {
     const store = new Map();

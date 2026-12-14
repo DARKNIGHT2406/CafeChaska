@@ -2,11 +2,19 @@ export const MAX_CAFE_NAME_LENGTH = 50;
 export const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024; // 2 MB raw file input
 export const MAX_LOGO_DATA_URL_LENGTH = 300_000; // Covers <= 200KB compressed image + base64 overhead
 export const MAX_LOGO_HTTPS_URL_LENGTH = 1024;
-export const ALLOWED_LOGO_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+export const ALLOWED_LOGO_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 const BASE64_LOGO_DATA_URL_REGEX = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 
-export function sanitizeCafeName(raw) {
+export type CafeNameValidation =
+    | { valid: true; name: string }
+    | { valid: false; error: string };
+
+export type CafeLogoValidation =
+    | { valid: true; logoUrl: string | null }
+    | { valid: false; error: string };
+
+export function sanitizeCafeName(raw: unknown): string {
     if (typeof raw !== 'string') return '';
     return raw
         .replace(/[\u0000-\u001F\u007F<>]/g, '')
@@ -14,7 +22,7 @@ export function sanitizeCafeName(raw) {
         .trim();
 }
 
-export function validateCafeName(raw) {
+export function validateCafeName(raw: unknown): CafeNameValidation {
     const cleaned = sanitizeCafeName(raw);
     if (!cleaned) {
         return { valid: false, error: 'Cafe name cannot be empty' };
@@ -25,7 +33,7 @@ export function validateCafeName(raw) {
     return { valid: true, name: cleaned };
 }
 
-export function validateCafeLogoUrl(rawLogoUrl) {
+export function validateCafeLogoUrl(rawLogoUrl: unknown): CafeLogoValidation {
     if (rawLogoUrl === null || rawLogoUrl === undefined || rawLogoUrl === '') {
         return { valid: true, logoUrl: null };
     }

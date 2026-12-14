@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { selectUnemittedEvents, SSE_POLL_INTERVAL_MS } from '@/lib/sseCursor.js';
+import { selectUnemittedEvents, SSE_POLL_INTERVAL_MS } from '@/lib/sseCursor';
 
 describe('3.3 SSE overlap cursor & realtime efficiency', () => {
     it('uses ~4.5s server DB poll interval', () => {

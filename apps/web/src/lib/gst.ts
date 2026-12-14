@@ -1,17 +1,43 @@
 export const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
-export function roundCurrency(value) {
+export interface GstBreakdown {
+    enabled: true;
+    mode: 'inclusive';
+    gstin: string;
+    rate: number;
+    cgstRate: number;
+    sgstRate: number;
+    taxableAmount: number;
+    cgstAmount: number;
+    sgstAmount: number;
+    totalTax: number;
+    grandTotal: number;
+}
+
+export type GstValidationResult =
+    | { valid: true; gstEnabled: boolean; gstin: string; gstRate: number }
+    | { valid: false; error: string };
+
+export function roundCurrency(value: unknown): number {
     return Math.round((Number(value) || 0) * 100) / 100;
 }
 
-export function normalizeGstin(value) {
+export function normalizeGstin(value: unknown): string {
     return String(value || '')
         .trim()
         .toUpperCase()
         .replace(/[^0-9A-Z]/g, '');
 }
 
-export function validateGstConfig({ gstEnabled, gstin, gstRate }) {
+export function validateGstConfig({
+    gstEnabled,
+    gstin,
+    gstRate,
+}: {
+    gstEnabled: unknown;
+    gstin?: unknown;
+    gstRate?: unknown;
+}): GstValidationResult {
     if (typeof gstEnabled !== 'boolean') {
         return { valid: false, error: 'gstEnabled must be a boolean' };
     }
@@ -55,7 +81,12 @@ export function calculateInclusiveGstBreakdown({
     gstEnabled,
     gstin = '',
     gstRate = 5,
-}) {
+}: {
+    totalAmount: number | string;
+    gstEnabled: boolean;
+    gstin?: string;
+    gstRate?: number | string;
+}): GstBreakdown | null {
     if (!gstEnabled) return null;
 
     const grandTotal = roundCurrency(totalAmount);

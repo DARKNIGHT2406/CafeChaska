@@ -31,7 +31,17 @@ const COMMON_PASSWORDS = new Set([
     '1q2w3e4r5t6y',
 ]);
 
-export function getUtf8ByteLength(value) {
+export interface PasswordContext {
+    currentPassword?: string;
+    cafeSlug?: string;
+    cafeName?: string;
+}
+
+export type PasswordValidationResult =
+    | { valid: true }
+    | { valid: false; reason: string; error: string };
+
+export function getUtf8ByteLength(value: unknown): number {
     if (typeof value !== 'string') return 0;
     return new TextEncoder().encode(value).length;
 }
@@ -40,7 +50,10 @@ export function getUtf8ByteLength(value) {
  * Validates a new password against OWASP / NIST 800-63B guidance and bcrypt's 72-byte limit.
  * Intentionally allows spaces and passphrases with no forced composition rules.
  */
-export function validateNewPassword(newPassword, { currentPassword, cafeSlug, cafeName } = {}) {
+export function validateNewPassword(
+    newPassword: unknown,
+    { currentPassword, cafeSlug, cafeName }: PasswordContext = {}
+): PasswordValidationResult {
     if (typeof newPassword !== 'string' || newPassword.length === 0) {
         return { valid: false, reason: 'missing_new_password', error: 'New password is required' };
     }

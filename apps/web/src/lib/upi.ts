@@ -8,12 +8,30 @@ export const MAX_PAYEE_NAME_LENGTH = 50;
 export const LATE_UTR_GRACE_MINUTES = 30;
 export const LATE_UTR_GRACE_MS = LATE_UTR_GRACE_MINUTES * 60_000;
 
-export function normalizeUpiId(raw) {
+export type UpiConfigValidation =
+    | { valid: true; upiId: string; payeeName: string }
+    | { valid: false; error: string };
+
+export interface UpiPayload {
+    upiId: string;
+    payeeName: string;
+    amount: number;
+    reference: string;
+    upiUri: string;
+    qrCodeData: string;
+    expiresAt: string | null;
+}
+
+export function normalizeUpiId(raw: unknown): string {
     if (typeof raw !== 'string') return '';
     return raw.trim().toLowerCase();
 }
 
-export function validateUpiConfig(rawUpiId, rawPayeeName, fallbackName = 'Cafe') {
+export function validateUpiConfig(
+    rawUpiId: unknown,
+    rawPayeeName: unknown,
+    fallbackName = 'Cafe'
+): UpiConfigValidation {
     const upiId = normalizeUpiId(rawUpiId);
     const payeeName = sanitizeCafeName(rawPayeeName || '') || sanitizeCafeName(fallbackName) || 'Cafe';
 
@@ -32,21 +50,33 @@ export function validateUpiConfig(rawUpiId, rawPayeeName, fallbackName = 'Cafe')
     return { valid: true, upiId, payeeName };
 }
 
-export function normalizeUtr(raw) {
+export function normalizeUtr(raw: unknown): string {
     if (typeof raw !== 'string') return '';
     return raw.trim();
 }
 
-export function isValidUtr(raw) {
+export function isValidUtr(raw: unknown): boolean {
     return UTR_REGEX.test(normalizeUtr(raw));
 }
 
-export function makeOrderPaymentReference(orderId) {
+export function makeOrderPaymentReference(orderId: unknown): string {
     const clean = String(orderId || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
     return `CC${clean.slice(0, 10)}`;
 }
 
-export function buildUpiUri({ upiId, payeeName, amount, reference, note }) {
+export function buildUpiUri({
+    upiId,
+    payeeName,
+    amount,
+    reference,
+    note,
+}: {
+    upiId: string;
+    payeeName?: string;
+    amount: number | string;
+    reference: string;
+    note?: string;
+}): string {
     const params = new URLSearchParams({
         pa: upiId,
         pn: payeeName || 'Cafe',
@@ -58,7 +88,21 @@ export function buildUpiUri({ upiId, payeeName, amount, reference, note }) {
     return `upi://pay?${params.toString()}`;
 }
 
-export async function buildUpiPaymentPayload({ upiId, payeeName, cafeName, amount, reference, expiresAt }) {
+export async function buildUpiPaymentPayload({
+    upiId,
+    payeeName,
+    cafeName,
+    amount,
+    reference,
+    expiresAt,
+}: {
+    upiId: string;
+    payeeName?: string;
+    cafeName?: string;
+    amount: number | string;
+    reference: string;
+    expiresAt?: string | null;
+}): Promise<UpiPayload> {
     const cleanPayee = payeeName || cafeName || 'Cafe';
     const upiUri = buildUpiUri({
         upiId,

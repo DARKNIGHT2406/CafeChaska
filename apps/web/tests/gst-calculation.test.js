@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { calculateInclusiveGstBreakdown, validateGstConfig } from '@/lib/gst.js';
+import { calculateInclusiveGstBreakdown, validateGstConfig } from '@/lib/gst';
 import { createMockDbState, createMockSql, seedTestCafe, buildRealDbModuleExports } from './helpers/mockDb.js';
 
 let dbState;

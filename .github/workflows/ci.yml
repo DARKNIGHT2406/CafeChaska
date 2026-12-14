@@ -35,6 +35,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: TypeScript check
+        run: npm run typecheck
+
       - name: Run Vitest suite
         run: npm test
 

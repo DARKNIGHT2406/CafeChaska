@@ -1,16 +1,37 @@
-export const ORDER_STEPS = ['pending', 'confirmed', 'preparing', 'ready', 'completed'];
+export const ORDER_STEPS = ['pending', 'confirmed', 'preparing', 'ready', 'completed'] as const;
 
 export const MAX_TRACKED_TABLE_ORDERS = 15;
 
-export function getLegacyOrderKey(cafeSlug, tableId) {
+export interface TrackedOrderEntry {
+    orderId: string;
+    paymentToken: string;
+    createdAt: string;
+    status?: string;
+    paymentStatus?: string;
+    totalAmount?: number | null;
+}
+
+export interface StorageLike {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+    removeItem(key: string): void;
+}
+
+export interface OrderStateLike {
+    id?: string;
+    status?: string;
+    paymentStatus?: string;
+}
+
+export function getLegacyOrderKey(cafeSlug: string, tableId: string): string {
     return cafeSlug && tableId ? `cafechaska_qr_order_${cafeSlug}_${tableId}` : '';
 }
 
-export function getTrackedOrdersKey(cafeSlug, tableId) {
+export function getTrackedOrdersKey(cafeSlug: string, tableId: string): string {
     return cafeSlug && tableId ? `cafechaska_qr_orders_${cafeSlug}_${tableId}` : '';
 }
 
-export function isTerminalOrderState(order) {
+export function isTerminalOrderState(order: OrderStateLike | null | undefined): boolean {
     if (!order) return true;
     const status = String(order.status || '').toLowerCase();
     const paymentStatus = String(order.paymentStatus || '').toLowerCase();
@@ -19,13 +40,13 @@ export function isTerminalOrderState(order) {
     return false;
 }
 
-export function shouldPollPublicOrder(order) {
+export function shouldPollPublicOrder(order: OrderStateLike | null | undefined): boolean {
     if (!order?.id) return false;
     return !isTerminalOrderState(order);
 }
 
-export function getOrderStatusLabel(status) {
-    const map = {
+export function getOrderStatusLabel(status: unknown): string {
+    const map: Record<string, string> = {
         pending: 'Pending confirmation',
         confirmed: 'Confirmed',
         preparing: 'Preparing in kitchen',
@@ -36,29 +57,35 @@ export function getOrderStatusLabel(status) {
     return map[String(status || '').toLowerCase()] || 'Pending';
 }
 
-export function readTrackedOrders(storage, cafeSlug, tableId) {
+export function readTrackedOrders(
+    storage: StorageLike | null | undefined,
+    cafeSlug: string,
+    tableId: string
+): TrackedOrderEntry[] {
     if (!storage || !cafeSlug || !tableId) return [];
     const listKey = getTrackedOrdersKey(cafeSlug, tableId);
     const legacyKey = getLegacyOrderKey(cafeSlug, tableId);
 
-    let entries = [];
+    let entries: TrackedOrderEntry[] = [];
     try {
         const raw = storage.getItem(listKey);
         if (raw) {
-            const parsed = JSON.parse(raw);
+            const parsed: unknown = JSON.parse(raw);
             if (Array.isArray(parsed)) {
-                entries = parsed.filter((e) => e?.orderId && e?.paymentToken);
+                entries = parsed.filter(
+                    (e): e is TrackedOrderEntry =>
+                        Boolean(e && typeof e === 'object' && 'orderId' in e && 'paymentToken' in e && e.orderId && e.paymentToken)
+                );
             }
         }
     } catch {
         entries = [];
     }
 
-    // Migrate legacy single-order key cleanly
     try {
         const legacyRaw = storage.getItem(legacyKey);
         if (legacyRaw) {
-            const legacy = JSON.parse(legacyRaw);
+            const legacy = JSON.parse(legacyRaw) as Partial<TrackedOrderEntry> | null;
             if (legacy?.orderId && legacy?.paymentToken) {
                 const exists = entries.some((e) => e.orderId === legacy.orderId);
                 if (!exists) {
@@ -82,14 +109,19 @@ export function readTrackedOrders(storage, cafeSlug, tableId) {
     return entries;
 }
 
-export function upsertTrackedOrder(storage, cafeSlug, tableId, entry) {
+export function upsertTrackedOrder(
+    storage: StorageLike | null | undefined,
+    cafeSlug: string,
+    tableId: string,
+    entry: Partial<TrackedOrderEntry>
+): TrackedOrderEntry[] {
     if (!storage || !cafeSlug || !tableId || !entry?.orderId || !entry?.paymentToken) {
         return [];
     }
     const listKey = getTrackedOrdersKey(cafeSlug, tableId);
     const current = readTrackedOrders(storage, cafeSlug, tableId);
     const existing = current.find((item) => item.orderId === entry.orderId);
-    const merged = {
+    const merged: TrackedOrderEntry = {
         orderId: entry.orderId,
         paymentToken: entry.paymentToken,
         createdAt: entry.createdAt || existing?.createdAt || new Date().toISOString(),
@@ -109,7 +141,12 @@ export function upsertTrackedOrder(storage, cafeSlug, tableId, entry) {
     return next;
 }
 
-export function removeTrackedOrder(storage, cafeSlug, tableId, orderId) {
+export function removeTrackedOrder(
+    storage: StorageLike | null | undefined,
+    cafeSlug: string,
+    tableId: string,
+    orderId: string
+): TrackedOrderEntry[] {
     if (!storage || !cafeSlug || !tableId || !orderId) return [];
     const listKey = getTrackedOrdersKey(cafeSlug, tableId);
     const next = readTrackedOrders(storage, cafeSlug, tableId).filter(

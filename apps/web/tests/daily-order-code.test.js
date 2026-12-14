@@ -6,7 +6,7 @@ let mockSql;
 
 vi.mock('@/lib/db', () => buildRealDbModuleExports(() => mockSql));
 
-const { deriveDailyOrderCode } = await import('@/lib/orderCode.js');
+const { deriveDailyOrderCode } = await import('@/lib/orderCode');
 const { POST: createOrder } = await import('@/app/api/orders/route.js');
 
 describe('2.5 Optional daily 4-digit order code for counter orders', () => {

@@ -3,11 +3,13 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
 import { validateNewPassword } from '@/lib/passwordPolicy';
-import { enforceRateLimit } from '@/lib/rateLimit';
+import { enforcePersistentRateLimit } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
 import { MAX_CAFE_NAME_LENGTH, sanitizeCafeName } from '@/lib/cafeValidation';
 
 export const runtime = 'nodejs';
+
+const CAFE_SLUG_REGEX = /^[A-Za-z0-9-]{3,40}$/;
 
 function isRegistrationAuthorized(request, bodySecret) {
     const serverSecret = process.env.REGISTRATION_SECRET;
@@ -28,7 +30,15 @@ function isRegistrationAuthorized(request, bodySecret) {
 
 export async function POST(request) {
     try {
-        const limited = enforceRateLimit(request, { keyPrefix: 'register', maxRequests: 10, windowMs: 15 * 60_000 });
+        await ensureSchema();
+        const sql = getSql();
+
+        const limited = await enforcePersistentRateLimit(sql, request, {
+            keyPrefix: 'register',
+            includeIp: true,
+            maxRequests: 10,
+            windowMs: 15 * 60_000,
+        });
         if (limited) return limited;
 
         const body = await request.json().catch(() => ({}));
@@ -38,8 +48,11 @@ export async function POST(request) {
 
         const { name, slug, password } = body;
         const trimmedSlug = String(slug || '').trim();
-        if (!trimmedSlug || typeof password !== 'string') {
-            return NextResponse.json({ message: 'Valid slug and password are required' }, { status: 400 });
+        if (!CAFE_SLUG_REGEX.test(trimmedSlug) || typeof password !== 'string') {
+            return NextResponse.json(
+                { message: 'Slug must be 3-40 characters (letters, numbers, hyphens) and password is required' },
+                { status: 400 }
+            );
         }
 
         const displayName = sanitizeCafeName(name) || trimmedSlug;
@@ -54,9 +67,6 @@ export async function POST(request) {
         if (!passwordCheck.valid) {
             return NextResponse.json({ message: passwordCheck.error }, { status: 400 });
         }
-
-        await ensureSchema();
-        const sql = getSql();
 
         const existing = await sql`SELECT id FROM cafes WHERE slug = ${trimmedSlug} LIMIT 1`;
         if (existing.length > 0) {

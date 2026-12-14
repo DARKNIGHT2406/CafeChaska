@@ -256,7 +256,8 @@ export function createMockSql(state) {
         if (q.includes('FROM menu_items WHERE cafe_id =') && q.includes('id = ANY(')) {
             const cafeId = values[0];
             const requestedIds = Array.isArray(values[1]) ? values[1] : [];
-            const requireAvailable = q.includes('is_available');
+            const whereClause = q.split('WHERE')[1] || '';
+            const requireAvailable = whereClause.includes('is_available');
             return state.menuItems
                 .filter((m) =>
                     m.cafe_id === cafeId &&

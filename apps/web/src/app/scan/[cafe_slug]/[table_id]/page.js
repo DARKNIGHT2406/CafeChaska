@@ -238,6 +238,7 @@ export default function CustomerOrderPage({ params }) {
 
     // Cart Logic
     const handleAdd = (item) => {
+        if (item?.isAvailable === false) return;
         refreshSubmissionKey();
         setCart((prev) => [...prev, { itemId: item.id, name: item.name, price: item.price, quantity: 1, notes: '' }]);
     };
@@ -319,6 +320,12 @@ export default function CustomerOrderPage({ params }) {
                 refreshSubmissionKey();
             } else {
                 setOrderStatus('idle');
+                if (Array.isArray(data.unavailableItemIds) && data.unavailableItemIds.length > 0) {
+                    const soldOutSet = new Set(data.unavailableItemIds);
+                    setCart((prev) => prev.filter((item) => !soldOutSet.has(item.itemId)));
+                    refreshSubmissionKey();
+                    setReloadTick((t) => t + 1);
+                }
                 setOrderError(data.message || 'Order failed. Try again.');
             }
         } catch {

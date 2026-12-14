@@ -3,11 +3,12 @@
 import { useState, useEffect } from 'react';
 import { Plus, Minus, X, UtensilsCrossed } from 'lucide-react';
 
-export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate }) {
+export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate, onToggleAvailability }) {
     const [isExpanded, setIsExpanded] = useState(false);
     const [currentImageIndex, setCurrentImageIndex] = useState(0);
     const [showLightbox, setShowLightbox] = useState(false);
     const [brokenSrcs, setBrokenSrcs] = useState({});
+    const isSoldOut = item.isAvailable === false;
 
     // Image Logic
     const rawImages = item.images && item.images.length > 0
@@ -28,6 +29,7 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
     // Handlers
     const handleAdd = (e) => {
         e.stopPropagation();
+        if (isSoldOut) return;
         onAdd(item);
     };
 
@@ -80,19 +82,50 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
                             </div>
                         </div>
                     )}
+
+                    {isSoldOut && (
+                        <div className="absolute top-3 left-3 bg-red-600 text-white text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full shadow-sm">
+                            Sold out
+                        </div>
+                    )}
                 </div>
 
                 {/* Content */}
                 <div className="p-4">
-                    <div className="flex justify-between items-start">
+                    <div className="flex justify-between items-start gap-2">
                         <div className="flex-1">
                             <h3 className="font-bold text-lg text-dark leading-tight mb-1">{item.name}</h3>
                             <div className="font-bold text-wood">₹{item.price}</div>
                         </div>
 
-                        {/* Add Button Area */}
-                        <div className="flex flex-col items-end">
-                            {!quantity ? (
+                        {/* Add / Availability Area */}
+                        <div className="flex flex-col items-end gap-1.5">
+                            {onToggleAvailability && (
+                                <button
+                                    type="button"
+                                    aria-pressed={!isSoldOut}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onToggleAvailability(item);
+                                    }}
+                                    className={`px-3 py-1 rounded-lg text-xs font-bold uppercase border ${
+                                        isSoldOut
+                                            ? 'bg-red-50 text-red-700 border-red-200'
+                                            : 'bg-green-50 text-green-700 border-green-200'
+                                    }`}
+                                >
+                                    {isSoldOut ? 'Sold out' : 'Available'}
+                                </button>
+                            )}
+                            {isSoldOut ? (
+                                <button
+                                    type="button"
+                                    disabled
+                                    className="bg-gray-100 text-gray-500 border border-gray-200 px-4 py-2 rounded-lg font-bold uppercase text-xs cursor-not-allowed"
+                                >
+                                    Sold out
+                                </button>
+                            ) : !quantity ? (
                                 <button
                                     type="button"
                                     onClick={handleAdd}

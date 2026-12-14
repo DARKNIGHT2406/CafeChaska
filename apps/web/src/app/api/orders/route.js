@@ -129,20 +129,37 @@ export async function POST(request) {
         }
 
         const dbItems = await sql`
-            SELECT id, name, price
+            SELECT id, name, price, COALESCE(is_available, true) AS is_available
             FROM menu_items
             WHERE cafe_id = ${cafeId} AND id = ANY(${requestedIds}::text[])
         `;
         const dbItemMap = new Map(dbItems.map((row) => [row.id, row]));
+
+        const unavailableItems = [];
+        for (const item of items) {
+            const dbItem = dbItemMap.get(item.itemId);
+            if (!dbItem) {
+                return NextResponse.json({ message: 'One or more menu items were not found for this cafe' }, { status: 400 });
+            }
+            if (dbItem.is_available === false && !unavailableItems.some((u) => u.id === dbItem.id)) {
+                unavailableItems.push({ id: dbItem.id, name: dbItem.name });
+            }
+        }
+        if (unavailableItems.length > 0) {
+            return NextResponse.json(
+                {
+                    message: `Sorry, these items are sold out: ${unavailableItems.map((u) => u.name).join(', ')}`,
+                    unavailableItemIds: unavailableItems.map((u) => u.id),
+                },
+                { status: 400 }
+            );
+        }
 
         const sanitizedItems = [];
         let computedTotal = 0;
 
         for (const item of items) {
             const dbItem = dbItemMap.get(item.itemId);
-            if (!dbItem) {
-                return NextResponse.json({ message: 'One or more menu items were not found for this cafe' }, { status: 400 });
-            }
             const quantity = Number(item.quantity);
             const authoritativePrice = roundCurrency(dbItem.price);
             computedTotal = roundCurrency(computedTotal + authoritativePrice * quantity);

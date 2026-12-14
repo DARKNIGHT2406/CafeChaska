@@ -52,6 +52,10 @@ export async function POST(request) {
             return NextResponse.json({ message: 'Valid item name (1-120 chars), valid price, and categoryId are required' }, { status: 400 });
         }
 
+        if (body.isAvailable !== undefined && typeof body.isAvailable !== 'boolean') {
+            return NextResponse.json({ message: 'isAvailable must be a boolean' }, { status: 400 });
+        }
+
         const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
         const videoUrl = typeof body.videoUrl === 'string' ? body.videoUrl.trim() : '';
         if (!isSafeMediaUrl(imageUrl) || !isSafeMediaUrl(videoUrl)) {
@@ -81,10 +85,11 @@ export async function POST(request) {
         const ingredients = JSON.stringify(cleanIngredients);
         const description = typeof body.description === 'string' ? body.description.trim().slice(0, MAX_ITEM_DESC_LEN) : '';
         const isVeg = typeof body.isVeg === 'boolean' ? body.isVeg : null;
+        const isAvailable = typeof body.isAvailable === 'boolean' ? body.isAvailable : true;
 
         const rows = await sql`
             INSERT INTO menu_items (
-                id, name, description, price, image_url, images, video_url, ingredients, category_id, cafe_id, is_veg
+                id, name, description, price, image_url, images, video_url, ingredients, category_id, cafe_id, is_veg, is_available
             )
             VALUES (
                 ${id},
@@ -97,7 +102,8 @@ export async function POST(request) {
                 ${ingredients}::jsonb,
                 ${categoryId},
                 ${cafeId},
-                ${isVeg}
+                ${isVeg},
+                ${isAvailable}
             )
             RETURNING *
         `;

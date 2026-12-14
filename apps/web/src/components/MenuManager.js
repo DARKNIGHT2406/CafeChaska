@@ -21,6 +21,7 @@ export default function MenuManager({ cafeSlug }) {
     const [isAiModalOpen, setIsAiModalOpen] = useState(false);
     const [isOcrModalOpen, setIsOcrModalOpen] = useState(false);
     const [editingItem, setEditingItem] = useState(null);
+    const [togglingId, setTogglingId] = useState(null);
 
     // Edit Category State
     const [editingCategoryId, setEditingCategoryId] = useState(null);
@@ -202,6 +203,31 @@ export default function MenuManager({ cafeSlug }) {
         } catch (err) {
             console.error(err);
             setErrorMessage(err.message || 'Failed to delete item');
+        }
+    };
+
+    const handleToggleAvailability = async (item) => {
+        if (togglingId === item.id) return;
+        const nextAvailable = item.isAvailable === false;
+        setTogglingId(item.id);
+        try {
+            const res = await fetch(`${API_URL}/api/menu-items/${item.id}`, {
+                method: 'PUT',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
+                body: JSON.stringify({ isAvailable: nextAvailable }),
+            });
+            const savedItem = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(savedItem.message || 'Failed to update availability');
+            }
+            setItems((prev) => prev.map((i) => (i.id === item.id ? savedItem : i)));
+            setErrorMessage('');
+        } catch (err) {
+            console.error(err);
+            setErrorMessage(err.message || 'Failed to update item availability');
+        } finally {
+            setTogglingId(null);
         }
     };
 
@@ -495,6 +521,8 @@ export default function MenuManager({ cafeSlug }) {
                         <ManagerItemCard
                             key={item.id}
                             item={item}
+                            toggling={togglingId === item.id}
+                            onToggleAvailability={() => handleToggleAvailability(item)}
                             onEdit={() => openEditModal(item)}
                             onDelete={() => handleDeleteItem(item)}
                         />
@@ -541,10 +569,11 @@ export default function MenuManager({ cafeSlug }) {
     );
 }
 
-function ManagerItemCard({ item, onEdit, onDelete }) {
+function ManagerItemCard({ item, toggling, onToggleAvailability, onEdit, onDelete }) {
     const [isExpanded, setIsExpanded] = useState(false);
     const [currentImageIndex, setCurrentImageIndex] = useState(0);
     const [brokenSrcs, setBrokenSrcs] = useState({});
+    const isSoldOut = item.isAvailable === false;
 
     const rawImages = item.images && item.images.length > 0
         ? item.images
@@ -609,11 +638,34 @@ function ManagerItemCard({ item, onEdit, onDelete }) {
             <div className="p-4">
                 <div className="flex justify-between items-start gap-2 mb-1">
                     <div className="flex-1 min-w-0">
-                        <h3 className="font-bold text-lg text-dark leading-tight">{item.name}</h3>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="font-bold text-lg text-dark leading-tight">{item.name}</h3>
+                            {isSoldOut && (
+                                <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">
+                                    Sold out
+                                </span>
+                            )}
+                        </div>
                         <div className="font-bold text-wood">₹{item.price}</div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                        <button
+                            type="button"
+                            disabled={toggling}
+                            aria-pressed={!isSoldOut}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleAvailability();
+                            }}
+                            className={`px-3 py-2 rounded-lg font-bold uppercase text-xs border transition-all active:scale-95 disabled:opacity-50 ${
+                                isSoldOut
+                                    ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                                    : 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100'
+                            }`}
+                        >
+                            {toggling ? '...' : isSoldOut ? 'Sold out' : 'Available'}
+                        </button>
                         <button
                             type="button"
                             onClick={(e) => {

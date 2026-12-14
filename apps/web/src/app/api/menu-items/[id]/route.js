@@ -106,9 +106,14 @@ export async function PUT(request, context) {
             ? String(body.description).trim().slice(0, 1000)
             : cur.description;
 
+        if (body.isAvailable !== undefined && typeof body.isAvailable !== 'boolean') {
+            return NextResponse.json({ message: 'isAvailable must be a boolean' }, { status: 400 });
+        }
+
         const images = JSON.stringify(nextImages);
         const ingredients = JSON.stringify(nextIngredients);
         const nextIsVeg = typeof body.isVeg === 'boolean' ? body.isVeg : (cur.is_veg ?? null);
+        const nextIsAvailable = typeof body.isAvailable === 'boolean' ? body.isAvailable : cur.is_available !== false;
 
         const rows = await sql`
             UPDATE menu_items
@@ -121,7 +126,8 @@ export async function PUT(request, context) {
                 video_url = ${nextVideoUrl},
                 ingredients = ${ingredients}::jsonb,
                 category_id = ${nextCategoryId},
-                is_veg = ${nextIsVeg}
+                is_veg = ${nextIsVeg},
+                is_available = ${nextIsAvailable}
             WHERE id = ${id} AND cafe_id = ${cafeId}
             RETURNING *
         `;

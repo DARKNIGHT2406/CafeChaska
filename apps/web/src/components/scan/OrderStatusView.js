@@ -306,7 +306,7 @@ export default function OrderStatusView({
                     </>
                 )}
 
-                {isPaid && (
+                {isUpi && isPaid && (
                     <>
                         <div className="w-16 h-16 mx-auto rounded-full bg-green-50 flex items-center justify-center text-green-600">
                             <CheckCircle2 size={36} />

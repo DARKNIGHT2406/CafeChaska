@@ -65,6 +65,7 @@ export async function PATCH(request, context) {
                 UPDATE orders
                 SET
                     payment_status = 'paid',
+                    status = CASE WHEN status = 'pending' THEN 'confirmed' ELSE status END,
                     payment_verified_at = NOW(),
                     payment_verified_by = ${auth.cafe.slug},
                     updated_at = NOW()

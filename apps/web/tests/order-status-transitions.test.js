@@ -90,7 +90,9 @@ describe('Order status transitions and UPI payment verification', () => {
 
         const approveRes = await updateOrderStatus(...makeStatusReq(token, 'ord-upi', { action: 'approve_payment' }));
         expect(approveRes.status).toBe(200);
-        expect((await approveRes.json()).paymentStatus).toBe('paid');
+        const approvedBody = await approveRes.json();
+        expect(approvedBody.paymentStatus).toBe('paid');
+        expect(approvedBody.status).toBe('confirmed');
 
         // Double-approval must fail with 409
         const doubleApproveRes = await updateOrderStatus(...makeStatusReq(token, 'ord-upi', { action: 'approve_payment' }));

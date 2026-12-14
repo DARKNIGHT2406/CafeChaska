@@ -528,6 +528,7 @@ export function createMockSql(state) {
             );
             if (!o) return [];
             o.payment_status = 'paid';
+            if (o.status === 'pending') o.status = 'confirmed';
             o.payment_verified_at = nowIso;
             o.payment_verified_by = verifiedBy;
             o.updated_at = nowIso;

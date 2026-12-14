@@ -17,6 +17,14 @@ import CafeBrandLogo from '@/components/CafeBrandLogo';
 import MenuItemCard from '@/components/MenuItemCard';
 import { API_URL } from '@/config';
 import { LATE_UTR_GRACE_MINUTES, LATE_UTR_GRACE_MS } from '@/lib/upi';
+import {
+    ORDER_STEPS,
+    readTrackedOrders,
+    upsertTrackedOrder,
+    removeTrackedOrder,
+    shouldPollPublicOrder,
+    getOrderStatusLabel,
+} from '@/lib/tableOrderStorage';
 
 function makeSubmissionKey() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -27,7 +35,6 @@ function makeSubmissionKey() {
 
 export default function CustomerOrderPage({ params }) {
     const { cafe_slug, table_id } = use(params);
-    const storageKey = cafe_slug && table_id ? `cafechaska_qr_order_${cafe_slug}_${table_id}` : '';
 
     const [tableInfo, setTableInfo] = useState(null);
     const [tableInvalid, setTableInvalid] = useState(false);
@@ -43,6 +50,7 @@ export default function CustomerOrderPage({ params }) {
     const [orderStatus, setOrderStatus] = useState('idle');
     const [placedOrder, setPlacedOrder] = useState(null);
     const [paymentToken, setPaymentToken] = useState('');
+    const [trackedOrders, setTrackedOrders] = useState([]);
     const [upiPayload, setUpiPayload] = useState(null);
     const [utrInput, setUtrInput] = useState('');
     const [utrSubmitting, setUtrSubmitting] = useState(false);
@@ -60,24 +68,33 @@ export default function CustomerOrderPage({ params }) {
         submissionKeyRef.current = makeSubmissionKey();
     };
 
-    const clearSavedOrder = useCallback(() => {
-        if (typeof window !== 'undefined' && storageKey) {
-            try {
-                window.localStorage.removeItem(storageKey);
-            } catch {
-                // Ignore storage errors
-            }
-        }
-        setPlacedOrder(null);
-        setPaymentToken('');
-        setUpiPayload(null);
-        setUtrInput('');
-        setUtrError('');
+    const returnToMenu = useCallback(() => {
         setOrderStatus('idle');
-    }, [storageKey]);
+    }, []);
+
+    const dismissTrackedOrder = useCallback(
+        (orderIdToRemove) => {
+            if (typeof window !== 'undefined' && cafe_slug && table_id && orderIdToRemove) {
+                const remaining = removeTrackedOrder(
+                    window.localStorage,
+                    cafe_slug,
+                    table_id,
+                    orderIdToRemove
+                );
+                setTrackedOrders(remaining);
+            }
+            setPlacedOrder(null);
+            setPaymentToken('');
+            setUpiPayload(null);
+            setUtrInput('');
+            setUtrError('');
+            setOrderStatus('idle');
+        },
+        [cafe_slug, table_id]
+    );
 
     const fetchPublicOrder = useCallback(
-        async (orderId, token, { clearOnUnauthorized = false } = {}) => {
+        async (orderId, token, { clearOnUnauthorized = false, openView = true } = {}) => {
             if (!orderId || !token) return null;
             const res = await fetch(`${API_URL}/api/orders/public/${orderId}`, {
                 headers: {
@@ -87,21 +104,34 @@ export default function CustomerOrderPage({ params }) {
             });
             if (res.status === 401 || res.status === 403 || res.status === 404) {
                 if (clearOnUnauthorized) {
-                    clearSavedOrder();
+                    dismissTrackedOrder(orderId);
                 }
                 return null;
             }
             if (!res.ok) return null;
             const data = await res.json().catch(() => null);
             if (data?.order) {
-                setPaymentToken(token);
-                setPlacedOrder(data.order);
-                setUpiPayload(data.upi || null);
-                setOrderStatus('success');
+                if (typeof window !== 'undefined' && cafe_slug && table_id) {
+                    const nextList = upsertTrackedOrder(window.localStorage, cafe_slug, table_id, {
+                        orderId: data.order.id,
+                        paymentToken: token,
+                        createdAt: data.order.createdAt,
+                        status: data.order.status,
+                        paymentStatus: data.order.paymentStatus,
+                        totalAmount: data.order.totalAmount,
+                    });
+                    setTrackedOrders(nextList);
+                }
+                if (openView) {
+                    setPaymentToken(token);
+                    setPlacedOrder(data.order);
+                    setUpiPayload(data.upi || null);
+                    setOrderStatus('success');
+                }
             }
             return data;
         },
-        [clearSavedOrder]
+        [cafe_slug, table_id, dismissTrackedOrder]
     );
 
     // Validate Table & Fetch Menu
@@ -153,70 +183,88 @@ export default function CustomerOrderPage({ params }) {
         return () => { active = false; };
     }, [cafe_slug, table_id, reloadTick]);
 
-    // Restore persisted active order after page reload
+    // Restore persisted active table orders after page reload
     useEffect(() => {
-        if (!storageKey || tableInvalid || typeof window === 'undefined') return;
-        let saved = null;
-        try {
-            const raw = window.localStorage.getItem(storageKey);
-            if (raw) saved = JSON.parse(raw);
-        } catch {
-            saved = null;
-        }
-        if (!saved?.orderId || !saved?.paymentToken) return;
+        if (!cafe_slug || !table_id || tableInvalid || typeof window === 'undefined') return;
+        const savedList = readTrackedOrders(window.localStorage, cafe_slug, table_id);
+        if (savedList.length === 0) return;
 
         let active = true;
-        const restoreOrder = async () => {
+        const restoreOrders = async () => {
             try {
-                const res = await fetch(`${API_URL}/api/orders/public/${saved.orderId}`, {
+                const latest = savedList[0];
+                const res = await fetch(`${API_URL}/api/orders/public/${latest.orderId}`, {
                     headers: {
-                        'x-order-token': saved.paymentToken,
+                        'x-order-token': latest.paymentToken,
                         'ngrok-skip-browser-warning': 'true',
                     },
                 });
                 if (!active) return;
                 if (res.status === 401 || res.status === 403 || res.status === 404) {
-                    try {
-                        window.localStorage.removeItem(storageKey);
-                    } catch {
-                        // Ignore storage errors
-                    }
+                    const remaining = removeTrackedOrder(
+                        window.localStorage,
+                        cafe_slug,
+                        table_id,
+                        latest.orderId
+                    );
+                    setTrackedOrders(remaining);
                     return;
                 }
-                if (!res.ok) return;
+                if (!res.ok) {
+                    setTrackedOrders(savedList);
+                    return;
+                }
                 const data = await res.json().catch(() => null);
                 if (active && data?.order) {
-                    setPaymentToken(saved.paymentToken);
+                    const updatedList = upsertTrackedOrder(window.localStorage, cafe_slug, table_id, {
+                        orderId: data.order.id,
+                        paymentToken: latest.paymentToken,
+                        createdAt: data.order.createdAt,
+                        status: data.order.status,
+                        paymentStatus: data.order.paymentStatus,
+                        totalAmount: data.order.totalAmount,
+                    });
+                    setTrackedOrders(updatedList);
+                    setPaymentToken(latest.paymentToken);
                     setPlacedOrder(data.order);
                     setUpiPayload(data.upi || null);
                     setOrderStatus('success');
                 }
             } catch {
-                // Keep quiet on offline startup
+                if (active) setTrackedOrders(savedList);
             }
         };
-        restoreOrder();
+        restoreOrders();
         return () => { active = false; };
-    }, [storageKey, tableInvalid]);
+    }, [cafe_slug, table_id, tableInvalid]);
 
-    // Poll order verification updates while waiting for staff confirmation
+    // Poll order status updates for both counter & UPI orders until terminal states
     useEffect(() => {
         if (
             orderStatus !== 'success' ||
             !placedOrder?.id ||
             !paymentToken ||
-            placedOrder.paymentMethod !== 'upi' ||
-            !['pending', 'claimed'].includes(placedOrder.paymentStatus) ||
-            placedOrder.status === 'cancelled'
+            !shouldPollPublicOrder(placedOrder)
         ) {
             return;
         }
 
         const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             fetchPublicOrder(placedOrder.id, paymentToken);
         }, 4000);
 
-        return () => clearInterval(interval);
+        const handleVisibility = () => {
+            if (!document.hidden) {
+                fetchPublicOrder(placedOrder.id, paymentToken);
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+
+        return () => {
+            clearInterval(interval);
+            document.removeEventListener('visibilitychange', handleVisibility);
+        };
     }, [orderStatus, placedOrder, paymentToken, fetchPublicOrder]);
 
     // 1-second countdown timer while awaiting online UPI payment or late UTR
@@ -310,15 +358,16 @@ export default function CustomerOrderPage({ params }) {
                 setUpiPayload(upi || null);
                 setUtrInput('');
                 setUtrError('');
-                if (typeof window !== 'undefined' && storageKey && orderData?.id && token) {
-                    try {
-                        window.localStorage.setItem(
-                            storageKey,
-                            JSON.stringify({ orderId: orderData.id, paymentToken: token })
-                        );
-                    } catch {
-                        // Ignore storage errors
-                    }
+                if (typeof window !== 'undefined' && cafe_slug && table_id && orderData?.id && token) {
+                    const updated = upsertTrackedOrder(window.localStorage, cafe_slug, table_id, {
+                        orderId: orderData.id,
+                        paymentToken: token,
+                        createdAt: orderData.createdAt,
+                        status: orderData.status,
+                        paymentStatus: orderData.paymentStatus,
+                        totalAmount: orderData.totalAmount,
+                    });
+                    setTrackedOrders(updated);
                 }
                 setOrderStatus('success');
                 setCart([]);
@@ -453,15 +502,51 @@ export default function CustomerOrderPage({ params }) {
                             <p className="text-[10px] uppercase tracking-widest text-wood font-medium">Table {displayTable}</p>
                         </div>
                     </div>
-                    {!isUpi && (
+
+                    {trackedOrders.length > 1 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
+                            {trackedOrders.map((entry) => {
+                                const isActive = entry.orderId === placedOrder.id;
+                                return (
+                                    <button
+                                        key={entry.orderId}
+                                        type="button"
+                                        onClick={() => fetchPublicOrder(entry.orderId, entry.paymentToken)}
+                                        className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
+                                            isActive
+                                                ? 'bg-wood text-cream border-wood'
+                                                : 'bg-cream/60 text-dark/75 border-wood/15 hover:bg-cream'
+                                        }`}
+                                    >
+                                        #{entry.orderId.slice(0, 6).toUpperCase()}
+                                        {entry.totalAmount ? ` • ₹${entry.totalAmount}` : ''}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    {!isUpi && !isRejectedOrCancelled && (
                         <>
                             <div className="w-16 h-16 mx-auto rounded-full bg-cream flex items-center justify-center text-wood">
                                 <Store size={32} />
                             </div>
                             <div>
-                                <h1 className="text-2xl font-bold text-dark">Order received, please pay at counter</h1>
+                                <h1 className="text-2xl font-bold text-dark">
+                                    {placedOrder.status === 'completed'
+                                        ? 'Order completed'
+                                        : placedOrder.status === 'ready'
+                                            ? 'Order is ready!'
+                                            : placedOrder.status === 'preparing'
+                                                ? 'Kitchen is preparing your order'
+                                                : placedOrder.status === 'confirmed'
+                                                    ? 'Order confirmed'
+                                                    : 'Order received, please pay at counter'}
+                                </h1>
                                 <p className="text-sm text-dark/60 mt-1">
-                                    Your order has been sent to the kitchen. Please settle ₹{placedOrder.totalAmount} with your waiter or at the counter.
+                                    {placedOrder.status === 'pending'
+                                        ? `Your order has been received. Please settle ₹${placedOrder.totalAmount} with your waiter or at the counter.`
+                                        : `Live status: ${getOrderStatusLabel(placedOrder.status)} • ₹${placedOrder.totalAmount}.`}
                                 </p>
                             </div>
                         </>
@@ -677,6 +762,41 @@ export default function CustomerOrderPage({ params }) {
                         </>
                     )}
 
+                    {/* Kitchen Progress Stepper for Counter & Verified UPI Orders */}
+                    {(!isUpi || isPaid) && !isRejectedOrCancelled && (
+                        <div className="bg-cream/30 p-3 rounded-2xl border border-wood/10 space-y-2">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-dark/70">
+                                <span>Order Progress</span>
+                                <span className="capitalize text-wood">{getOrderStatusLabel(placedOrder.status)}</span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1">
+                                {ORDER_STEPS.map((step, idx) => {
+                                    const currentIdx = Math.max(
+                                        0,
+                                        ORDER_STEPS.indexOf(String(placedOrder.status || 'pending').toLowerCase())
+                                    );
+                                    const done = idx <= currentIdx;
+                                    return (
+                                        <div key={step} className="space-y-1 text-center">
+                                            <div
+                                                className={`h-1.5 rounded-full transition-colors ${
+                                                    done ? 'bg-wood' : 'bg-wood/15'
+                                                }`}
+                                            />
+                                            <span
+                                                className={`block text-[9px] capitalize truncate ${
+                                                    done ? 'text-wood font-bold' : 'text-dark/40'
+                                                }`}
+                                            >
+                                                {step}
+                                            </span>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Shared Order Summary Card */}
                     <div className="bg-cream/40 p-4 rounded-2xl border border-wood/10 space-y-2 text-left">
                         <div className="text-center space-y-0.5">
@@ -704,31 +824,34 @@ export default function CustomerOrderPage({ params }) {
                         </div>
                     </div>
 
-                    {isExpired ? (
-                        <button
-                            type="button"
-                            onClick={clearSavedOrder}
-                            className="w-full bg-cream text-wood border border-wood/25 px-6 py-3 rounded-xl font-bold text-sm hover:bg-cream/80 transition-colors"
-                        >
-                            Start New Order (Not Paid Yet)
-                        </button>
-                    ) : (!isAwaitingPay && !isClaimed) || isRejectedOrCancelled ? (
-                        <button
-                            type="button"
-                            onClick={clearSavedOrder}
-                            className="w-full bg-wood text-cream px-6 py-3 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
-                        >
-                            Order More Items
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={clearSavedOrder}
-                            className="text-xs text-dark/50 hover:text-wood underline"
-                        >
-                            Back to Menu (Cancel tracking here)
-                        </button>
-                    )}
+                    <div className="space-y-2">
+                        {isExpired ? (
+                            <button
+                                type="button"
+                                onClick={() => dismissTrackedOrder(placedOrder.id)}
+                                className="w-full bg-cream text-wood border border-wood/25 px-6 py-3 rounded-xl font-bold text-sm hover:bg-cream/80 transition-colors"
+                            >
+                                Start New Order (Not Paid Yet)
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={returnToMenu}
+                                className="w-full bg-wood text-cream px-6 py-3 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
+                            >
+                                Order More Items
+                            </button>
+                        )}
+                        {(!isAwaitingPay && !isClaimed) || isRejectedOrCancelled ? (
+                            <button
+                                type="button"
+                                onClick={() => dismissTrackedOrder(placedOrder.id)}
+                                className="text-xs text-dark/45 hover:text-wood underline"
+                            >
+                                Dismiss this order from device
+                            </button>
+                        ) : null}
+                    </div>
                 </div>
             </div>
         );
@@ -753,6 +876,21 @@ export default function CustomerOrderPage({ params }) {
                         <p className="text-[10px] uppercase tracking-widest text-wood font-medium mt-0.5">Table {displayTable}</p>
                     </div>
                 </div>
+                {trackedOrders.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (placedOrder) {
+                                setOrderStatus('success');
+                            } else {
+                                fetchPublicOrder(trackedOrders[0].orderId, trackedOrders[0].paymentToken);
+                            }
+                        }}
+                        className="shrink-0 bg-wood/10 hover:bg-wood/15 text-wood px-3 py-1.5 rounded-full text-xs font-bold transition-colors"
+                    >
+                        My Orders ({trackedOrders.length})
+                    </button>
+                )}
             </div>
 
             {/* Category Pills */}

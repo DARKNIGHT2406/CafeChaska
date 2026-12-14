@@ -2,8 +2,97 @@ import { neon } from '@neondatabase/serverless';
 
 let _sqlClient = null;
 let _sqlUrl = null;
+let _bridgeClient = null;
+let _bridgeKey = null;
+
+function normalizeBridgeParam(val) {
+    if (val === undefined) return null;
+    if (val instanceof Date) return val.toISOString();
+    return val;
+}
+
+function buildBridgeQuery(strings, values) {
+    let text = '';
+    const params = [];
+    for (let i = 0; i < strings.length; i++) {
+        text += strings[i];
+        if (i < values.length) {
+            params.push(normalizeBridgeParam(values[i]));
+            text += `$${params.length}`;
+        }
+    }
+    return { text, params };
+}
+
+function createTestBridgeSql(bridgeUrl, bridgeToken) {
+    if (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1') {
+        throw new Error('Test-only SQL bridge cannot activate in production');
+    }
+    const parsed = new URL(bridgeUrl);
+    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
+        throw new Error('Test-only SQL bridge must target a loopback host');
+    }
+    if (!bridgeToken) {
+        throw new Error('CAFECHASKA_TEST_SQL_BRIDGE_TOKEN is required for test SQL bridge');
+    }
+
+    const postBridge = async (payload) => {
+        const res = await fetch(bridgeUrl, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                'x-test-bridge-token': bridgeToken,
+            },
+            body: JSON.stringify(payload),
+            cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const err = new Error(data.message || `Test SQL bridge failed (${res.status})`);
+            if (data.code) err.code = data.code;
+            throw err;
+        }
+        return data;
+    };
+
+    async function sql(strings, ...values) {
+        const query = buildBridgeQuery(strings, values);
+        const data = await postBridge({ mode: 'query', ...query });
+        return data.rows || [];
+    }
+
+    sql.transaction = async (callback) => {
+        const queued = [];
+        const tx = (strings, ...values) => {
+            queued.push(buildBridgeQuery(strings, values));
+            return queued.length - 1;
+        };
+        const returned = callback(tx);
+        const descriptors = Array.isArray(returned) && returned.every((item) => typeof item !== 'number')
+            ? returned
+            : queued;
+        const data = await postBridge({ mode: 'transaction', queries: descriptors });
+        return data.results || [];
+    };
+
+    return sql;
+}
 
 export function getSql() {
+    const bridgeUrl = process.env.CAFECHASKA_TEST_SQL_BRIDGE_URL;
+    if (bridgeUrl) {
+        if (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1') {
+            throw new Error('Test-only SQL bridge cannot activate in production');
+        }
+        const bridgeToken = process.env.CAFECHASKA_TEST_SQL_BRIDGE_TOKEN || '';
+        const cacheKey = `${bridgeUrl}|${bridgeToken}`;
+        if (!_bridgeClient || _bridgeKey !== cacheKey) {
+            _bridgeClient = createTestBridgeSql(bridgeUrl, bridgeToken);
+            _bridgeKey = cacheKey;
+        }
+        return _bridgeClient;
+    }
+
     const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
     if (!url) {
         throw new Error('DATABASE_URL is not configured');

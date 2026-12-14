@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireCafeAdmin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
+import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { buildUpiPaymentPayload } from '@/lib/upi';
 
 export const runtime = 'nodejs';
@@ -25,7 +26,8 @@ export async function GET(request) {
               })
             : null;
 
-        return NextResponse.json({ cafe, previewUpi });
+        const dailyOrderCode = cafe.orderCodeEnabled ? deriveDailyOrderCode(cafe.slug) : null;
+        return NextResponse.json({ cafe, previewUpi, dailyOrderCode });
     } catch (err) {
         console.error('Get cafe settings error:', err);
         return NextResponse.json({ message: 'Failed to load cafe settings' }, { status: 500 });
@@ -46,15 +48,19 @@ export async function PATCH(request) {
             || Object.prototype.hasOwnProperty.call(body, 'logo_url');
         const incomingLogo = Object.prototype.hasOwnProperty.call(body, 'logoUrl') ? body.logoUrl : body.logo_url;
 
+        const hasOrderCodeField = Object.prototype.hasOwnProperty.call(body, 'orderCodeEnabled');
+
         const result = await updateCafeProfile(auth.cafe.slug, {
             name: body.name,
             ...(hasLogoField ? { logoUrl: incomingLogo } : {}),
+            ...(hasOrderCodeField ? { orderCodeEnabled: body.orderCodeEnabled } : {}),
         });
         if (result.error) {
             return NextResponse.json({ message: result.error }, { status: result.status });
         }
 
-        return NextResponse.json({ cafe: result.cafe });
+        const dailyOrderCode = result.cafe.orderCodeEnabled ? deriveDailyOrderCode(result.cafe.slug) : null;
+        return NextResponse.json({ cafe: result.cafe, dailyOrderCode });
     } catch (err) {
         console.error('Update cafe settings error:', err);
         return NextResponse.json({ message: 'Failed to update cafe settings' }, { status: 500 });

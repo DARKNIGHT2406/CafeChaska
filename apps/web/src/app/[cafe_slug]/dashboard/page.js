@@ -250,6 +250,20 @@ export default function Dashboard({ params }) {
                 </div>
             )}
 
+            {data?.orderCodeEnabled && data?.dailyOrderCode && (
+                <div className="mb-6 bg-white border border-wood/15 rounded-2xl px-5 py-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-wood">Today&apos;s Counter Order Code (Asia/Kolkata)</p>
+                        <p className="text-xs text-dark/60 mt-0.5">
+                            Share or display this 4-digit code inside the cafe for Pay-at-Counter QR orders.
+                        </p>
+                    </div>
+                    <div className="px-4 py-2 rounded-xl bg-cream border border-wood/20 text-2xl font-mono font-extrabold tracking-[0.25em] text-dark">
+                        {data.dailyOrderCode}
+                    </div>
+                </div>
+            )}
+
             {/* KPI Summary Cards */}
             {loading ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-8">

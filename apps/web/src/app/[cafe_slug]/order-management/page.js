@@ -8,7 +8,8 @@ import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 
 const STATUS_TABS = [
-    { id: 'pending', label: 'New / Pending' },
+    { id: 'counter_pending', label: 'Unconfirmed Counter' },
+    { id: 'pending', label: 'Confirmed Kitchen' },
     { id: 'awaiting_payment', label: 'Awaiting UPI Payment' },
     { id: 'preparing', label: 'Preparing' },
     { id: 'ready', label: 'Ready / Served' },
@@ -19,9 +20,18 @@ function isUnpaidOnlineUpi(order) {
     return order?.paymentMethod === 'upi' && order?.paymentStatus !== 'paid' && order?.status !== 'cancelled';
 }
 
+function isUnconfirmedCounter(order) {
+    return !isUnpaidOnlineUpi(order) && order?.paymentMethod === 'counter' && order?.status === 'pending';
+}
+
+function isConfirmedKitchen(order) {
+    if (!order || isUnpaidOnlineUpi(order)) return false;
+    if (order.status === 'confirmed') return true;
+    return order.paymentMethod !== 'counter' && order.status === 'pending';
+}
+
 function isActionablePending(order) {
-    if (!order || order.status !== 'pending') return false;
-    return !(order.paymentMethod === 'upi' && order.paymentStatus === 'pending');
+    return isUnconfirmedCounter(order) || isConfirmedKitchen(order);
 }
 
 function formatElapsedTime(isoDate, nowMs) {
@@ -69,7 +79,7 @@ export default function OrderManagementPage({ params }) {
     const displayCafeName = cafe?.name || cafe_slug;
 
     const [orders, setOrders] = useState([]);
-    const [activeTab, setActiveTab] = useState('pending');
+    const [activeTab, setActiveTab] = useState('counter_pending');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [streamConnected, setStreamConnected] = useState(false);
@@ -266,9 +276,10 @@ export default function OrderManagementPage({ params }) {
     };
 
     const ordersByTab = useMemo(() => ({
+        counter_pending: orders.filter((o) => isUnconfirmedCounter(o)),
         awaiting_payment: orders.filter((o) => isUnpaidOnlineUpi(o)),
-        pending: orders.filter((o) => o.status === 'pending' && !isUnpaidOnlineUpi(o)),
-        preparing: orders.filter((o) => ['preparing', 'confirmed'].includes(o.status) && !isUnpaidOnlineUpi(o)),
+        pending: orders.filter((o) => isConfirmedKitchen(o)),
+        preparing: orders.filter((o) => o.status === 'preparing' && !isUnpaidOnlineUpi(o)),
         ready: orders.filter((o) => o.status === 'ready' && !isUnpaidOnlineUpi(o)),
         history: orders.filter((o) => ['completed', 'cancelled'].includes(o.status)),
     }), [orders]);
@@ -346,7 +357,7 @@ export default function OrderManagementPage({ params }) {
                 {STATUS_TABS.map((tab) => {
                     const isActive = activeTab === tab.id;
                     const count = tabCounts[tab.id] || 0;
-                    const isAlertTab = (tab.id === 'pending' || tab.id === 'awaiting_payment') && count > 0;
+                    const isAlertTab = (tab.id === 'counter_pending' || tab.id === 'pending' || tab.id === 'awaiting_payment') && count > 0;
                     return (
                         <button
                             key={tab.id}
@@ -396,8 +407,9 @@ export default function OrderManagementPage({ params }) {
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                     {visibleOrders.map((order) => {
                         const isAwaitingPayment = isUnpaidOnlineUpi(order);
-                        const isPending = order.status === 'pending' && !isAwaitingPayment;
-                        const isPreparing = (order.status === 'preparing' || order.status === 'confirmed') && !isAwaitingPayment;
+                        const isCounterUnconfirmed = isUnconfirmedCounter(order);
+                        const isKitchenPending = isConfirmedKitchen(order);
+                        const isPreparing = order.status === 'preparing' && !isAwaitingPayment;
                         const isReady = order.status === 'ready' && !isAwaitingPayment;
                         const isUpdating = !!updatingIds[order.id];
                         const isUpi = order.paymentMethod === 'upi';
@@ -413,7 +425,7 @@ export default function OrderManagementPage({ params }) {
                         return (
                             <div
                                 key={order.id}
-                                className={`bg-white rounded-2xl p-5 shadow-sm border transition-all flex flex-col justify-between ${isPending || (isAwaitingPayment && order.paymentStatus === 'claimed')
+                                className={`bg-white rounded-2xl p-5 shadow-sm border transition-all flex flex-col justify-between ${isCounterUnconfirmed || isKitchenPending || (isAwaitingPayment && order.paymentStatus === 'claimed')
                                     ? 'border-amber-400 ring-2 ring-amber-200/70'
                                     : 'border-wood/10'
                                     }`}
@@ -422,7 +434,7 @@ export default function OrderManagementPage({ params }) {
                                     {/* Top Row: Table Badge, Order ID, Elapsed Time */}
                                     <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-wood/10">
                                         <div className="flex items-center gap-3">
-                                            <span className={`px-3.5 py-1.5 rounded-xl font-extrabold text-sm tracking-wide ${isPending
+                                            <span className={`px-3.5 py-1.5 rounded-xl font-extrabold text-sm tracking-wide ${isCounterUnconfirmed || isKitchenPending
                                                 ? 'bg-amber-500 text-white'
                                                 : 'bg-wood text-cream'
                                                 }`}>
@@ -570,9 +582,41 @@ export default function OrderManagementPage({ params }) {
                                         </div>
                                     )}
 
-                                    {/* Status Transition Buttons (Kitchen Queue Only) */}
+                                    {/* Status Transition Buttons (Unconfirmed Counter vs Confirmed Kitchen) */}
                                     <div className="flex flex-wrap gap-2">
-                                        {isPending && (
+                                        {isCounterUnconfirmed && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    disabled={isUpdating}
+                                                    onClick={() => updateOrder(order.id, { status: 'confirmed' })}
+                                                    className="flex-1 inline-flex items-center justify-center gap-2 bg-wood text-cream py-2.5 px-4 rounded-xl font-semibold text-sm hover:opacity-90 transition-opacity disabled:opacity-60"
+                                                >
+                                                    <CheckCircle2 size={16} />
+                                                    Confirm for Kitchen
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={isUpdating}
+                                                    onClick={() => updateOrder(order.id, { status: 'preparing' })}
+                                                    className="inline-flex items-center justify-center gap-2 bg-amber-600 text-white py-2.5 px-4 rounded-xl font-semibold text-sm hover:bg-amber-700 transition-colors disabled:opacity-60"
+                                                >
+                                                    <Flame size={16} />
+                                                    Start Preparing
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={isUpdating}
+                                                    onClick={() => updateOrder(order.id, { status: 'cancelled' })}
+                                                    className="inline-flex items-center justify-center gap-1.5 text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 py-2.5 px-4 rounded-xl font-semibold text-sm transition-colors disabled:opacity-60"
+                                                >
+                                                    <XCircle size={16} />
+                                                    Cancel
+                                                </button>
+                                            </>
+                                        )}
+
+                                        {isKitchenPending && (
                                             <>
                                                 <button
                                                     type="button"

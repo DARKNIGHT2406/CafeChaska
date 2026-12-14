@@ -38,6 +38,9 @@ export default function SettingsPage({ params }) {
     const [upiSaving, setUpiSaving] = useState(false);
     const [upiToast, setUpiToast] = useState(null);
     const [previewUpi, setPreviewUpi] = useState(null);
+    const [dailyOrderCode, setDailyOrderCode] = useState(null);
+    const [orderCodeSaving, setOrderCodeSaving] = useState(false);
+    const [orderCodeToast, setOrderCodeToast] = useState(null);
 
     const upiIdInput = draftUpiId !== null ? draftUpiId : (cafe?.upiId || '');
     const upiPayeeInput = draftUpiPayee !== null ? draftUpiPayee : (cafe?.upiPayeeName || currentName);
@@ -63,6 +66,7 @@ export default function SettingsPage({ params }) {
                 const data = await res.json();
                 if (!active) return;
                 setPreviewUpi(data?.previewUpi || null);
+                setDailyOrderCode(data?.dailyOrderCode || null);
             } catch {
                 // Handled gracefully when user saves
             }
@@ -262,6 +266,40 @@ export default function SettingsPage({ params }) {
             setUpiToast({ type: 'error', message: err.message || 'Failed to update UPI settings' });
         } finally {
             setUpiSaving(false);
+        }
+    };
+
+    const handleToggleOrderCode = async () => {
+        if (orderCodeSaving) return;
+        const nextEnabled = !cafe?.orderCodeEnabled;
+        setOrderCodeSaving(true);
+        setOrderCodeToast(null);
+        try {
+            const res = await fetch(`${API_URL}/api/cafe/settings`, {
+                method: 'PATCH',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
+                body: JSON.stringify({ cafeId: cafe_slug, orderCodeEnabled: nextEnabled }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.message || 'Failed to update order code setting');
+            }
+            setDailyOrderCode(data?.dailyOrderCode || null);
+            await refreshCafe();
+            setOrderCodeToast({
+                type: 'success',
+                message: nextEnabled
+                    ? "Daily 4-digit counter order code enabled. Display today's code inside the cafe."
+                    : 'Daily 4-digit counter order code disabled.',
+            });
+        } catch (err) {
+            setOrderCodeToast({
+                type: 'error',
+                message: err.message || 'Failed to update order code setting',
+            });
+        } finally {
+            setOrderCodeSaving(false);
         }
     };
 
@@ -573,6 +611,65 @@ export default function SettingsPage({ params }) {
                         )}
                     </div>
                 </div>
+            </section>
+
+            {/* Counter Order Security (Daily 4-Digit Code) */}
+            <section className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-wood/10">
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-5 mb-5 border-b border-wood/10">
+                    <div>
+                        <h2 className="text-xl font-bold text-dark">Counter Order Protection (Daily Code)</h2>
+                        <p className="text-xs text-dark/55 mt-0.5">
+                            Optionally require a daily 4-digit code (rotates at midnight IST) for Pay-at-Counter QR orders to block fake orders from saved QR links.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(cafe?.orderCodeEnabled)}
+                        disabled={loading || orderCodeSaving}
+                        onClick={handleToggleOrderCode}
+                        className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors border disabled:opacity-50 ${
+                            cafe?.orderCodeEnabled
+                                ? 'bg-green-600 text-white border-green-600 hover:bg-green-700'
+                                : 'bg-cream text-wood border-wood/25 hover:bg-wood/10'
+                        }`}
+                    >
+                        {orderCodeSaving
+                            ? 'Updating...'
+                            : cafe?.orderCodeEnabled
+                                ? 'Enabled (Click to Disable)'
+                                : 'Disabled (Click to Enable)'}
+                    </button>
+                </div>
+
+                {orderCodeToast && (
+                    <div
+                        role="status"
+                        className={`mb-4 px-4 py-3 rounded-xl border text-xs font-medium ${
+                            orderCodeToast.type === 'success'
+                                ? 'bg-green-50 border-green-200 text-green-800'
+                                : 'bg-red-50 border-red-200 text-red-700'
+                        }`}
+                    >
+                        {orderCodeToast.message}
+                    </div>
+                )}
+
+                {cafe?.orderCodeEnabled && dailyOrderCode ? (
+                    <div className="bg-cream/60 border border-wood/15 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <p className="text-xs font-bold uppercase tracking-wider text-wood">Today&apos;s Cafe Order Code (IST)</p>
+                            <p className="text-xs text-dark/60 mt-0.5">Display this code on your counter or tent cards for dine-in counter orders.</p>
+                        </div>
+                        <span className="text-2xl font-mono font-extrabold tracking-[0.25em] bg-white text-dark px-4 py-2 rounded-xl border border-wood/20 shadow-sm">
+                            {dailyOrderCode}
+                        </span>
+                    </div>
+                ) : (
+                    <p className="text-xs text-dark/50">
+                        Currently off by default. Customers can place counter orders without entering a daily code.
+                    </p>
+                )}
             </section>
 
             {/* Change Password Section */}

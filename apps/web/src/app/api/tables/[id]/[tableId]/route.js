@@ -18,7 +18,7 @@ export async function GET(_request, context) {
                 LIMIT 1
             `,
             sql`
-                SELECT name, slug, logo_url, upi_id
+                SELECT name, slug, logo_url, upi_id, COALESCE(order_code_enabled, false) AS order_code_enabled
                 FROM cafes
                 WHERE slug = ${cafeId}
                 LIMIT 1
@@ -38,6 +38,7 @@ export async function GET(_request, context) {
             cafeLogoUrl,
             logo_url: cafeLogoUrl,
             upiEnabled: Boolean(cafeRows[0]?.upi_id),
+            orderCodeRequired: Boolean(cafeRows[0]?.order_code_enabled),
         });
     } catch (err) {
         console.error('Public table lookup error:', err);

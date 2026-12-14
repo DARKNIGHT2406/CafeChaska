@@ -26,6 +26,7 @@ export async function ensureSchema() {
                 logo_url TEXT,
                 upi_id TEXT DEFAULT '',
                 upi_payee_name TEXT DEFAULT '',
+                order_code_enabled BOOLEAN NOT NULL DEFAULT false,
                 token_version INTEGER NOT NULL DEFAULT 1,
                 created_at TIMESTAMPTZ DEFAULT NOW()
             )
@@ -33,6 +34,7 @@ export async function ensureSchema() {
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS logo_url TEXT`;
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS upi_id TEXT DEFAULT ''`;
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS upi_payee_name TEXT DEFAULT ''`;
+        await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS order_code_enabled BOOLEAN NOT NULL DEFAULT false`;
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1`;
 
         await sql`

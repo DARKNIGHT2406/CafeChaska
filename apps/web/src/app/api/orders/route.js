@@ -1,8 +1,15 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { ensureSchema, getSql, mapOrder } from '@/lib/db';
+import { verifyDailyOrderCode } from '@/lib/orderCode';
 import { generateOrderToken, hashOrderToken, recordPaymentAudit } from '@/lib/paymentAudit';
-import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import {
+    checkPersistentRateLimit,
+    clearPersistentRateLimit,
+    enforcePersistentRateLimit,
+    getClientIp,
+    incrementPersistentRateLimit,
+} from '@/lib/rateLimit';
 import { buildUpiPaymentPayload, makeOrderPaymentReference } from '@/lib/upi';
 
 export const runtime = 'nodejs';
@@ -49,6 +56,7 @@ export async function POST(request) {
             customerName,
             notes,
             idempotencyKey,
+            orderCode,
             paymentMethod: rawPaymentMethod,
         } = await request.json().catch(() => ({}));
 
@@ -100,7 +108,7 @@ export async function POST(request) {
                 LIMIT 1
             `,
             sql`
-                SELECT slug, name, upi_id, upi_payee_name
+                SELECT slug, name, upi_id, upi_payee_name, COALESCE(order_code_enabled, false) AS order_code_enabled
                 FROM cafes
                 WHERE slug = ${cafeId}
                 LIMIT 1
@@ -114,6 +122,41 @@ export async function POST(request) {
         const cafeInfo = cafeRows[0];
         if (paymentMethod === 'upi' && !cafeInfo.upi_id) {
             return NextResponse.json({ message: 'Online UPI payment is not available for this cafe' }, { status: 400 });
+        }
+
+        if (paymentMethod === 'counter' && cafeInfo.order_code_enabled) {
+            const codeTableOpts = {
+                keyPrefix: 'order-code-fail-table',
+                identifier: `${cafeId}:${tableId}`,
+                includeIp: true,
+                maxRequests: 8,
+                windowMs: 15 * 60_000,
+            };
+            const codeIpOpts = {
+                keyPrefix: 'order-code-fail-ip',
+                identifier: cafeId,
+                includeIp: true,
+                maxRequests: 20,
+                windowMs: 15 * 60_000,
+            };
+
+            const codeLimited =
+                (await checkPersistentRateLimit(sql, request, codeTableOpts)) ||
+                (await checkPersistentRateLimit(sql, request, codeIpOpts));
+            if (codeLimited) return codeLimited;
+
+            if (!verifyDailyOrderCode(cafeId, orderCode)) {
+                await Promise.all([
+                    incrementPersistentRateLimit(sql, request, codeTableOpts),
+                    incrementPersistentRateLimit(sql, request, codeIpOpts),
+                ]);
+                return NextResponse.json(
+                    { message: "Invalid or missing today's 4-digit cafe order code.", codeRequired: true },
+                    { status: 400 }
+                );
+            }
+
+            await clearPersistentRateLimit(sql, request, codeTableOpts);
         }
 
         const requestedIds = [];

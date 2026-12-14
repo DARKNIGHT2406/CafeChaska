@@ -162,11 +162,13 @@ export function createMockSql(state) {
 
         // Cafes profile update
         if (q.startsWith('UPDATE cafes SET name = COALESCE(')) {
-            const [nextName, hasLogoUpdate, nextLogoUrl, slug] = values;
-            const cafe = state.cafes.find((c) => c.slug === slug);
+            const hasOrderCode = q.includes('order_code_enabled = CASE');
+            const [nextName, hasLogoUpdate, nextLogoUrl] = values;
+            const cafe = state.cafes.find((c) => c.slug === values[values.length - 1]);
             if (!cafe) return [];
             if (nextName !== null && nextName !== undefined) cafe.name = nextName;
             if (hasLogoUpdate) cafe.logo_url = nextLogoUrl;
+            if (hasOrderCode && values[3]) cafe.order_code_enabled = Boolean(values[4]);
             return [{ ...cafe }];
         }
 

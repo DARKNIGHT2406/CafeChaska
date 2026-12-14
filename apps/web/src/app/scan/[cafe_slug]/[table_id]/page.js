@@ -37,6 +37,7 @@ export default function CustomerOrderPage({ params }) {
     const [cart, setCart] = useState([]);
     const [customerName, setCustomerName] = useState('');
     const [orderNotes, setOrderNotes] = useState('');
+    const [orderCode, setOrderCode] = useState('');
     const [paymentMethod, setPaymentMethod] = useState('counter');
     const [isCartOpen, setIsCartOpen] = useState(false);
     const [orderStatus, setOrderStatus] = useState('idle');
@@ -277,6 +278,11 @@ export default function CustomerOrderPage({ params }) {
             submissionKeyRef.current = makeSubmissionKey();
         }
         const selectedMethod = tableInfo?.upiEnabled && paymentMethod === 'upi' ? 'upi' : 'counter';
+        if (selectedMethod === 'counter' && tableInfo?.orderCodeRequired && !/^\d{4}$/.test(orderCode.trim())) {
+            setOrderStatus('idle');
+            setOrderError("Please enter today's 4-digit cafe order code shown at the counter.");
+            return;
+        }
         try {
             const res = await fetch(`${API_URL}/api/orders`, {
                 method: 'POST',
@@ -292,6 +298,7 @@ export default function CustomerOrderPage({ params }) {
                     notes: orderNotes.trim(),
                     customerName: customerName.trim() || 'Guest',
                     paymentMethod: selectedMethod,
+                    ...(selectedMethod === 'counter' && tableInfo?.orderCodeRequired ? { orderCode: orderCode.trim() } : {}),
                     idempotencyKey: submissionKeyRef.current,
                 }),
             });
@@ -316,6 +323,7 @@ export default function CustomerOrderPage({ params }) {
                 setOrderStatus('success');
                 setCart([]);
                 setOrderNotes('');
+                setOrderCode('');
                 setIsCartOpen(false);
                 refreshSubmissionKey();
             } else {
@@ -923,6 +931,27 @@ export default function CustomerOrderPage({ params }) {
                                     )}
                                 </div>
                             </div>
+
+                            {tableInfo?.orderCodeRequired && paymentMethod === 'counter' && (
+                                <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-1.5">
+                                    <label htmlFor="daily-order-code" className="block text-xs font-bold text-amber-900">
+                                        Today&apos;s 4-Digit Cafe Order Code
+                                    </label>
+                                    <input
+                                        id="daily-order-code"
+                                        type="text"
+                                        inputMode="numeric"
+                                        maxLength={4}
+                                        value={orderCode}
+                                        onChange={(e) => setOrderCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                        placeholder="Enter 4-digit code shown inside the cafe"
+                                        className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white text-dark font-mono text-sm tracking-widest focus:border-wood focus:outline-none"
+                                    />
+                                    <p className="text-[11px] text-amber-900/80">
+                                        Required for Pay-at-Counter orders. Ask your waiter or check the counter board.
+                                    </p>
+                                </div>
+                            )}
                         </div>
 
                         {orderError && (

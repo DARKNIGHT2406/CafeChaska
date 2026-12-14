@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
+import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { requireCafeAdmin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
@@ -157,6 +158,7 @@ export async function GET(request, context) {
             tableRows,
             menuCountRows,
             activeOrderRows,
+            cafeFlagRows,
         ] = await Promise.all([
             bounds.startDate
                 ? sql`
@@ -184,6 +186,7 @@ export async function GET(request, context) {
             sql`SELECT id, table_number FROM cafe_tables WHERE cafe_id = ${cafeId}`,
             sql`SELECT COUNT(*)::int AS count FROM menu_items WHERE cafe_id = ${cafeId}`,
             sql`SELECT table_id, status FROM orders WHERE cafe_id = ${cafeId} AND status IN ('pending', 'confirmed', 'preparing', 'ready')`,
+            sql`SELECT COALESCE(order_code_enabled, false) AS order_code_enabled FROM cafes WHERE slug = ${cafeId} LIMIT 1`,
         ]);
 
         const ordersInRange = orderRows.map(mapOrder);
@@ -255,9 +258,14 @@ export async function GET(request, context) {
 
         const trendSeries = buildTrendSeries(paidOrders, bounds);
 
+        const orderCodeEnabled = Boolean(cafeFlagRows[0]?.order_code_enabled);
+        const dailyOrderCode = orderCodeEnabled ? deriveDailyOrderCode(cafeId) : null;
+
         return NextResponse.json({
             cafeId,
             range,
+            orderCodeEnabled,
+            dailyOrderCode,
             kpis: {
                 totalRevenue,
                 totalOrders,

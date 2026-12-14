@@ -77,10 +77,11 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
         document.title = `${displayName} | ${section}`;
     }, [cafe?.name, cafeSlug, pathname]);
 
-    const updateCafeProfile = useCallback(async ({ name, logoUrl }) => {
+    const updateCafeProfile = useCallback(async ({ name, logoUrl, orderCodeEnabled }) => {
         const nextName = name !== undefined ? String(name || '').trim() : undefined;
         const hasLogoUpdate = logoUrl !== undefined;
         const nextLogoUrl = hasLogoUpdate ? (logoUrl || null) : undefined;
+        const hasOrderCodeUpdate = orderCodeEnabled !== undefined;
         const prevCafe = cafe;
 
         // Optimistic UI update so sidebar/header/title/logo reflect immediately
@@ -88,12 +89,14 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
             ...cur,
             ...(nextName !== undefined ? { name: nextName } : {}),
             ...(hasLogoUpdate ? { logoUrl: nextLogoUrl, logo_url: nextLogoUrl } : {}),
+            ...(hasOrderCodeUpdate ? { orderCodeEnabled: Boolean(orderCodeEnabled) } : {}),
         }));
 
         try {
             const payload = { cafeId: cafeSlug };
             if (nextName !== undefined) payload.name = nextName;
             if (hasLogoUpdate) payload.logoUrl = nextLogoUrl;
+            if (hasOrderCodeUpdate) payload.orderCodeEnabled = Boolean(orderCodeEnabled);
 
             const res = await fetch(`${API_URL}/api/cafe/settings`, {
                 method: 'PATCH',

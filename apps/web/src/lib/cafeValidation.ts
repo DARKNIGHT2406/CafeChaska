@@ -5,6 +5,27 @@ export const MAX_LOGO_HTTPS_URL_LENGTH = 1024;
 export const ALLOWED_LOGO_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 const BASE64_LOGO_DATA_URL_REGEX = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const SAFE_MENU_RASTER_DATA_URL_REGEX = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function isSafeMenuMediaUrl(url: unknown, maxLen = 2_000_000): boolean {
+    if (!url) return true;
+    if (typeof url !== 'string' || url.length > maxLen) return false;
+    const trimmed = url.trim();
+    if (!trimmed) return true;
+
+    if (trimmed.startsWith('data:')) {
+        return SAFE_MENU_RASTER_DATA_URL_REGEX.test(trimmed);
+    }
+    if (trimmed.startsWith('/')) {
+        return trimmed.startsWith('/images/') && !trimmed.includes('..') && !trimmed.startsWith('//');
+    }
+    try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
 
 export type CafeNameValidation =
     | { valid: true; name: string }

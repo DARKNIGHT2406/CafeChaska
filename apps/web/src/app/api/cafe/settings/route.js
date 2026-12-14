@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
 import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { buildUpiPaymentPayload } from '@/lib/upi';
@@ -36,6 +36,9 @@ export async function GET(request) {
 
 export async function PATCH(request) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 

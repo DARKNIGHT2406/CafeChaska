@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
+import { ensureSchema, getSql, mapOrder } from '@/lib/db';
 import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { requireCafeAdmin } from '@/lib/serverAuth';
 
@@ -150,11 +150,12 @@ export async function GET(request, context) {
 
         await ensureSchema();
         const sql = getSql();
-        await expireStaleUpiOrders(sql, cafeId);
 
         const [
-            orderRows,
-            prevOrderRows,
+            kpiRows,
+            prevKpiRows,
+            paidOrderRows,
+            recentOrderRows,
             tableRows,
             menuCountRows,
             activeOrderRows,
@@ -162,58 +163,98 @@ export async function GET(request, context) {
         ] = await Promise.all([
             bounds.startDate
                 ? sql`
+                    SELECT
+                        COUNT(*)::int AS total_orders,
+                        COUNT(*) FILTER (WHERE status <> 'cancelled' AND payment_status = 'paid')::int AS valid_order_count,
+                        COALESCE(SUM(total_amount) FILTER (WHERE status <> 'cancelled' AND payment_status = 'paid'), 0)::float8 AS total_revenue,
+                        COUNT(*) FILTER (WHERE status IN ('pending', 'confirmed', 'preparing', 'ready'))::int AS active_orders_count,
+                        COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_orders_count,
+                        COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_orders_count,
+                        COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_orders_count
+                    FROM orders
+                    WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.startDate.toISOString()}
+                `
+                : sql`
+                    SELECT
+                        COUNT(*)::int AS total_orders,
+                        COUNT(*) FILTER (WHERE status <> 'cancelled' AND payment_status = 'paid')::int AS valid_order_count,
+                        COALESCE(SUM(total_amount) FILTER (WHERE status <> 'cancelled' AND payment_status = 'paid'), 0)::float8 AS total_revenue,
+                        COUNT(*) FILTER (WHERE status IN ('pending', 'confirmed', 'preparing', 'ready'))::int AS active_orders_count,
+                        COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_orders_count,
+                        COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_orders_count,
+                        COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_orders_count
+                    FROM orders
+                    WHERE cafe_id = ${cafeId}
+                `,
+            bounds.prevStart && bounds.prevEnd
+                ? sql`
+                    SELECT
+                        COUNT(*)::int AS total_orders,
+                        COALESCE(SUM(total_amount) FILTER (WHERE status <> 'cancelled' AND payment_status = 'paid'), 0)::float8 AS total_revenue
+                    FROM orders
+                    WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.prevStart.toISOString()} AND created_at < ${bounds.prevEnd.toISOString()}
+                `
+                : Promise.resolve(null),
+            bounds.startDate
+                ? sql`
+                    SELECT id, items, total_amount, created_at
+                    FROM orders
+                    WHERE cafe_id = ${cafeId}
+                      AND status <> 'cancelled'
+                      AND payment_status = 'paid'
+                      AND created_at >= ${bounds.startDate.toISOString()}
+                    ORDER BY created_at DESC
+                `
+                : sql`
+                    SELECT id, items, total_amount, created_at
+                    FROM orders
+                    WHERE cafe_id = ${cafeId}
+                      AND status <> 'cancelled'
+                      AND payment_status = 'paid'
+                    ORDER BY created_at DESC
+                `,
+            bounds.startDate
+                ? sql`
                     SELECT id, table_id, table_number, items, total_amount, status, payment_status, customer_name, created_at
                     FROM orders
                     WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.startDate.toISOString()}
                     ORDER BY created_at DESC
-                    LIMIT 5000
+                    LIMIT 8
                 `
                 : sql`
                     SELECT id, table_id, table_number, items, total_amount, status, payment_status, customer_name, created_at
                     FROM orders
                     WHERE cafe_id = ${cafeId}
                     ORDER BY created_at DESC
-                    LIMIT 5000
+                    LIMIT 8
                 `,
-            bounds.prevStart && bounds.prevEnd
-                ? sql`
-                    SELECT total_amount, status, payment_status
-                    FROM orders
-                    WHERE cafe_id = ${cafeId} AND created_at >= ${bounds.prevStart.toISOString()} AND created_at < ${bounds.prevEnd.toISOString()}
-                    LIMIT 5000
-                `
-                : Promise.resolve(null),
             sql`SELECT id, table_number FROM cafe_tables WHERE cafe_id = ${cafeId}`,
             sql`SELECT COUNT(*)::int AS count FROM menu_items WHERE cafe_id = ${cafeId}`,
             sql`SELECT table_id, status FROM orders WHERE cafe_id = ${cafeId} AND status IN ('pending', 'confirmed', 'preparing', 'ready')`,
             sql`SELECT COALESCE(order_code_enabled, false) AS order_code_enabled FROM cafes WHERE slug = ${cafeId} LIMIT 1`,
         ]);
 
-        const ordersInRange = orderRows.map(mapOrder);
-        const paidOrders = ordersInRange.filter(
-            (o) => o.status !== 'cancelled' && o.paymentStatus === 'paid'
-        );
-        const totalRevenue = paidOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
-        const totalOrders = ordersInRange.length;
-        const validOrderCount = paidOrders.length;
+        const kpiRow = kpiRows[0] || {};
+        const paidOrders = paidOrderRows.map(mapOrder);
+        const recentMapped = recentOrderRows.map(mapOrder);
+
+        const totalRevenue = Number(kpiRow.total_revenue) || 0;
+        const totalOrders = Number(kpiRow.total_orders) || 0;
+        const validOrderCount = Number(kpiRow.valid_order_count) || 0;
         const averageOrderValue = validOrderCount > 0 ? Math.round(totalRevenue / validOrderCount) : 0;
 
-        const activeOrdersCount = ordersInRange.filter((o) =>
-            ['pending', 'confirmed', 'preparing', 'ready'].includes(o.status)
-        ).length;
-        const pendingOrdersCount = ordersInRange.filter((o) => o.status === 'pending').length;
-        const completedOrdersCount = ordersInRange.filter((o) => o.status === 'completed').length;
-        const cancelledOrdersCount = ordersInRange.filter((o) => o.status === 'cancelled').length;
+        const activeOrdersCount = Number(kpiRow.active_orders_count) || 0;
+        const pendingOrdersCount = Number(kpiRow.pending_orders_count) || 0;
+        const completedOrdersCount = Number(kpiRow.completed_orders_count) || 0;
+        const cancelledOrdersCount = Number(kpiRow.cancelled_orders_count) || 0;
 
         let revenueTrend = null;
         let ordersTrend = null;
-        if (Array.isArray(prevOrderRows)) {
-            const prevPaid = prevOrderRows.filter(
-                (o) => o.status !== 'cancelled' && o.payment_status === 'paid'
-            );
-            const prevRevenue = prevPaid.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+        if (Array.isArray(prevKpiRows) && prevKpiRows.length > 0) {
+            const prevRevenue = Number(prevKpiRows[0].total_revenue) || 0;
+            const prevOrders = Number(prevKpiRows[0].total_orders) || 0;
             revenueTrend = calcTrendPercent(totalRevenue, prevRevenue);
-            ordersTrend = calcTrendPercent(totalOrders, prevOrderRows.length);
+            ordersTrend = calcTrendPercent(totalOrders, prevOrders);
         }
 
         const tableMap = new Map(tableRows.map((t) => [t.id, t.table_number]));
@@ -244,7 +285,7 @@ export async function GET(request, context) {
             .sort((a, b) => b.quantitySold - a.quantitySold || b.revenue - a.revenue)
             .slice(0, 6);
 
-        const recentOrders = ordersInRange.slice(0, 8).map((order) => ({
+        const recentOrders = recentMapped.map((order) => ({
             id: order.id,
             tableId: order.tableId,
             tableNumber: order.tableNumber || tableMap.get(order.tableId) || order.tableId?.slice(0, 4) || 'Unknown',

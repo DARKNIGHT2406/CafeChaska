@@ -7,7 +7,7 @@ import { ClipboardList, Menu, X } from 'lucide-react';
 import CafeBrandLogo from '@/components/CafeBrandLogo';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
-import { clearAuthToken, getAuthHeaders } from '@/lib/cafeAuth';
+import { getAuthHeaders } from '@/lib/cafeAuth';
 
 export default function Sidebar({ cafeSlug }) {
     const pathname = usePathname();
@@ -112,7 +112,6 @@ export default function Sidebar({ cafeSlug }) {
         } catch {
             // Best-effort server cookie clear
         }
-        clearAuthToken();
         setIsMobileMenuOpen(false);
         router.push('/login');
     };

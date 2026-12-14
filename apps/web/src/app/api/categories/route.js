@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { ensureSchema, getSql, mapCategory } from '@/lib/db';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
 export async function POST(request) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 

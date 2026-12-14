@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
+import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -37,6 +38,9 @@ export async function GET(request, context) {
 // PUT /api/menu-items/:id (Protected)
 export async function PUT(request, context) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
@@ -74,12 +78,7 @@ export async function PUT(request, context) {
             return NextResponse.json({ message: 'Valid item name (1-120 chars) and valid non-negative price are required' }, { status: 400 });
         }
 
-        const isSafeMedia = (url) => {
-            if (!url) return true;
-            if (typeof url !== 'string' || url.length > 2_000_000) return false;
-            const t = url.trim();
-            return !t || t.startsWith('https://') || t.startsWith('http://') || t.startsWith('data:image/') || t.startsWith('/');
-        };
+        const isSafeMedia = (url) => isSafeMenuMediaUrl(url, 2_000_000);
 
         const nextImageUrl = body.imageUrl !== undefined ? String(body.imageUrl).trim() : cur.image_url;
         const nextVideoUrl = body.videoUrl !== undefined ? String(body.videoUrl).trim() : cur.video_url;
@@ -141,6 +140,9 @@ export async function PUT(request, context) {
 // DELETE /api/menu-items/:id (Protected)
 export async function DELETE(request, context) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 

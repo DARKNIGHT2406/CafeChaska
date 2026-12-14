@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -12,16 +13,7 @@ const MAX_MEDIA_URL_LEN = 2_000_000; // Allow legacy data: URLs while capping pa
 const MAX_INGREDIENTS = 40;
 
 function isSafeMediaUrl(url) {
-    if (!url) return true;
-    if (typeof url !== 'string' || url.length > MAX_MEDIA_URL_LEN) return false;
-    const trimmed = url.trim();
-    if (!trimmed) return true;
-    return (
-        trimmed.startsWith('https://') ||
-        trimmed.startsWith('http://') ||
-        trimmed.startsWith('data:image/') ||
-        trimmed.startsWith('/')
-    );
+    return isSafeMenuMediaUrl(url, MAX_MEDIA_URL_LEN);
 }
 
 function sanitizeStringArray(arr, maxLen, maxItemLen, validateFn) {
@@ -39,6 +31,9 @@ function sanitizeStringArray(arr, maxLen, maxItemLen, validateFn) {
 
 export async function POST(request) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 

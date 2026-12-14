@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import Image from 'next/image';
 import { AlertCircle, CheckCircle2, FileText, Sparkles, Trash2, UtensilsCrossed } from 'lucide-react';
 import AiMenuUploadModal from '@/components/AiMenuUploadModal';
 import ItemModal from '@/components/ItemModal';
@@ -597,12 +598,13 @@ function ManagerItemCard({ item, toggling, onToggleAvailability, onEdit, onDelet
             {/* Image Carousel */}
             <div className="relative h-48 bg-cream/60 overflow-hidden flex items-center justify-center">
                 {activeSrc ? (
-                    <img
+                    <Image
                         key={activeSrc}
                         src={activeSrc}
                         alt={item.name}
-                        loading="lazy"
-                        decoding="async"
+                        fill
+                        sizes="(max-width: 768px) 100vw, 50vw"
+                        unoptimized
                         className="w-full h-full object-cover animate-in fade-in duration-300"
                         onError={() => setBrokenSrcs((prev) => ({ ...prev, [activeSrc]: true }))}
                     />

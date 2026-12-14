@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Image from 'next/image';
 import { Plus, Minus, X, UtensilsCrossed } from 'lucide-react';
 
 export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate, onToggleAvailability }) {
@@ -42,12 +43,13 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
                 {/* Image Carousel */}
                 <div className="relative h-48 bg-cream/60 overflow-hidden flex items-center justify-center">
                     {activeSrc ? (
-                        <img
+                        <Image
                             key={activeSrc}
                             src={activeSrc}
                             alt={item.name}
-                            loading="lazy"
-                            decoding="async"
+                            fill
+                            sizes="(max-width: 768px) 100vw, 50vw"
+                            unoptimized
                             className="w-full h-full object-cover animate-in fade-in duration-300"
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -193,9 +195,12 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
                     >
                         <X size={32} />
                     </button>
-                    <img
+                    <Image
                         src={activeSrc}
                         alt={item.name}
+                        width={800}
+                        height={800}
+                        unoptimized
                         className="w-full max-h-[80vh] object-contain rounded-lg shadow-2xl"
                         onClick={(e) => e.stopPropagation()}
                     />

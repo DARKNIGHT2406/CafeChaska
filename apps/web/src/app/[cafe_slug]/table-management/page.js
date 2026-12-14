@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, use } from 'react';
+import Image from 'next/image';
 import { Trash2 } from 'lucide-react';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -159,7 +160,7 @@ export default function TableManagement({ params }) {
 
                             <div className="bg-white p-2 border border-wood/10 rounded-lg mb-4 flex justify-center items-center min-h-[200px]">
                                 {table.qrCodeData ? (
-                                    <img src={table.qrCodeData} alt={`QR Code for Table ${table.tableNumber}`} className="w-48 h-48" />
+                                    <Image src={table.qrCodeData} alt={`QR Code for Table ${table.tableNumber}`} width={192} height={192} unoptimized className="w-48 h-48" />
                                 ) : (
                                     <span className="text-sm text-red-500">QR Missing</span>
                                 )}

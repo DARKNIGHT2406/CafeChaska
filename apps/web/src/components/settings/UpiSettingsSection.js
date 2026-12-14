@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Image from 'next/image';
 import { AlertCircle, CheckCircle2, ExternalLink, QrCode } from 'lucide-react';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -173,9 +174,12 @@ export default function UpiSettingsSection({ cafeSlug, cafe, previewUpi, onPrevi
                     <p className="text-xs font-bold uppercase tracking-wider text-wood">Test Preview QR (₹1)</p>
                     {previewUpi?.qrCodeData ? (
                         <>
-                            <img
+                            <Image
                                 src={previewUpi.qrCodeData}
                                 alt="Preview UPI test QR code"
+                                width={160}
+                                height={160}
+                                unoptimized
                                 className="w-40 h-40 mx-auto rounded-xl bg-white p-2 border border-wood/10"
                             />
                             <div className="text-xs text-dark/70 space-y-0.5 break-all">

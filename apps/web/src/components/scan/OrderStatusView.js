@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Image from 'next/image';
 import {
     CheckCircle2,
     Clock,
@@ -157,9 +158,12 @@ export default function OrderStatusView({
 
                         {upiPayload ? (
                             <div className="bg-cream/60 border border-wood/15 rounded-2xl p-4 space-y-3">
-                                <img
+                                <Image
                                     src={upiPayload.qrCodeData}
                                     alt="UPI Payment QR Code"
+                                    width={192}
+                                    height={192}
+                                    unoptimized
                                     className="w-48 h-48 mx-auto rounded-xl bg-white p-2 border border-wood/10"
                                 />
                                 <div className="text-xs space-y-1 text-dark/75">

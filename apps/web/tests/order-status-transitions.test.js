@@ -84,6 +84,14 @@ describe('Order status transitions and UPI payment verification', () => {
         expect(reverseRes.status).toBe(409);
     });
 
+    it('allows marking a counter order as paid independently via Mark Paid', async () => {
+        const res = await updateOrderStatus(...makeStatusReq(token, 'ord-counter', { paymentStatus: 'paid' }));
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.paymentStatus).toBe('paid');
+        expect(body.status).toBe('pending');
+    });
+
     it('blocks unpaid UPI order from entering preparing until payment is approved', async () => {
         const blockedRes = await updateOrderStatus(...makeStatusReq(token, 'ord-upi', { status: 'preparing' }));
         expect(blockedRes.status).toBe(400);

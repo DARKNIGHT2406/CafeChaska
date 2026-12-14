@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
+import { validateNewPassword } from '@/lib/passwordPolicy';
 import { enforceRateLimit } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
 import { MAX_CAFE_NAME_LENGTH, sanitizeCafeName } from '@/lib/cafeValidation';
@@ -37,13 +38,21 @@ export async function POST(request) {
 
         const { name, slug, password } = body;
         const trimmedSlug = String(slug || '').trim();
-        if (!trimmedSlug || !password || String(password).length < 8) {
-            return NextResponse.json({ message: 'Valid slug and password (min 8 chars) are required' }, { status: 400 });
+        if (!trimmedSlug || typeof password !== 'string') {
+            return NextResponse.json({ message: 'Valid slug and password are required' }, { status: 400 });
         }
 
         const displayName = sanitizeCafeName(name) || trimmedSlug;
         if (displayName.length > MAX_CAFE_NAME_LENGTH) {
             return NextResponse.json({ message: `Cafe name must be ${MAX_CAFE_NAME_LENGTH} characters or fewer` }, { status: 400 });
+        }
+
+        const passwordCheck = validateNewPassword(password, {
+            cafeSlug: trimmedSlug,
+            cafeName: displayName,
+        });
+        if (!passwordCheck.valid) {
+            return NextResponse.json({ message: passwordCheck.error }, { status: 400 });
         }
 
         await ensureSchema();

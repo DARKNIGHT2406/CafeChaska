@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "migrate": "node scripts/migrate.mjs",
+    "report-orphans": "node scripts/report-orphans.mjs"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

@@ -92,4 +92,29 @@ describe('2.4 Sold out toggle & checkout availability enforcement', () => {
         expect(body.unavailableItemIds).toEqual(['item-out']);
         expect(dbState.orders).toHaveLength(0);
     });
+
+    it('allows toggling isAvailable on legacy menu items whose existing media uses old /uploads or http paths', async () => {
+        dbState.menuItems.push({
+            id: 'item-legacy-img',
+            name: 'Legacy Sandwich',
+            price: 90,
+            image_url: '/uploads/legacy-sandwich.jpg',
+            images: ['/uploads/legacy-sandwich.jpg'],
+            video_url: 'http://cdn.legacy.example/vid.mp4',
+            category_id: 'cat-1',
+            cafe_id: 'CAFE001',
+            is_available: true,
+        });
+
+        const toggleRes = await updateMenuItem(
+            new Request('http://localhost:3000/api/menu-items/item-legacy-img', {
+                method: 'PUT',
+                headers: { origin: 'http://localhost:3000', cookie: `token=${token}`, 'content-type': 'application/json' },
+                body: JSON.stringify({ isAvailable: false }),
+            }),
+            { params: Promise.resolve({ id: 'item-legacy-img' }) }
+        );
+        expect(toggleRes.status).toBe(200);
+        expect((await toggleRes.json()).isAvailable).toBe(false);
+    });
 });

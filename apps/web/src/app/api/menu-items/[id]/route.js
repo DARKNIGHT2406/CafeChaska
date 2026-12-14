@@ -80,15 +80,25 @@ export async function PUT(request, context) {
 
         const isSafeMedia = (url) => isSafeMenuMediaUrl(url, 2_000_000);
 
-        const nextImageUrl = body.imageUrl !== undefined ? String(body.imageUrl).trim() : cur.image_url;
-        const nextVideoUrl = body.videoUrl !== undefined ? String(body.videoUrl).trim() : cur.video_url;
-        if (!isSafeMedia(nextImageUrl) || !isSafeMedia(nextVideoUrl)) {
+        const prevImageUrl = String(cur.image_url || '').trim();
+        const prevVideoUrl = String(cur.video_url || '').trim();
+        const nextImageUrl = body.imageUrl !== undefined ? String(body.imageUrl).trim() : prevImageUrl;
+        const nextVideoUrl = body.videoUrl !== undefined ? String(body.videoUrl).trim() : prevVideoUrl;
+        if (
+            (body.imageUrl !== undefined && nextImageUrl !== prevImageUrl && !isSafeMedia(nextImageUrl)) ||
+            (body.videoUrl !== undefined && nextVideoUrl !== prevVideoUrl && !isSafeMedia(nextVideoUrl))
+        ) {
             return NextResponse.json({ message: 'Invalid media URL scheme or size' }, { status: 400 });
         }
 
         let nextImages = cur.images || [];
         if (body.images !== undefined) {
-            if (!Array.isArray(body.images) || body.images.length > 12 || body.images.some((u) => !isSafeMedia(u))) {
+            const prevSet = new Set(Array.isArray(cur.images) ? cur.images.map((u) => String(u).trim()) : []);
+            if (
+                !Array.isArray(body.images) ||
+                body.images.length > 12 ||
+                body.images.some((u) => !prevSet.has(String(u || '').trim()) && !isSafeMedia(u))
+            ) {
                 return NextResponse.json({ message: 'Invalid gallery images' }, { status: 400 });
             }
             nextImages = body.images.map((u) => String(u).trim()).filter(Boolean);

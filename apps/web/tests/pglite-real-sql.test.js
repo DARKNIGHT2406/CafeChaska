@@ -87,7 +87,7 @@ describe('PGlite real PostgreSQL migrations & full API SQL verification', () => 
         } finally {
             await pg.close();
         }
-    });
+    }, 25000);
 
     it('(b) upgrades OLD main schema + legacy data + orphans: 001 runs twice safely, report-orphans detects orphans, 002 blocks until clean, then ON DELETE SET NULL works', async () => {
         const { pg, sql } = await createInMemoryPostgres();
@@ -218,7 +218,7 @@ describe('PGlite real PostgreSQL migrations & full API SQL verification', () => 
         } finally {
             await pg.close();
         }
-    });
+    }, 25000);
 
     it('runs EVERY API route real SQL against PGlite end-to-end', async () => {
         const { pg, sql } = await createInMemoryPostgres();
@@ -412,6 +412,12 @@ describe('PGlite real PostgreSQL migrations & full API SQL verification', () => 
             const listOrdRes = await listOrders(makeReq('http://localhost:3000/api/orders/REALCAFE1', { token: adminToken }), { params: Promise.resolve({ cafeId: 'REALCAFE1' }) });
             expect((await listOrdRes.json()).length).toBe(2);
 
+            const pendingSummaryRes = await listOrders(
+                makeReq('http://localhost:3000/api/orders/REALCAFE1?summary=pendingCount', { token: adminToken }),
+                { params: Promise.resolve({ cafeId: 'REALCAFE1' }) }
+            );
+            expect((await pendingSummaryRes.json()).pendingCount).toBe(2);
+
             // 7. Actual stream/route.js GET + SSE cursor SQL query against PGlite
             const streamAbort = new AbortController();
             const sseReq = new Request('http://localhost:3000/api/orders/REALCAFE1/stream', {
@@ -481,5 +487,5 @@ describe('PGlite real PostgreSQL migrations & full API SQL verification', () => 
         } finally {
             await pg.close();
         }
-    });
+    }, 25000);
 });

@@ -20,8 +20,10 @@ export async function GET(request, context) {
                 SELECT COUNT(*)::int AS count
                 FROM orders
                 WHERE cafe_id = ${cafeId}
-                  AND status = 'pending'
-                  AND NOT (payment_method = 'upi' AND payment_status = 'pending')
+                  AND (
+                      status = 'confirmed'
+                      OR (status = 'pending' AND (payment_method <> 'upi' OR payment_status = 'paid'))
+                  )
             `;
             return NextResponse.json({ pendingCount: countRows[0]?.count || 0 });
         }

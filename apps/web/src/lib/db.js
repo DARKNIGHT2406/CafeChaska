@@ -96,6 +96,7 @@ export async function ensureSchema() {
                 payment_verified_at TIMESTAMPTZ,
                 payment_verified_by TEXT DEFAULT '',
                 payment_token_hash TEXT DEFAULT '',
+                idempotency_key TEXT,
                 expires_at TIMESTAMPTZ,
                 status TEXT DEFAULT 'pending',
                 notes TEXT DEFAULT '',
@@ -111,11 +112,13 @@ export async function ensureSchema() {
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_verified_at TIMESTAMPTZ`;
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_verified_by TEXT DEFAULT ''`;
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_token_hash TEXT DEFAULT ''`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS idempotency_key TEXT`;
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`;
 
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_created ON orders (cafe_id, created_at DESC)`;
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_status ON orders (cafe_id, status)`;
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_cafe_updated ON orders (cafe_id, updated_at DESC)`;
+        await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency_unique ON orders (cafe_id, table_id, idempotency_key) WHERE idempotency_key IS NOT NULL`;
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_cafe_utr_unique ON orders (cafe_id, payment_utr) WHERE payment_utr IS NOT NULL AND payment_utr <> ''`;
 
         await sql`

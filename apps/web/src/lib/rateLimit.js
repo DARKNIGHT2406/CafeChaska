@@ -4,6 +4,10 @@ const buckets = new Map();
 const MAX_BUCKETS = 5000;
 
 export function getClientIp(request) {
+    const vercelForwarded = request?.headers?.get?.('x-vercel-forwarded-for');
+    if (vercelForwarded) {
+        return vercelForwarded.split(',')[0].trim() || 'unknown';
+    }
     const forwarded = request?.headers?.get?.('x-forwarded-for');
     if (forwarded) {
         return forwarded.split(',')[0].trim() || 'unknown';
@@ -156,4 +160,15 @@ export async function incrementPersistentRateLimit(
 export async function clearPersistentRateLimit(sql, request, { keyPrefix, identifier = '', includeIp = true }) {
     const key = buildRateLimitKey(request, { keyPrefix, identifier, includeIp });
     await sql`DELETE FROM rate_limits WHERE key = ${key}`.catch(() => {});
+}
+
+export async function getPersistentRateLimitCount(sql, request, { keyPrefix, identifier = '', includeIp = true }) {
+    const key = buildRateLimitKey(request, { keyPrefix, identifier, includeIp });
+    const rows = await sql`
+        SELECT count
+        FROM rate_limits
+        WHERE key = ${key} AND reset_at > NOW()
+        LIMIT 1
+    `;
+    return rows[0] ? Number(rows[0].count) || 0 : 0;
 }

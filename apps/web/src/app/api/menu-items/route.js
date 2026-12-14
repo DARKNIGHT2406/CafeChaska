@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -12,16 +13,7 @@ const MAX_MEDIA_URL_LEN = 2_000_000; // Allow legacy data: URLs while capping pa
 const MAX_INGREDIENTS = 40;
 
 function isSafeMediaUrl(url) {
-    if (!url) return true;
-    if (typeof url !== 'string' || url.length > MAX_MEDIA_URL_LEN) return false;
-    const trimmed = url.trim();
-    if (!trimmed) return true;
-    return (
-        trimmed.startsWith('https://') ||
-        trimmed.startsWith('http://') ||
-        trimmed.startsWith('data:image/') ||
-        trimmed.startsWith('/')
-    );
+    return isSafeMenuMediaUrl(url, MAX_MEDIA_URL_LEN);
 }
 
 function sanitizeStringArray(arr, maxLen, maxItemLen, validateFn) {
@@ -39,6 +31,9 @@ function sanitizeStringArray(arr, maxLen, maxItemLen, validateFn) {
 
 export async function POST(request) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
@@ -50,6 +45,10 @@ export async function POST(request) {
 
         if (!name || name.length > MAX_ITEM_NAME_LEN || !categoryId || !Number.isFinite(price) || price < 0 || price > 1_000_000) {
             return NextResponse.json({ message: 'Valid item name (1-120 chars), valid price, and categoryId are required' }, { status: 400 });
+        }
+
+        if (body.isAvailable !== undefined && typeof body.isAvailable !== 'boolean') {
+            return NextResponse.json({ message: 'isAvailable must be a boolean' }, { status: 400 });
         }
 
         const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
@@ -81,10 +80,11 @@ export async function POST(request) {
         const ingredients = JSON.stringify(cleanIngredients);
         const description = typeof body.description === 'string' ? body.description.trim().slice(0, MAX_ITEM_DESC_LEN) : '';
         const isVeg = typeof body.isVeg === 'boolean' ? body.isVeg : null;
+        const isAvailable = typeof body.isAvailable === 'boolean' ? body.isAvailable : true;
 
         const rows = await sql`
             INSERT INTO menu_items (
-                id, name, description, price, image_url, images, video_url, ingredients, category_id, cafe_id, is_veg
+                id, name, description, price, image_url, images, video_url, ingredients, category_id, cafe_id, is_veg, is_available
             )
             VALUES (
                 ${id},
@@ -97,7 +97,8 @@ export async function POST(request) {
                 ${ingredients}::jsonb,
                 ${categoryId},
                 ${cafeId},
-                ${isVeg}
+                ${isVeg},
+                ${isAvailable}
             )
             RETURNING *
         `;

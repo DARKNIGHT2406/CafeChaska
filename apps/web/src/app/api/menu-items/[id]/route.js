@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
+import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -37,6 +38,9 @@ export async function GET(request, context) {
 // PUT /api/menu-items/:id (Protected)
 export async function PUT(request, context) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 
@@ -74,22 +78,27 @@ export async function PUT(request, context) {
             return NextResponse.json({ message: 'Valid item name (1-120 chars) and valid non-negative price are required' }, { status: 400 });
         }
 
-        const isSafeMedia = (url) => {
-            if (!url) return true;
-            if (typeof url !== 'string' || url.length > 2_000_000) return false;
-            const t = url.trim();
-            return !t || t.startsWith('https://') || t.startsWith('http://') || t.startsWith('data:image/') || t.startsWith('/');
-        };
+        const isSafeMedia = (url) => isSafeMenuMediaUrl(url, 2_000_000);
 
-        const nextImageUrl = body.imageUrl !== undefined ? String(body.imageUrl).trim() : cur.image_url;
-        const nextVideoUrl = body.videoUrl !== undefined ? String(body.videoUrl).trim() : cur.video_url;
-        if (!isSafeMedia(nextImageUrl) || !isSafeMedia(nextVideoUrl)) {
+        const prevImageUrl = String(cur.image_url || '').trim();
+        const prevVideoUrl = String(cur.video_url || '').trim();
+        const nextImageUrl = body.imageUrl !== undefined ? String(body.imageUrl).trim() : prevImageUrl;
+        const nextVideoUrl = body.videoUrl !== undefined ? String(body.videoUrl).trim() : prevVideoUrl;
+        if (
+            (body.imageUrl !== undefined && nextImageUrl !== prevImageUrl && !isSafeMedia(nextImageUrl)) ||
+            (body.videoUrl !== undefined && nextVideoUrl !== prevVideoUrl && !isSafeMedia(nextVideoUrl))
+        ) {
             return NextResponse.json({ message: 'Invalid media URL scheme or size' }, { status: 400 });
         }
 
         let nextImages = cur.images || [];
         if (body.images !== undefined) {
-            if (!Array.isArray(body.images) || body.images.length > 12 || body.images.some((u) => !isSafeMedia(u))) {
+            const prevSet = new Set(Array.isArray(cur.images) ? cur.images.map((u) => String(u).trim()) : []);
+            if (
+                !Array.isArray(body.images) ||
+                body.images.length > 12 ||
+                body.images.some((u) => !prevSet.has(String(u || '').trim()) && !isSafeMedia(u))
+            ) {
                 return NextResponse.json({ message: 'Invalid gallery images' }, { status: 400 });
             }
             nextImages = body.images.map((u) => String(u).trim()).filter(Boolean);
@@ -106,9 +115,14 @@ export async function PUT(request, context) {
             ? String(body.description).trim().slice(0, 1000)
             : cur.description;
 
+        if (body.isAvailable !== undefined && typeof body.isAvailable !== 'boolean') {
+            return NextResponse.json({ message: 'isAvailable must be a boolean' }, { status: 400 });
+        }
+
         const images = JSON.stringify(nextImages);
         const ingredients = JSON.stringify(nextIngredients);
         const nextIsVeg = typeof body.isVeg === 'boolean' ? body.isVeg : (cur.is_veg ?? null);
+        const nextIsAvailable = typeof body.isAvailable === 'boolean' ? body.isAvailable : cur.is_available !== false;
 
         const rows = await sql`
             UPDATE menu_items
@@ -121,7 +135,8 @@ export async function PUT(request, context) {
                 video_url = ${nextVideoUrl},
                 ingredients = ${ingredients}::jsonb,
                 category_id = ${nextCategoryId},
-                is_veg = ${nextIsVeg}
+                is_veg = ${nextIsVeg},
+                is_available = ${nextIsAvailable}
             WHERE id = ${id} AND cafe_id = ${cafeId}
             RETURNING *
         `;
@@ -135,6 +150,9 @@ export async function PUT(request, context) {
 // DELETE /api/menu-items/:id (Protected)
 export async function DELETE(request, context) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 

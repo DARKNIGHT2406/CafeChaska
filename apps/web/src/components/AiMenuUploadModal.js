@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
 import {
     AlertCircle,
     FileText,
@@ -521,9 +522,12 @@ export default function AiMenuUploadModal({
                                         >
                                             {/* Image + Veg Toggle */}
                                             <div className="md:col-span-2 flex md:flex-col items-center gap-2.5">
-                                                <img
+                                                <Image
                                                     src={row.imageUrl || clientCategoryPlaceholder(row.category)}
                                                     alt={row.category || 'Dish'}
+                                                    width={64}
+                                                    height={48}
+                                                    unoptimized
                                                     className="w-16 h-12 rounded-xl object-cover border border-wood/15 bg-white shrink-0"
                                                 />
                                                 <button

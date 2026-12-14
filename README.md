@@ -1,12 +1,12 @@
 # Cafe Chaska — QR Table Ordering & Cafe Admin Platform
 
-Cafe Chaska is a multi-tenant QR table ordering and cafe management application built with **Next.js App Router** (`apps/web`), **Neon Postgres** (`@neondatabase/serverless`), and **Vercel Blob** (`@vercel/blob`).
+Cafe Chaska is a multi-tenant QR table ordering and cafe management application built with **Next.js 16 App Router** (`apps/web`), **Neon Postgres** (`@neondatabase/serverless`), and **Vercel Blob** (`@vercel/blob`).
 
 ## Architecture
 
-- **Frontend & API (`apps/web`)**: Next.js 16 App Router serving both the customer QR menu (`/scan/[cafe_slug]/[table_id]`), protected cafe admin panel (`/[cafe_slug]/dashboard`, `order-management`, `menu-management`, `table-management`, `settings`), and unified `/api/*` route handlers.
-- **Database**: Serverless Postgres on **Neon** (`cafes`, `categories`, `menu_items`, `cafe_tables`, `orders`).
-- **Media Storage**: **Vercel Blob** for menu images and promotional videos (existing `data:` base64 media URLs remain supported for backwards compatibility).
+- **Frontend & API (`apps/web`)**: Next.js 16 App Router serving the customer QR menu (`/scan/[cafe_slug]/[table_id]`), protected cafe admin panel (`/[cafe_slug]/dashboard`, `order-management`, `menu-management`, `table-management`, `settings`), and unified `/api/*` route handlers.
+- **Database**: Serverless Postgres on **Neon** (`cafes`, `categories`, `menu_items`, `cafe_tables`, `orders`, `rate_limits`, audit tables, and `schema_migrations`), managed via versioned SQL migrations in `apps/web/migrations/`.
+- **Media Storage**: **Vercel Blob** client uploads for menu images, videos, and cafe logos with server-side magic-byte verification (`onUploadCompleted`). Legacy `data:` base64 URLs remain supported.
 
 ---
 
@@ -17,49 +17,74 @@ Configure these in **Vercel Project Settings → Environment Variables** and loc
 | Variable | Required | Description |
 | --- | --- | --- |
 | `DATABASE_URL` | **Yes** | Neon Postgres connection string (also falls back to `POSTGRES_URL`). |
-| `JWT_SECRET` | **Yes** | Strong random signing secret (minimum 16 characters) for cafe admin JWT sessions and Edge middleware verification. |
-| `BLOB_READ_WRITE_TOKEN` | **Yes** | Vercel Blob read/write token for `/api/upload` image/video uploads. |
+| `JWT_SECRET` | **Yes** | Strong random signing secret (minimum 16 characters) for cafe admin JWT sessions, HMAC order retry tokens, and daily order codes. |
+| `BLOB_READ_WRITE_TOKEN` | **Yes** | Vercel Blob read/write token for `/api/upload` image/video/logo uploads. |
+| `GEMINI_API_KEY` | Optional | Server-only Google Gemini API key used by `POST /api/menu/ai-extract` for AI menu parsing. Never expose via `NEXT_PUBLIC_*`. |
 | `REGISTRATION_SECRET` | Optional | Server-only secret required by `POST /api/auth/register` via `x-registration-secret` header (or `registrationSecret` body field). Leave unset to keep registration disabled. |
-| `FRONTEND_URL` | Optional | Override base URL encoded into generated table QR codes (defaults to request origin, using `http://` for local/LAN hosts and `https://` otherwise). |
+| `FRONTEND_URL` | Optional | Allowlisted base origin encoded into generated table QR codes and `Origin` checks. |
 | `EXTERNAL_API_URL` | Optional | External API origin to proxy `/api/*` and `/uploads/*` to, if running an external backend. |
 | `NEXT_PUBLIC_API_URL` | Optional | Client-side API base URL override (leave unset or empty for same-origin `/api/*`). |
 | `NEXT_PUBLIC_BASE_URL` | Optional | Client-side frontend origin override. |
 
 ---
 
-## Local Development
+## Database Migrations & Safe Deploy Order
+
+Schema DDL is **never** executed during HTTP requests (`ensureSchema()` is a no-op). Always run migrations in order before promoting a new release:
+
+1. **Dry-run migrations first** (`apps/web`):
+   ```bash
+   npm run migrate -- --dry-run
+   ```
+2. **Apply additive baseline schema & performance indexes (`001_schema_and_indexes.sql`):**
+   ```bash
+   npm run migrate
+   ```
+3. **Check for orphan rows before enforcing Foreign Keys:**
+   ```bash
+   npm run report-orphans
+   ```
+4. **Apply Foreign Key constraints (`002_foreign_keys.sql`) ONLY after confirming zero orphans:**
+   ```bash
+   npm run migrate -- --include-fks
+   ```
+5. **Rotate any legacy default passwords** (preview first with `--dry-run`):
+   ```bash
+   node scripts/reset-default-passwords.mjs --dry-run
+   node scripts/reset-default-passwords.mjs
+   ```
+
+---
+
+## Local Development & Verification
 
 1. Install dependencies:
    ```bash
    cd apps/web
-   npm install
+   npm ci
    ```
-2. Pull or create `apps/web/.env.local` with the required environment variables (`DATABASE_URL`, `JWT_SECRET`, `BLOB_READ_WRITE_TOKEN`).
-3. Initialize tables and seed sample cafes (generates random per-cafe passwords in stdout):
+2. Run verification checks (Vitest runs with isolated in-memory Postgres mocks; never point test runs at production `DATABASE_URL`):
    ```bash
-   node scripts/seed-neon.mjs
+   npm run lint
+   npm run typecheck
+   npm test
+   npm run build
    ```
-4. Start the development server:
+3. Start the development server against a **Neon development branch**:
    ```bash
    npm run dev
    ```
-   Open http://localhost:3000/login to sign in.
+   Open `http://localhost:3000/login` to sign in.
 
-5. Verify lint and production build:
-   ```bash
-   npm run lint
-   npm run build
-   ```
-
-## Legacy Files Note
-
-The repository still retains legacy Express/Render/Docker files (`apps/api`, `render.yaml`, `docker-compose.yml`, `tunnels.json`) that are not used by the live `apps/web` Vercel + Neon deployment.
+### Testing Vercel Blob `onUploadCompleted` Magic-Byte Checks
+Vercel Blob invokes `/api/upload`'s `onUploadCompleted` webhook from Vercel's servers after a direct client upload finishes. Because Vercel cannot reach `http://localhost:3000`, test end-to-end callback verification on a **Vercel Preview Deployment** or via a temporary public HTTPS tunnel (`FRONTEND_URL`) pointing at your local server.
 
 ---
 
 ## Deploying to Vercel
 
 1. Connect the GitHub repository in Vercel and set **Root Directory** to `apps/web`.
-2. Connect **Neon Postgres** (`vercel integration add neon`) and **Vercel Blob** (`vercel blob create-store`).
-3. Add `JWT_SECRET` (and `REGISTRATION_SECRET` if needed) in Vercel Environment Variables for Production/Preview.
-4. Deploy from `main` or run `vercel --prod`.
+2. Connect **Neon Postgres** and **Vercel Blob** (`BLOB_READ_WRITE_TOKEN`).
+3. Add `JWT_SECRET` (and optional `GEMINI_API_KEY` / `REGISTRATION_SECRET`) in Vercel Environment Variables.
+4. Run `npm run migrate` against your target Neon branch **before** routing production traffic to the new build.
+5. Deploy from `main`.

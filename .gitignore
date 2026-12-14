@@ -12,6 +12,7 @@ build
 .vercel
 *.tsbuildinfo
 next-env.d.ts
+AGENTS.md
 
 # apps/api
 apps/api/.env

@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -11,7 +11,83 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
     const pathname = usePathname();
     const [cafe, setCafe] = useState(() => initialCafe || { slug: cafeSlug, name: cafeSlug, theme: 'japandi' });
     const [loading, setLoading] = useState(!initialCafe);
+    const [streamState, setStreamState] = useState({ slug: null, connected: false });
+    const [tabVisible, setTabVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
+    const orderListenersRef = useRef(new Set());
     const isAuthenticated = Boolean(cafe?.id && cafe?.slug === cafeSlug);
+    const streamConnected = Boolean(isAuthenticated && cafeSlug && tabVisible && streamState.slug === cafeSlug && streamState.connected);
+
+    const subscribeOrderEvents = useCallback((listener) => {
+        if (typeof listener !== 'function') return () => {};
+        orderListenersRef.current.add(listener);
+        return () => {
+            orderListenersRef.current.delete(listener);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (typeof document === 'undefined') return;
+        const onVisibilityChange = () => {
+            const visible = !document.hidden;
+            setTabVisible(visible);
+            if (visible) {
+                for (const listener of orderListenersRef.current) {
+                    try {
+                        listener('sync', { cafeId: cafeSlug });
+                    } catch {
+                        // Isolate subscriber errors
+                    }
+                }
+            }
+        };
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+    }, [cafeSlug]);
+
+    useEffect(() => {
+        if (!isAuthenticated || !cafeSlug || !tabVisible) {
+            return;
+        }
+
+        let eventSource = null;
+        try {
+            eventSource = new EventSource(`${API_URL}/api/orders/${cafeSlug}/stream`, {
+                withCredentials: true,
+            });
+
+            const emitEvent = (eventType, rawData) => {
+                let payload = null;
+                try {
+                    payload = JSON.parse(rawData || '{}');
+                } catch {
+                    return;
+                }
+                if (!payload || payload.cafeId !== cafeSlug) return;
+                for (const listener of orderListenersRef.current) {
+                    try {
+                        listener(eventType, payload);
+                    } catch {
+                        // Isolate subscriber errors
+                    }
+                }
+            };
+
+            eventSource.addEventListener('connected', () => {
+                setStreamState({ slug: cafeSlug, connected: true });
+            });
+            eventSource.addEventListener('new-order', (event) => emitEvent('new-order', event.data));
+            eventSource.addEventListener('order-updated', (event) => emitEvent('order-updated', event.data));
+            eventSource.onerror = () => {
+                setStreamState({ slug: cafeSlug, connected: false });
+            };
+        } catch {
+            // Keep streamConnected false when EventSource is unavailable
+        }
+
+        return () => {
+            if (eventSource) eventSource.close();
+        };
+    }, [cafeSlug, isAuthenticated, tabVisible]);
 
     const refreshCafe = useCallback(async () => {
         if (!cafeSlug) {
@@ -77,10 +153,11 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
         document.title = `${displayName} | ${section}`;
     }, [cafe?.name, cafeSlug, pathname]);
 
-    const updateCafeProfile = useCallback(async ({ name, logoUrl }) => {
+    const updateCafeProfile = useCallback(async ({ name, logoUrl, orderCodeEnabled }) => {
         const nextName = name !== undefined ? String(name || '').trim() : undefined;
         const hasLogoUpdate = logoUrl !== undefined;
         const nextLogoUrl = hasLogoUpdate ? (logoUrl || null) : undefined;
+        const hasOrderCodeUpdate = orderCodeEnabled !== undefined;
         const prevCafe = cafe;
 
         // Optimistic UI update so sidebar/header/title/logo reflect immediately
@@ -88,12 +165,14 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
             ...cur,
             ...(nextName !== undefined ? { name: nextName } : {}),
             ...(hasLogoUpdate ? { logoUrl: nextLogoUrl, logo_url: nextLogoUrl } : {}),
+            ...(hasOrderCodeUpdate ? { orderCodeEnabled: Boolean(orderCodeEnabled) } : {}),
         }));
 
         try {
             const payload = { cafeId: cafeSlug };
             if (nextName !== undefined) payload.name = nextName;
             if (hasLogoUpdate) payload.logoUrl = nextLogoUrl;
+            if (hasOrderCodeUpdate) payload.orderCodeEnabled = Boolean(orderCodeEnabled);
 
             const res = await fetch(`${API_URL}/api/cafe/settings`, {
                 method: 'PATCH',
@@ -121,7 +200,7 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
     );
 
     return (
-        <CafeContext.Provider value={{ cafe, loading, isAuthenticated, updateCafeName, updateCafeProfile, refreshCafe }}>
+        <CafeContext.Provider value={{ cafe, loading, isAuthenticated, streamConnected, subscribeOrderEvents, updateCafeName, updateCafeProfile, refreshCafe }}>
             {children}
         </CafeContext.Provider>
     );

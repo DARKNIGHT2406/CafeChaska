@@ -27,3 +27,22 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #printable-bill-sheet,
+  #printable-bill-sheet * {
+    visibility: visible !important;
+  }
+  #printable-bill-sheet {
+    position: fixed !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-width: 80mm !important;
+    margin: 0 auto !important;
+    background: #ffffff !important;
+    padding: 12px !important;
+  }
+}

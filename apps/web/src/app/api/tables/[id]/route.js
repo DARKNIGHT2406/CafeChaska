@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import QRCode from 'qrcode';
 import { ensureSchema, getSql, mapTable } from '@/lib/db';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -18,13 +18,33 @@ function isLocalHost(host) {
     );
 }
 
+function isAllowedQrHost(host) {
+    const clean = String(host || '').trim().toLowerCase();
+    if (!clean) return false;
+    if (isLocalHost(clean)) return true;
+    const hostname = clean.split(':')[0];
+    if (hostname.endsWith('.vercel.app')) return true;
+    if (process.env.FRONTEND_URL) {
+        try {
+            return new URL(process.env.FRONTEND_URL).host.toLowerCase() === clean;
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
+
 function resolveFrontendUrl(request) {
     if (process.env.FRONTEND_URL) {
-        return process.env.FRONTEND_URL.replace(/\/$/, '');
+        try {
+            return new URL(process.env.FRONTEND_URL).origin;
+        } catch {
+            return process.env.FRONTEND_URL.replace(/\/$/, '');
+        }
     }
     const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
-    const proto = request.headers.get('x-forwarded-proto') || (isLocalHost(host) ? 'http' : 'https');
-    if (host) {
+    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || (isLocalHost(host) ? 'http' : 'https');
+    if (host && isAllowedQrHost(host)) {
         return `${proto}://${host}`;
     }
     return 'https://cafe-chaska-nine.vercel.app';
@@ -54,6 +74,9 @@ export async function GET(request, context) {
 // POST /api/tables/:cafeId (Protected)
 export async function POST(request, context) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const { id: cafeId } = await context.params;
         const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
@@ -97,6 +120,9 @@ export async function POST(request, context) {
 // DELETE /api/tables/:id (Protected)
 export async function DELETE(request, context) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
 

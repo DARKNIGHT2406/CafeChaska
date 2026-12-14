@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Image from 'next/image';
 
 export default function CafeBrandLogo({
     logoUrl,
@@ -17,9 +18,12 @@ export default function CafeBrandLogo({
 
     if (showImage) {
         return (
-            <img
+            <Image
                 src={logoUrl}
                 alt={`${displayName} logo`}
+                width={80}
+                height={80}
+                unoptimized
                 onError={() => setFailedSrc(logoUrl)}
                 className={`${sizeClass} ${shapeClass} object-cover border border-wood/15 bg-white shrink-0 ${className}`}
             />

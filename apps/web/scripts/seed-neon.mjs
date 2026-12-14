@@ -119,8 +119,11 @@ async function run() {
     for (let i = 1; i <= 50; i++) {
         const idStr = String(i).padStart(3, '0');
         const slug = `CAFE${idStr}`;
-        const rawPassword = crypto.randomBytes(9).toString('base64url');
-        const hashed = await bcrypt.hash(rawPassword, 10);
+        let rawPassword;
+        do {
+            rawPassword = crypto.randomBytes(12).toString('base64url');
+        } while (rawPassword.toLowerCase().includes(slug.toLowerCase()));
+        const hashed = await bcrypt.hash(rawPassword, 12);
         generatedCredentials.push({ slug, password: rawPassword });
         cafeRows.push({
             id: crypto.randomUUID(),

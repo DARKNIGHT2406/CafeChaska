@@ -1,0 +1,142 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { neon } from '@neondatabase/serverless';
+import { confirmDatabaseWrite, parseTargetDatabaseInfo } from './dbSafetyPrompt.mjs';
+
+function loadEnvLocal() {
+    const envPath = path.join(process.cwd(), '.env.local');
+    if (!fs.existsSync(envPath)) return;
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eq = trimmed.indexOf('=');
+        if (eq === -1) continue;
+        const key = trimmed.slice(0, eq).trim();
+        let val = trimmed.slice(eq + 1).trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+            val = val.slice(1, -1);
+        }
+        if (!process.env[key]) {
+            process.env[key] = val;
+        }
+    }
+}
+
+export function splitSqlStatements(sqlText) {
+    const statements = [];
+    let current = '';
+    let inDollarBlock = false;
+    const lines = String(sqlText || '').split(/\r?\n/);
+
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('--')) continue;
+
+        const dollarMatches = line.match(/\$\$/g);
+        if (dollarMatches && dollarMatches.length % 2 === 1) {
+            inDollarBlock = !inDollarBlock;
+        }
+
+        current += (current ? '\n' : '') + line;
+
+        if (!inDollarBlock && trimmed.endsWith(';')) {
+            statements.push(current.trim().replace(/;$/, ''));
+            current = '';
+        }
+    }
+
+    if (current.trim()) {
+        statements.push(current.trim().replace(/;$/, ''));
+    }
+
+    return statements;
+}
+
+export function selectPendingMigrations(files, appliedIds, { includeFks = false } = {}) {
+    const appliedSet = new Set(appliedIds || []);
+    return files
+        .filter((f) => f.endsWith('.sql'))
+        .sort()
+        .filter((f) => !appliedSet.has(f))
+        .filter((f) => includeFks || !f.includes('foreign_keys'));
+}
+
+async function runCli() {
+    loadEnvLocal();
+
+    const dryRun = process.argv.includes('--dry-run');
+    const includeFks = process.argv.includes('--include-fks');
+    const migrationsDir = path.join(process.cwd(), 'migrations');
+
+    if (!fs.existsSync(migrationsDir)) {
+        console.error('Migrations directory not found:', migrationsDir);
+        process.exit(1);
+    }
+
+    const allFiles = fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
+
+    if (dryRun) {
+        const dryUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+        if (dryUrl) {
+            const { host, database } = parseTargetDatabaseInfo(dryUrl);
+            console.log(`[DRY RUN] Target database host: ${host} (database: ${database})`);
+        }
+        const pending = selectPendingMigrations(allFiles, [], { includeFks });
+        console.log('[DRY RUN] Migrations selected:', pending);
+        if (!includeFks && allFiles.some((f) => f.includes('foreign_keys'))) {
+            console.log('[DRY RUN] Foreign-key migration skipped (run npm run report-orphans first, then pass --include-fks).');
+        }
+        return;
+    }
+
+    const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+    if (!dbUrl) {
+        console.error('DATABASE_URL or POSTGRES_URL is missing');
+        process.exit(1);
+    }
+
+    await confirmDatabaseWrite({
+        dbUrl,
+        actionLabel: includeFks ? 'schema + foreign-key migration' : 'schema migration',
+    });
+
+    const sql = neon(dbUrl);
+    await sql`
+        CREATE TABLE IF NOT EXISTS _migrations (
+            id TEXT PRIMARY KEY,
+            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    `;
+
+    const appliedRows = await sql`SELECT id FROM _migrations`;
+    const appliedIds = appliedRows.map((r) => r.id);
+    const pending = selectPendingMigrations(allFiles, appliedIds, { includeFks });
+
+    if (pending.length === 0) {
+        console.log('All eligible migrations are already applied.');
+        if (!includeFks && allFiles.some((f) => !appliedIds.includes(f) && f.includes('foreign_keys'))) {
+            console.log('Note: 002_foreign_keys.sql is pending. Run `npm run report-orphans` first, then run `npm run migrate -- --include-fks`.');
+        }
+        return;
+    }
+
+    for (const filename of pending) {
+        const fullPath = path.join(migrationsDir, filename);
+        const content = fs.readFileSync(fullPath, 'utf8');
+        const statements = splitSqlStatements(content);
+        console.log(`Applying ${filename} (${statements.length} statements)...`);
+        for (const stmt of statements) {
+            await sql.query(stmt);
+        }
+        await sql`INSERT INTO _migrations (id) VALUES (${filename}) ON CONFLICT (id) DO NOTHING`;
+        console.log(`Applied ${filename}.`);
+    }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))) {
+    runCli().catch((err) => {
+        console.error('Migration failed:', err?.message || err);
+        process.exit(1);
+    });
+}

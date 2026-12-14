@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
 import { recordPaymentAudit, verifyOrderToken } from '@/lib/paymentAudit';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
-import { isValidUtr, normalizeUtr } from '@/lib/upi';
+import { isValidUtr, LATE_UTR_GRACE_MINUTES, normalizeUtr } from '@/lib/upi';
 
 export const runtime = 'nodejs';
 
@@ -50,7 +50,17 @@ export async function POST(request, context) {
         }
 
         await expireStaleUpiOrders(sql, orderRow.cafe_id);
-        const freshRows = await sql`SELECT * FROM orders WHERE id = ${orderId} LIMIT 1`;
+        const freshRows = await sql`
+            SELECT
+                *,
+                (
+                    expires_at IS NULL
+                    OR expires_at + (${LATE_UTR_GRACE_MINUTES} * INTERVAL '1 minute') < NOW()
+                ) AS late_window_closed
+            FROM orders
+            WHERE id = ${orderId}
+            LIMIT 1
+        `;
         if (freshRows.length > 0) orderRow = freshRows[0];
 
         if (orderRow.payment_method !== 'upi') {
@@ -75,6 +85,14 @@ export async function POST(request, context) {
         const wasExpired = orderRow.payment_status === 'expired';
         if (orderRow.status === 'cancelled' && !wasExpired) {
             return NextResponse.json({ message: 'This order has been cancelled. Please place a new order.' }, { status: 409 });
+        }
+        if (wasExpired && orderRow.late_window_closed) {
+            return NextResponse.json(
+                {
+                    message: `Late UTR submissions are only accepted within ${LATE_UTR_GRACE_MINUTES} minutes after expiry. If money was deducted, please contact cafe staff directly.`,
+                },
+                { status: 410 }
+            );
         }
 
         const utr = normalizeUtr(body.utr);
@@ -116,13 +134,22 @@ export async function POST(request, context) {
             WHERE id = ${orderId}
               AND cafe_id = ${orderRow.cafe_id}
               AND payment_method = 'upi'
-              AND payment_status IN ('pending', 'expired')
-              AND (status <> 'cancelled' OR payment_status = 'expired')
+              AND (
+                  (payment_status = 'pending' AND status <> 'cancelled')
+                  OR (
+                      payment_status = 'expired'
+                      AND expires_at IS NOT NULL
+                      AND expires_at + (${LATE_UTR_GRACE_MINUTES} * INTERVAL '1 minute') >= NOW()
+                  )
+              )
             RETURNING *
         `;
 
         if (updatedRows.length === 0) {
-            return NextResponse.json({ message: 'Unable to record UTR for this order state' }, { status: 409 });
+            return NextResponse.json(
+                { message: 'Late UTR submission window has closed or order state changed. Please contact cafe staff.' },
+                { status: wasExpired ? 410 : 409 }
+            );
         }
 
         await recordPaymentAudit(sql, {

@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
+import { del } from '@vercel/blob';
 import { handleUpload } from '@vercel/blob/client';
-import { enforceRateLimit } from '@/lib/rateLimit';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { ensureSchema, getSql } from '@/lib/db';
+import { enforcePersistentRateLimit } from '@/lib/rateLimit';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { verifyUploadedBlobMagicBytes } from '@/lib/uploadMagicBytes';
 
 export const runtime = 'nodejs';
 
@@ -34,11 +37,16 @@ export async function POST(request) {
         }
 
         if (body.type !== 'blob.upload-completed') {
+            const originErr = verifySameOrigin(request);
+            if (originErr) return originErr;
+
             const auth = await requireCafeAdmin(request);
             if (auth.errorResponse) return auth.errorResponse;
             adminAuth = auth;
 
-            const limited = enforceRateLimit(request, {
+            await ensureSchema();
+            const sql = getSql();
+            const limited = await enforcePersistentRateLimit(sql, request, {
                 keyPrefix: 'upload',
                 identifier: auth.cafe.slug,
                 maxRequests: 30,
@@ -114,6 +122,9 @@ export async function POST(request) {
                         kind,
                     }),
                 };
+            },
+            onUploadCompleted: async ({ blob }) => {
+                await verifyUploadedBlobMagicBytes(blob, del);
             },
         });
 

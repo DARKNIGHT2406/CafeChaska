@@ -1,7 +1,24 @@
 import crypto from 'crypto';
+import { getJwtSecret } from '@/lib/serverAuth';
 
-export function generateOrderToken() {
+export function generateOrderToken(orderId) {
+    if (orderId) {
+        return crypto
+            .createHmac('sha256', `${getJwtSecret()}:order-token`)
+            .update(String(orderId), 'utf8')
+            .digest('base64url');
+    }
     return crypto.randomBytes(24).toString('base64url');
+}
+
+export function deriveVerifiedOrderTokenForRetry(orderId, expectedHash) {
+    if (!orderId || !expectedHash) return '';
+    try {
+        const candidate = generateOrderToken(orderId);
+        return verifyOrderToken(candidate, expectedHash) ? candidate : '';
+    } catch {
+        return '';
+    }
 }
 
 export function hashOrderToken(token) {

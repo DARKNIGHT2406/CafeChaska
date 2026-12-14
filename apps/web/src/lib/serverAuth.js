@@ -98,6 +98,9 @@ export function verifySameOrigin(request) {
     }
 
     const refererHeader = request.headers.get('referer');
+    if (!originHeader && !refererHeader) {
+        return NextResponse.json({ message: 'Forbidden: Origin or Referer header is required' }, { status: 403 });
+    }
     if (!originHeader && refererHeader && expectedOrigin) {
         try {
             if (new URL(refererHeader).origin !== expectedOrigin) {

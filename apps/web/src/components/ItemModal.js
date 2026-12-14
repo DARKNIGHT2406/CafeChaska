@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Image from 'next/image';
 import { upload } from '@vercel/blob/client';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -234,7 +235,7 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
                             <label className="block text-sm font-medium text-dark/70 mb-2">Cover Image</label>
                             <div className="flex items-center gap-4">
                                 {formData.imageUrl && (
-                                    <img src={formData.imageUrl} alt="Cover" className="w-20 h-20 rounded-lg object-cover border border-wood/10" />
+                                    <Image src={formData.imageUrl} alt="Cover" width={80} height={80} unoptimized className="w-20 h-20 rounded-lg object-cover border border-wood/10" />
                                 )}
                                 <label className="cursor-pointer bg-cream border border-wood/30 text-wood px-4 py-2 rounded-lg hover:bg-wood hover:text-cream transition-colors text-sm">
                                     {uploading ? 'Processing...' : 'Change Cover'}
@@ -249,7 +250,7 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
                             <div className="flex flex-wrap gap-3 mb-2">
                                 {formData.images.map((url, idx) => (
                                     <div key={idx} className="relative w-20 h-20 group">
-                                        <img src={url} alt={`${formData.name || 'Menu item'} gallery ${idx + 1}`} className="w-full h-full rounded-lg object-cover border border-wood/10" />
+                                        <Image src={url} alt={`${formData.name || 'Menu item'} gallery ${idx + 1}`} fill sizes="80px" unoptimized className="w-full h-full rounded-lg object-cover border border-wood/10" />
                                         <button
                                             type="button"
                                             aria-label={`Remove gallery image ${idx + 1}`}

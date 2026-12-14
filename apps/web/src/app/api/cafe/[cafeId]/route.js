@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
 
 export const runtime = 'nodejs';
@@ -23,6 +23,9 @@ export async function GET(request, context) {
 
 export async function PATCH(request, context) {
     try {
+        const originErr = verifySameOrigin(request);
+        if (originErr) return originErr;
+
         const { cafeId } = await context.params;
         const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;

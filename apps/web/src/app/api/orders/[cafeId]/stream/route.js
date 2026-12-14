@@ -1,5 +1,10 @@
 import { ensureSchema, getSql, mapOrder } from '@/lib/db';
 import { requireCafeAdmin } from '@/lib/serverAuth';
+import {
+    selectUnemittedEvents,
+    SSE_OVERLAP_LOOKBACK_SECONDS,
+    SSE_POLL_INTERVAL_MS,
+} from '@/lib/sseCursor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,7 +38,10 @@ export async function GET(request, context) {
         async start(controller) {
             let closed = false;
             let cursorTs = parsedInitial?.ts || null;
-            let cursorId = parsedInitial?.id || '';
+            const emittedVersions = new Map();
+            if (parsedInitial?.id && parsedInitial?.ts) {
+                emittedVersions.set(parsedInitial.id, parsedInitial.ts);
+            }
 
             const send = (chunk) => {
                 if (closed) return;
@@ -64,34 +72,29 @@ export async function GET(request, context) {
                 }
             }
 
-            send(`id: ${cursorTs}|${cursorId}\nevent: connected\ndata: ${JSON.stringify({ cafeId, cursor: `${cursorTs}|${cursorId}` })}\n\n`);
+            send(`id: ${cursorTs}|${parsedInitial?.id || ''}\nevent: connected\ndata: ${JSON.stringify({ cafeId, cursor: `${cursorTs}|${parsedInitial?.id || ''}` })}\n\n`);
 
             const startedAt = Date.now();
             while (!closed && Date.now() - startedAt < 45000) {
-                await new Promise((resolve) => setTimeout(resolve, 2000));
+                await new Promise((resolve) => setTimeout(resolve, SSE_POLL_INTERVAL_MS));
                 if (closed) break;
 
                 try {
+                    // 5-second lookback ensures same-timestamp ties & late-committed transactions are never skipped
                     const changed = await sql`
                         SELECT *,
                                updated_at::text AS updated_at_raw,
                                (EXTRACT(EPOCH FROM (updated_at - created_at)) * 1000) AS update_delta_ms
                         FROM orders
                         WHERE cafe_id = ${cafeId}
-                          AND (updated_at, id) > (${cursorTs}::timestamptz, ${cursorId})
+                          AND updated_at >= (${cursorTs}::timestamptz - (${SSE_OVERLAP_LOOKBACK_SECONDS} * INTERVAL '1 second'))
                         ORDER BY updated_at ASC, id ASC
                     `;
-                    if (changed.length > 0) {
-                        for (const row of changed) {
-                            const order = mapOrder(row);
-                            const deltaMs = Math.abs(Number(row.update_delta_ms) || 0);
-                            const eventName = deltaMs < 1500 ? 'new-order' : 'order-updated';
-                            const eventId = `${row.updated_at_raw}|${row.id}`;
-
-                            send(`id: ${eventId}\nevent: ${eventName}\ndata: ${JSON.stringify(order)}\n\n`);
-
-                            cursorTs = row.updated_at_raw;
-                            cursorId = row.id;
+                    const events = selectUnemittedEvents(changed, emittedVersions, mapOrder);
+                    if (events.length > 0) {
+                        for (const evt of events) {
+                            send(`id: ${evt.id}\nevent: ${evt.eventName}\ndata: ${JSON.stringify(evt.order)}\n\n`);
+                            cursorTs = evt.version;
                         }
                     } else {
                         send(': ping\n\n');

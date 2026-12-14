@@ -31,7 +31,6 @@ export default function LoginPage() {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'ngrok-skip-browser-warning': 'true'
                 },
                 credentials: 'include',
                 body: JSON.stringify({ cafeId: e.target.email.value, password: e.target.password.value }),

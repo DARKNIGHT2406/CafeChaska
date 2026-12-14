@@ -1,8 +1,21 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { ensureSchema, getSql, mapOrder } from '@/lib/db';
-import { generateOrderToken, hashOrderToken, recordPaymentAudit } from '@/lib/paymentAudit';
-import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import { calculateInclusiveGstBreakdown } from '@/lib/gst';
+import { verifyDailyOrderCode } from '@/lib/orderCode';
+import {
+    deriveVerifiedOrderTokenForRetry,
+    generateOrderToken,
+    hashOrderToken,
+    recordPaymentAudit,
+} from '@/lib/paymentAudit';
+import {
+    checkPersistentRateLimit,
+    clearPersistentRateLimit,
+    enforcePersistentRateLimit,
+    getClientIp,
+    incrementPersistentRateLimit,
+} from '@/lib/rateLimit';
 import { buildUpiPaymentPayload, makeOrderPaymentReference } from '@/lib/upi';
 
 export const runtime = 'nodejs';
@@ -10,33 +23,31 @@ export const runtime = 'nodejs';
 const MAX_ORDER_ITEMS = 50;
 const MAX_ITEM_QUANTITY = 99;
 const UPI_ORDER_EXPIRY_MINUTES = 20;
-const IDEMPOTENCY_TTL_MS = 5 * 60_000;
-const idempotencyCache = new Map();
 
 function roundCurrency(value) {
     return Math.round((Number(value) || 0) * 100) / 100;
 }
 
-function getCachedIdempotentOrder(cacheKey) {
-    if (!cacheKey) return null;
-    const entry = idempotencyCache.get(cacheKey);
-    if (!entry) return null;
-    if (entry.expiresAt <= Date.now()) {
-        idempotencyCache.delete(cacheKey);
-        return null;
+async function buildOrderResponseForExisting(row, cafeInfo) {
+    const order = mapOrder(row);
+    const paymentToken = deriveVerifiedOrderTokenForRetry(order.id, row.payment_token_hash);
+    let upiPayload = null;
+    if (order.paymentMethod === 'upi' && order.paymentStatus === 'pending' && order.status !== 'cancelled' && cafeInfo?.upi_id) {
+        upiPayload = await buildUpiPaymentPayload({
+            upiId: cafeInfo.upi_id,
+            payeeName: cafeInfo.upi_payee_name || cafeInfo.name,
+            cafeName: cafeInfo.name,
+            amount: order.totalAmount,
+            reference: order.paymentReference || makeOrderPaymentReference(order.id),
+            expiresAt: order.expiresAt,
+        });
     }
-    return entry.payload;
-}
-
-function cacheIdempotentOrder(cacheKey, payload) {
-    if (!cacheKey || !payload) return;
-    if (idempotencyCache.size >= 1000) {
-        const now = Date.now();
-        for (const [k, v] of idempotencyCache.entries()) {
-            if (v.expiresAt <= now) idempotencyCache.delete(k);
-        }
-    }
-    idempotencyCache.set(cacheKey, { payload, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
+    return {
+        ...order,
+        ...(paymentToken ? { paymentToken } : {}),
+        ...(upiPayload ? { upi: upiPayload } : {}),
+        deduplicated: true,
+    };
 }
 
 // POST /api/orders (Public QR customer ordering)
@@ -49,6 +60,7 @@ export async function POST(request) {
             customerName,
             notes,
             idempotencyKey,
+            orderCode,
             paymentMethod: rawPaymentMethod,
         } = await request.json().catch(() => ({}));
 
@@ -64,11 +76,6 @@ export async function POST(request) {
         const cleanIdempotencyKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
             ? idempotencyKey.trim().slice(0, 80)
             : '';
-        const cacheKey = cleanIdempotencyKey ? `${cafeId}:${tableId}:${paymentMethod}:${cleanIdempotencyKey}` : '';
-        const cachedPayload = getCachedIdempotentOrder(cacheKey);
-        if (cachedPayload) {
-            return NextResponse.json(cachedPayload, { status: 201 });
-        }
 
         if (items.length > MAX_ORDER_ITEMS) {
             return NextResponse.json({ message: `Order cannot exceed ${MAX_ORDER_ITEMS} line items` }, { status: 400 });
@@ -100,7 +107,11 @@ export async function POST(request) {
                 LIMIT 1
             `,
             sql`
-                SELECT slug, name, upi_id, upi_payee_name
+                SELECT slug, name, upi_id, upi_payee_name,
+                       COALESCE(order_code_enabled, false) AS order_code_enabled,
+                       COALESCE(gst_enabled, false) AS gst_enabled,
+                       COALESCE(gstin, '') AS gstin,
+                       COALESCE(gst_rate, 5) AS gst_rate
                 FROM cafes
                 WHERE slug = ${cafeId}
                 LIMIT 1
@@ -112,8 +123,59 @@ export async function POST(request) {
         }
 
         const cafeInfo = cafeRows[0];
+
+        if (cleanIdempotencyKey) {
+            const existingOrderRows = await sql`
+                SELECT *
+                FROM orders
+                WHERE cafe_id = ${cafeId}
+                  AND table_id = ${tableId}
+                  AND idempotency_key = ${cleanIdempotencyKey}
+                LIMIT 1
+            `;
+            if (existingOrderRows.length > 0) {
+                const dedupPayload = await buildOrderResponseForExisting(existingOrderRows[0], cafeInfo);
+                return NextResponse.json(dedupPayload, { status: 200 });
+            }
+        }
+
         if (paymentMethod === 'upi' && !cafeInfo.upi_id) {
             return NextResponse.json({ message: 'Online UPI payment is not available for this cafe' }, { status: 400 });
+        }
+
+        if (paymentMethod === 'counter' && cafeInfo.order_code_enabled) {
+            const codeTableOpts = {
+                keyPrefix: 'order-code-fail-table',
+                identifier: `${cafeId}:${tableId}`,
+                includeIp: true,
+                maxRequests: 8,
+                windowMs: 15 * 60_000,
+            };
+            const codeIpOpts = {
+                keyPrefix: 'order-code-fail-ip',
+                identifier: cafeId,
+                includeIp: true,
+                maxRequests: 20,
+                windowMs: 15 * 60_000,
+            };
+
+            const codeLimited =
+                (await checkPersistentRateLimit(sql, request, codeTableOpts)) ||
+                (await checkPersistentRateLimit(sql, request, codeIpOpts));
+            if (codeLimited) return codeLimited;
+
+            if (!verifyDailyOrderCode(cafeId, orderCode)) {
+                await Promise.all([
+                    incrementPersistentRateLimit(sql, request, codeTableOpts),
+                    incrementPersistentRateLimit(sql, request, codeIpOpts),
+                ]);
+                return NextResponse.json(
+                    { message: "Invalid or missing today's 4-digit cafe order code.", codeRequired: true },
+                    { status: 400 }
+                );
+            }
+
+            await clearPersistentRateLimit(sql, request, codeTableOpts);
         }
 
         const requestedIds = [];
@@ -129,20 +191,37 @@ export async function POST(request) {
         }
 
         const dbItems = await sql`
-            SELECT id, name, price
+            SELECT id, name, price, COALESCE(is_available, true) AS is_available
             FROM menu_items
             WHERE cafe_id = ${cafeId} AND id = ANY(${requestedIds}::text[])
         `;
         const dbItemMap = new Map(dbItems.map((row) => [row.id, row]));
+
+        const unavailableItems = [];
+        for (const item of items) {
+            const dbItem = dbItemMap.get(item.itemId);
+            if (!dbItem) {
+                return NextResponse.json({ message: 'One or more menu items were not found for this cafe' }, { status: 400 });
+            }
+            if (dbItem.is_available === false && !unavailableItems.some((u) => u.id === dbItem.id)) {
+                unavailableItems.push({ id: dbItem.id, name: dbItem.name });
+            }
+        }
+        if (unavailableItems.length > 0) {
+            return NextResponse.json(
+                {
+                    message: `Sorry, these items are sold out: ${unavailableItems.map((u) => u.name).join(', ')}`,
+                    unavailableItemIds: unavailableItems.map((u) => u.id),
+                },
+                { status: 400 }
+            );
+        }
 
         const sanitizedItems = [];
         let computedTotal = 0;
 
         for (const item of items) {
             const dbItem = dbItemMap.get(item.itemId);
-            if (!dbItem) {
-                return NextResponse.json({ message: 'One or more menu items were not found for this cafe' }, { status: 400 });
-            }
             const quantity = Number(item.quantity);
             const authoritativePrice = roundCurrency(dbItem.price);
             computedTotal = roundCurrency(computedTotal + authoritativePrice * quantity);
@@ -158,7 +237,14 @@ export async function POST(request) {
 
         const id = crypto.randomUUID();
         const tableNumber = tableRows[0].table_number;
-        const paymentToken = generateOrderToken();
+        const gstBreakdown = calculateInclusiveGstBreakdown({
+            totalAmount: computedTotal,
+            gstEnabled: Boolean(cafeInfo.gst_enabled),
+            gstin: cafeInfo.gstin,
+            gstRate: cafeInfo.gst_rate,
+        });
+        const gstBreakdownJson = gstBreakdown ? JSON.stringify(gstBreakdown) : null;
+        const paymentToken = generateOrderToken(id);
         const paymentTokenHash = hashOrderToken(paymentToken);
         const paymentReference = makeOrderPaymentReference(id);
         const expiresAt = paymentMethod === 'upi'
@@ -173,11 +259,13 @@ export async function POST(request) {
                 table_number,
                 items,
                 total_amount,
+                gst_breakdown,
                 payment_status,
                 payment_method,
                 payment_utr,
                 payment_reference,
                 payment_token_hash,
+                idempotency_key,
                 expires_at,
                 status,
                 notes,
@@ -190,18 +278,36 @@ export async function POST(request) {
                 ${tableNumber},
                 ${JSON.stringify(sanitizedItems)}::jsonb,
                 ${computedTotal},
+                ${gstBreakdownJson}::jsonb,
                 'pending',
                 ${paymentMethod},
                 NULL,
                 ${paymentReference},
                 ${paymentTokenHash},
+                ${cleanIdempotencyKey || null},
                 ${expiresAt},
                 'pending',
                 ${notes ? String(notes).trim().slice(0, 500) : ''},
                 ${customerName ? String(customerName).trim().slice(0, 80) : 'Guest'}
             )
+            ON CONFLICT (cafe_id, table_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
             RETURNING *
         `;
+
+        if (rows.length === 0 && cleanIdempotencyKey) {
+            const raceRows = await sql`
+                SELECT *
+                FROM orders
+                WHERE cafe_id = ${cafeId}
+                  AND table_id = ${tableId}
+                  AND idempotency_key = ${cleanIdempotencyKey}
+                LIMIT 1
+            `;
+            if (raceRows.length > 0) {
+                const dedupPayload = await buildOrderResponseForExisting(raceRows[0], cafeInfo);
+                return NextResponse.json(dedupPayload, { status: 200 });
+            }
+        }
 
         const order = mapOrder(rows[0]);
         let upiPayload = null;
@@ -230,7 +336,6 @@ export async function POST(request) {
             paymentToken,
             ...(upiPayload ? { upi: upiPayload } : {}),
         };
-        cacheIdempotentOrder(cacheKey, responsePayload);
         return NextResponse.json(responsePayload, { status: 201 });
     } catch (err) {
         console.error('Order Error:', err);

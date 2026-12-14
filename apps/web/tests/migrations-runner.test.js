@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { ensureSchema, getSql } from '@/lib/db.js';
 import { selectPendingMigrations, splitSqlStatements } from '../scripts/migrate.mjs';
+import { confirmDatabaseWrite, parseTargetDatabaseInfo } from '../scripts/dbSafetyPrompt.mjs';
 
 describe('3.2 Migrations, FK gating & zero runtime DDL', () => {
     it('ensureSchema executes zero runtime DDL queries and getSql caches singleton per DATABASE_URL', async () => {
@@ -29,5 +30,51 @@ describe('3.2 Migrations, FK gating & zero runtime DDL', () => {
         expect(statements.length).toBeGreaterThanOrEqual(6);
         expect(statements.some((s) => s.includes('fk_orders_table') && s.includes('ON DELETE SET NULL'))).toBe(true);
         expect(statements.every((s) => !s.includes('ON DELETE CASCADE'))).toBe(true);
+    });
+
+    it('extracts target DB host safely without secrets and requires explicit write confirmation', async () => {
+        const info = parseTargetDatabaseInfo('postgresql://admin:SuperSecretPass@ep-dev-branch.us-east-2.aws.neon.tech/neondb?sslmode=require');
+        expect(info).toEqual({
+            host: 'ep-dev-branch.us-east-2.aws.neon.tech',
+            database: 'neondb',
+        });
+        expect(JSON.stringify(info)).not.toContain('SuperSecretPass');
+
+        await expect(
+            confirmDatabaseWrite({
+                dbUrl: 'postgresql://u:p@ep-dev.neon.tech/db',
+                actionLabel: 'schema migration',
+                argv: ['node', 'migrate.mjs'],
+                isInteractive: false,
+            })
+        ).rejects.toThrow(/confirmation required/i);
+
+        await expect(
+            confirmDatabaseWrite({
+                dbUrl: 'postgresql://u:p@ep-dev.neon.tech/db',
+                actionLabel: 'schema migration',
+                argv: ['node', 'migrate.mjs', '--confirm-host=wrong.host'],
+                isInteractive: false,
+            })
+        ).rejects.toThrow(/does not match/i);
+
+        await expect(
+            confirmDatabaseWrite({
+                dbUrl: 'postgresql://u:p@ep-dev.neon.tech/db',
+                actionLabel: 'schema migration',
+                argv: ['node', 'migrate.mjs', '--confirm-host=ep-dev.neon.tech'],
+                isInteractive: false,
+            })
+        ).resolves.toMatchObject({ confirmed: true, host: 'ep-dev.neon.tech' });
+
+        await expect(
+            confirmDatabaseWrite({
+                dbUrl: 'postgresql://u:p@ep-dev.neon.tech/db',
+                actionLabel: 'password reset',
+                argv: ['node', 'reset-default-passwords.mjs'],
+                isInteractive: true,
+                askFn: async () => 'YES',
+            })
+        ).resolves.toMatchObject({ confirmed: true, host: 'ep-dev.neon.tech' });
     });
 });

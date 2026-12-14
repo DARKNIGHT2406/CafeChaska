@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
+import { confirmDatabaseWrite, parseTargetDatabaseInfo } from './dbSafetyPrompt.mjs';
 
 function loadEnvLocal() {
     const envPath = path.join(process.cwd(), '.env.local');
@@ -76,6 +77,11 @@ async function runCli() {
     const allFiles = fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
 
     if (dryRun) {
+        const dryUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+        if (dryUrl) {
+            const { host, database } = parseTargetDatabaseInfo(dryUrl);
+            console.log(`[DRY RUN] Target database host: ${host} (database: ${database})`);
+        }
         const pending = selectPendingMigrations(allFiles, [], { includeFks });
         console.log('[DRY RUN] Migrations selected:', pending);
         if (!includeFks && allFiles.some((f) => f.includes('foreign_keys'))) {
@@ -89,6 +95,11 @@ async function runCli() {
         console.error('DATABASE_URL or POSTGRES_URL is missing');
         process.exit(1);
     }
+
+    await confirmDatabaseWrite({
+        dbUrl,
+        actionLabel: includeFks ? 'schema + foreign-key migration' : 'schema migration',
+    });
 
     const sql = neon(dbUrl);
     await sql`

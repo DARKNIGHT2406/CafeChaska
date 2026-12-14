@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { neon } from '@neondatabase/serverless';
+import { confirmDatabaseWrite, parseTargetDatabaseInfo } from './dbSafetyPrompt.mjs';
 
 function loadEnvLocal() {
     const envPath = path.join(process.cwd(), '.env.local');
@@ -36,7 +37,14 @@ const dryRun = process.argv.includes('--dry-run');
 const sql = neon(dbUrl);
 
 async function main() {
-    if (!dryRun) {
+    if (dryRun) {
+        const { host, database } = parseTargetDatabaseInfo(dbUrl);
+        console.log(`[DRY RUN] Target database host: ${host} (database: ${database})`);
+    } else {
+        await confirmDatabaseWrite({
+            dbUrl,
+            actionLabel: 'default password reset',
+        });
         await sql`ALTER TABLE cafes ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1`;
     }
 

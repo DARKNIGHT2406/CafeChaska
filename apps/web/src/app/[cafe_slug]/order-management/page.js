@@ -539,7 +539,7 @@ export default function OrderManagementPage({ params }) {
                                                 <div className="flex items-start gap-2 text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2">
                                                     <ShieldAlert size={15} className="shrink-0 mt-0.5 text-amber-600" />
                                                     <span>
-                                                        Verify <strong>₹{order.totalAmount}</strong> directly in your bank or UPI merchant app before approving — do not rely on a customer screenshot.
+                                                        <strong>Self-reported UTR:</strong> verify <strong>₹{order.totalAmount}</strong> in your bank or UPI merchant app before approving — never trust customer screenshots alone.
                                                     </span>
                                                 </div>
                                             )}

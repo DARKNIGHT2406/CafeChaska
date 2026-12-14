@@ -142,4 +142,65 @@ describe('UTR claim states & public order token verification', () => {
         );
         expect(counterRes.status).toBe(400);
     });
+
+    it('allows late UTR within 30 minutes of expiry and returns 410 after 30 minutes', async () => {
+        // Order expired 15 minutes ago (within 30-min grace window)
+        dbState.orders.push({
+            id: 'ord-upi-late-ok',
+            cafe_id: 'CAFE001',
+            table_id: 'tbl-1',
+            table_number: 'T1',
+            items: [{ itemId: 'i1', name: 'Coffee', price: 100, quantity: 1 }],
+            total_amount: 100,
+            payment_status: 'expired',
+            payment_method: 'upi',
+            payment_utr: null,
+            payment_token_hash: hashOrderToken(validToken),
+            expires_at: new Date(dbState.nowMs - 15 * 60_000).toISOString(),
+            status: 'cancelled',
+            created_at: new Date(dbState.nowMs - 35 * 60_000).toISOString(),
+            updated_at: new Date(dbState.nowMs - 15 * 60_000).toISOString(),
+        });
+
+        // Order expired 31 minutes ago (past 30-min grace window)
+        dbState.orders.push({
+            id: 'ord-upi-too-late',
+            cafe_id: 'CAFE001',
+            table_id: 'tbl-1',
+            table_number: 'T1',
+            items: [{ itemId: 'i1', name: 'Coffee', price: 100, quantity: 1 }],
+            total_amount: 100,
+            payment_status: 'expired',
+            payment_method: 'upi',
+            payment_utr: null,
+            payment_token_hash: hashOrderToken(validToken),
+            expires_at: new Date(dbState.nowMs - 31 * 60_000).toISOString(),
+            status: 'cancelled',
+            created_at: new Date(dbState.nowMs - 51 * 60_000).toISOString(),
+            updated_at: new Date(dbState.nowMs - 31 * 60_000).toISOString(),
+        });
+
+        const withinGraceRes = await claimPayment(
+            new Request('http://localhost:3000/api/orders/public/ord-upi-late-ok/claim-payment', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-order-token': validToken },
+                body: JSON.stringify({ utr: '411111111111' }),
+            }),
+            { params: Promise.resolve({ orderId: 'ord-upi-late-ok' }) }
+        );
+        expect(withinGraceRes.status).toBe(200);
+        expect((await withinGraceRes.json()).order.paymentStatus).toBe('claimed');
+
+        const tooLateRes = await claimPayment(
+            new Request('http://localhost:3000/api/orders/public/ord-upi-too-late/claim-payment', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-order-token': validToken },
+                body: JSON.stringify({ utr: '422222222222' }),
+            }),
+            { params: Promise.resolve({ orderId: 'ord-upi-too-late' }) }
+        );
+        expect(tooLateRes.status).toBe(410);
+        const tooLateBody = await tooLateRes.json();
+        expect(tooLateBody.message.toLowerCase()).toContain('staff');
+    });
 });

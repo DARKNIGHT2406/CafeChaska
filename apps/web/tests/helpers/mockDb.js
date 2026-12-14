@@ -417,10 +417,17 @@ export function createMockSql(state) {
             return [{ ...row }];
         }
 
-        // Orders: select by id
-        if (q.startsWith('SELECT * FROM orders WHERE id =')) {
-            const found = state.orders.find((o) => o.id === values[0]);
-            return found ? [{ ...found }] : [];
+        // Orders: select by id (with optional late_window_closed computed column)
+        if (q.startsWith('SELECT *') && q.includes('FROM orders WHERE id =')) {
+            const orderId = values.find((v) => typeof v === 'string' && state.orders.some((o) => o.id === v)) || values[values.length - 1];
+            const found = state.orders.find((o) => o.id === orderId);
+            if (!found) return [];
+            const copy = { ...found };
+            if (q.includes('late_window_closed')) {
+                const graceMin = Number(values[0]) || 30;
+                copy.late_window_closed = !found.expires_at || (new Date(found.expires_at).getTime() + graceMin * 60_000 < state.nowMs);
+            }
+            return [copy];
         }
 
         // Orders: select by id + cafe_id
@@ -439,6 +446,7 @@ export function createMockSql(state) {
         // Orders: claim UTR update
         if (q.startsWith('UPDATE orders SET payment_utr =')) {
             const [utr, orderId, cafeId] = values;
+            const graceMin = values.length >= 4 ? Number(values[3]) || 30 : 30;
             const o = state.orders.find((row) =>
                 row.id === orderId &&
                 row.cafe_id === cafeId &&
@@ -447,9 +455,8 @@ export function createMockSql(state) {
                 (row.status !== 'cancelled' || row.payment_status === 'expired')
             );
             if (!o) return [];
-            // Enforce optional 30-min late UTR grace check if present in SQL
-            if (q.includes("INTERVAL '30 minutes'") && o.payment_status === 'expired' && o.expires_at) {
-                if (new Date(o.expires_at).getTime() + 30 * 60_000 < state.nowMs) {
+            if (o.payment_status === 'expired') {
+                if (!o.expires_at || new Date(o.expires_at).getTime() + graceMin * 60_000 < state.nowMs) {
                     return [];
                 }
             }

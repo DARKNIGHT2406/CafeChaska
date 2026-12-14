@@ -16,6 +16,7 @@ import {
 import CafeBrandLogo from '@/components/CafeBrandLogo';
 import MenuItemCard from '@/components/MenuItemCard';
 import { API_URL } from '@/config';
+import { LATE_UTR_GRACE_MINUTES, LATE_UTR_GRACE_MS } from '@/lib/upi';
 
 function makeSubmissionKey() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -409,12 +410,17 @@ export default function CustomerOrderPage({ params }) {
         const remainingSec = expiresAtMs ? Math.max(0, Math.floor((expiresAtMs - nowMs) / 1000)) : null;
         const timerMins = remainingSec !== null ? String(Math.floor(remainingSec / 60)).padStart(2, '0') : null;
         const timerSecs = remainingSec !== null ? String(remainingSec % 60).padStart(2, '0') : null;
+        const graceDeadlineMs = expiresAtMs ? expiresAtMs + LATE_UTR_GRACE_MS : null;
+        const graceRemainingSec = graceDeadlineMs ? Math.max(0, Math.floor((graceDeadlineMs - nowMs) / 1000)) : null;
+        const graceMins = graceRemainingSec !== null ? String(Math.floor(graceRemainingSec / 60)).padStart(2, '0') : null;
+        const graceSecs = graceRemainingSec !== null ? String(graceRemainingSec % 60).padStart(2, '0') : null;
         const isRejectedOrCancelled = pStatus === 'rejected' || (placedOrder.status === 'cancelled' && pStatus !== 'expired');
         const isExpired = isUpi && !isRejectedOrCancelled && (pStatus === 'expired' || (pStatus === 'pending' && remainingSec === 0));
+        const isLateWindowClosed = isExpired && (graceRemainingSec === null || graceRemainingSec === 0);
         const isPaid = pStatus === 'paid';
         const isClaimed = isUpi && pStatus === 'claimed' && !isRejectedOrCancelled;
         const isAwaitingPay = isUpi && pStatus === 'pending' && !isRejectedOrCancelled && !isExpired;
-        const allowUtrEntry = isAwaitingPay || isExpired;
+        const allowUtrEntry = isAwaitingPay || (isExpired && !isLateWindowClosed);
 
         return (
             <div className="flex flex-col items-center justify-center min-h-screen bg-cream px-4 py-8 text-center animate-in fade-in zoom-in duration-300">
@@ -470,7 +476,7 @@ export default function CustomerOrderPage({ params }) {
                                         </span>
                                     </div>
                                     <p className="text-[11px] text-amber-900/85 leading-snug">
-                                        Submit your 12-digit UTR before time runs out. If you paid just after expiry, you can still submit a late UTR for staff approval.
+                                        Submit your 12-digit UTR before time runs out (late UTR submissions stay open for {LATE_UTR_GRACE_MINUTES} minutes after expiry).
                                     </p>
                                 </div>
                             )}
@@ -533,15 +539,33 @@ export default function CustomerOrderPage({ params }) {
                             <div>
                                 <h1 className="text-2xl font-bold text-dark">Payment window expired</h1>
                                 <p className="text-xs text-dark/70 mt-1">
-                                    Time ran out before we received your UTR.
+                                    {isLateWindowClosed
+                                        ? `The ${LATE_UTR_GRACE_MINUTES}-minute late UTR window has also closed.`
+                                        : 'Time ran out before we received your UTR.'}
                                 </p>
                             </div>
-                            <div className="bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 text-left text-xs text-amber-900 space-y-1">
-                                <p className="font-bold">Already sent ₹{placedOrder.totalAmount}?</p>
-                                <p>
-                                    Submit your 12-digit UTR below so cafe staff can verify it and approve or reject your order. If you have not paid yet, start a new order instead.
-                                </p>
-                            </div>
+                            {isLateWindowClosed ? (
+                                <div className="bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5 text-left text-xs text-red-900 space-y-1">
+                                    <p className="font-bold">Already sent ₹{placedOrder.totalAmount}?</p>
+                                    <p>
+                                        Online UTR submission is closed now. Please contact cafe staff directly with your bank/UPI transaction reference, or start a new order if you have not paid.
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 text-left text-xs text-amber-900 space-y-1.5">
+                                    <div className="flex items-center justify-between font-bold">
+                                        <span>Already sent ₹{placedOrder.totalAmount}?</span>
+                                        {graceRemainingSec !== null && (
+                                            <span className="font-mono bg-white px-2 py-0.5 rounded border border-amber-300">
+                                                {graceMins}:{graceSecs}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p>
+                                        You can still submit a late 12-digit UTR within {LATE_UTR_GRACE_MINUTES} minutes of expiry so staff can verify it. If you have not paid yet, start a new order instead.
+                                    </p>
+                                </div>
+                            )}
                         </>
                     )}
 

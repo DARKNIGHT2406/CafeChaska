@@ -5,6 +5,8 @@ export const UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,64}$/;
 export const UTR_REGEX = /^\d{12}$/;
 export const MAX_UPI_ID_LENGTH = 120;
 export const MAX_PAYEE_NAME_LENGTH = 50;
+export const LATE_UTR_GRACE_MINUTES = 30;
+export const LATE_UTR_GRACE_MS = LATE_UTR_GRACE_MINUTES * 60_000;
 
 export function normalizeUpiId(raw) {
     if (typeof raw !== 'string') return '';

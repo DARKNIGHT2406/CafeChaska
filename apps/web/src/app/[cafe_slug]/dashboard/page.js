@@ -53,7 +53,7 @@ function formatTimeAgo(isoDate) {
 export default function Dashboard({ params }) {
     const { cafe_slug } = use(params);
     const router = useRouter();
-    const { cafe, isAuthenticated, loading: cafeLoading } = useCafe();
+    const { cafe, isAuthenticated, loading: cafeLoading, streamConnected, subscribeOrderEvents } = useCafe();
     const displayCafeName = cafe?.name || cafe_slug;
 
     const [range, setRange] = useState('today');
@@ -61,7 +61,6 @@ export default function Dashboard({ params }) {
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [streamConnected, setStreamConnected] = useState(false);
     const rangeRef = useRef(range);
 
     useEffect(() => {
@@ -134,35 +133,26 @@ export default function Dashboard({ params }) {
     useEffect(() => {
         if (cafeLoading || !isAuthenticated) return;
 
-        let eventSource = null;
-        try {
-            eventSource = new EventSource(`${API_URL}/api/orders/${cafe_slug}/stream`, {
-                withCredentials: true,
-            });
-            eventSource.addEventListener('connected', () => setStreamConnected(true));
-            eventSource.addEventListener('new-order', (event) => {
-                const payload = JSON.parse(event.data || '{}');
-                if (payload.cafeId === cafe_slug) {
-                    fetchDashboard();
-                }
-            });
-            eventSource.addEventListener('order-updated', (event) => {
-                const payload = JSON.parse(event.data || '{}');
-                if (payload.cafeId === cafe_slug) {
-                    fetchDashboard();
-                }
-            });
-            eventSource.onerror = () => setStreamConnected(false);
-        } catch {
-            // Leave streamConnected as false when EventSource fails
-        }
+        const unsubscribe = subscribeOrderEvents((_eventType, payload) => {
+            if (payload?.cafeId === cafe_slug) {
+                fetchDashboard();
+            }
+        });
 
-        const interval = setInterval(() => fetchDashboard(), 15000);
         return () => {
-            if (eventSource) eventSource.close();
-            clearInterval(interval);
+            unsubscribe();
         };
-    }, [cafe_slug, fetchDashboard, cafeLoading, isAuthenticated]);
+    }, [cafe_slug, fetchDashboard, cafeLoading, isAuthenticated, subscribeOrderEvents]);
+
+    // Poll only while SSE is disconnected and tab is visible
+    useEffect(() => {
+        if (cafeLoading || !isAuthenticated || streamConnected) return;
+        const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchDashboard();
+        }, 15000);
+        return () => clearInterval(interval);
+    }, [cafeLoading, isAuthenticated, streamConnected, fetchDashboard]);
 
     const kpis = data?.kpis || {
         totalRevenue: 0,

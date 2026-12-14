@@ -12,7 +12,7 @@ import { clearAuthToken, getAuthHeaders } from '@/lib/cafeAuth';
 export default function Sidebar({ cafeSlug }) {
     const pathname = usePathname();
     const router = useRouter();
-    const { cafe, isAuthenticated } = useCafe();
+    const { cafe, isAuthenticated, streamConnected, subscribeOrderEvents } = useCafe();
     const displayName = cafe?.name || cafeSlug;
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [pendingCount, setPendingCount] = useState(0);
@@ -65,29 +65,26 @@ export default function Sidebar({ cafeSlug }) {
         };
         window.addEventListener('orders:pending-count', handleCountSync);
 
-        let eventSource = null;
-        try {
-            eventSource = new EventSource(`${API_URL}/api/orders/${cafeSlug}/stream`, {
-                withCredentials: true,
-            });
-            eventSource.addEventListener('new-order', () => {
-                fetchPendingCount();
-            });
-            eventSource.addEventListener('order-updated', () => {
-                fetchPendingCount();
-            });
-        } catch {
-            // Polling fallback below covers browsers/proxies where EventSource is unavailable
-        }
+        const unsubscribe = subscribeOrderEvents(() => {
+            fetchPendingCount();
+        });
 
-        const interval = setInterval(fetchPendingCount, 15000);
         return () => {
             active = false;
             window.removeEventListener('orders:pending-count', handleCountSync);
-            if (eventSource) eventSource.close();
-            clearInterval(interval);
+            unsubscribe();
         };
-    }, [cafeSlug, isAuthorizedAdmin, fetchPendingCount]);
+    }, [cafeSlug, isAuthorizedAdmin, fetchPendingCount, subscribeOrderEvents]);
+
+    // Poll only while SSE is disconnected and tab is visible
+    useEffect(() => {
+        if (!isAuthorizedAdmin || streamConnected) return;
+        const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchPendingCount();
+        }, 15000);
+        return () => clearInterval(interval);
+    }, [isAuthorizedAdmin, streamConnected, fetchPendingCount]);
 
     const links = [
         { name: 'Dashboard', href: `/${cafeSlug}/dashboard`, icon: '📊' },

@@ -75,14 +75,13 @@ function playNewOrderChime() {
 export default function OrderManagementPage({ params }) {
     const { cafe_slug } = use(params);
     const router = useRouter();
-    const { cafe, isAuthenticated, loading: cafeLoading } = useCafe();
+    const { cafe, isAuthenticated, loading: cafeLoading, streamConnected, subscribeOrderEvents } = useCafe();
     const displayCafeName = cafe?.name || cafe_slug;
 
     const [orders, setOrders] = useState([]);
     const [activeTab, setActiveTab] = useState('counter_pending');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [streamConnected, setStreamConnected] = useState(false);
     const [soundEnabled, setSoundEnabled] = useState(true);
     const [newOrderBanner, setNewOrderBanner] = useState(null);
     const [updatingIds, setUpdatingIds] = useState({});
@@ -195,58 +194,49 @@ export default function OrderManagementPage({ params }) {
         };
         loadInitialOrders();
 
-        let eventSource = null;
-        try {
-            eventSource = new EventSource(`${API_URL}/api/orders/${cafe_slug}/stream`, {
-                withCredentials: true,
-            });
-
-            eventSource.addEventListener('connected', () => {
-                setStreamConnected(true);
-            });
-
-            eventSource.addEventListener('new-order', (event) => {
-                const incoming = JSON.parse(event.data);
-                if (!incoming || incoming.cafeId !== cafe_slug) return;
-
+        const unsubscribe = subscribeOrderEvents((eventType, payload) => {
+            if (!payload || payload.cafeId !== cafe_slug) return;
+            if (eventType === 'sync') {
+                fetchOrders();
+                return;
+            }
+            if (eventType === 'new-order') {
                 setOrders((prev) => {
-                    if (prev.some((o) => o.id === incoming.id)) return prev;
-                    return [incoming, ...prev];
+                    if (prev.some((o) => o.id === payload.id)) return prev;
+                    return [payload, ...prev];
                 });
-                if (isActionablePending(incoming) && !chimedOrderIdsRef.current.has(incoming.id)) {
-                    setNewOrderBanner(`New order from Table ${incoming.tableNumber || incoming.tableId?.slice(0, 4)}!`);
-                    triggerChimeOnce(incoming.id);
+                if (isActionablePending(payload) && !chimedOrderIdsRef.current.has(payload.id)) {
+                    setNewOrderBanner(`New order from Table ${payload.tableNumber || payload.tableId?.slice(0, 4)}!`);
+                    triggerChimeOnce(payload.id);
                 }
-            });
-
-            eventSource.addEventListener('order-updated', (event) => {
-                const updated = JSON.parse(event.data);
-                if (!updated || updated.cafeId !== cafe_slug) return;
-                setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+            } else if (eventType === 'order-updated') {
+                setOrders((prev) => prev.map((o) => (o.id === payload.id ? payload : o)));
                 if (
-                    updated.paymentMethod === 'upi' &&
-                    updated.paymentStatus === 'claimed' &&
-                    !chimedOrderIdsRef.current.has(updated.id)
+                    payload.paymentMethod === 'upi' &&
+                    payload.paymentStatus === 'claimed' &&
+                    !chimedOrderIdsRef.current.has(payload.id)
                 ) {
-                    setNewOrderBanner(`UPI payment claimed for Table ${updated.tableNumber || updated.tableId?.slice(0, 4)}!`);
-                    triggerChimeOnce(updated.id);
+                    setNewOrderBanner(`UPI payment claimed for Table ${payload.tableNumber || payload.tableId?.slice(0, 4)}!`);
+                    triggerChimeOnce(payload.id);
                 }
-            });
+            }
+        });
 
-            eventSource.onerror = () => {
-                setStreamConnected(false);
-            };
-        } catch {
-            // Keep streamConnected false when EventSource is unavailable
-        }
-
-        const fallbackPoll = setInterval(fetchOrders, 15000);
         return () => {
             active = false;
-            if (eventSource) eventSource.close();
-            clearInterval(fallbackPoll);
+            unsubscribe();
         };
-    }, [cafe_slug, fetchOrders, router, triggerChimeOnce, cafeLoading, isAuthenticated]);
+    }, [cafe_slug, fetchOrders, router, triggerChimeOnce, cafeLoading, isAuthenticated, subscribeOrderEvents]);
+
+    // Poll only when SSE is disconnected and tab is visible
+    useEffect(() => {
+        if (cafeLoading || !isAuthenticated || streamConnected) return;
+        const fallbackPoll = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchOrders();
+        }, 15000);
+        return () => clearInterval(fallbackPoll);
+    }, [cafeLoading, isAuthenticated, streamConnected, fetchOrders]);
 
     const updateOrder = async (orderId, payload) => {
         setUpdatingIds((prev) => ({ ...prev, [orderId]: true }));

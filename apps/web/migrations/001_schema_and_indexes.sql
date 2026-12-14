@@ -98,6 +98,7 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_token_hash TEXT DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS idempotency_key TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS gst_breakdown JSONB;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+ALTER TABLE orders ALTER COLUMN table_id DROP NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_orders_cafe_created ON orders (cafe_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_cafe_status ON orders (cafe_id, status);

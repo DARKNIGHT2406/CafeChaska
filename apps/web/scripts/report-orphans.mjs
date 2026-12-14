@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { neon } from '@neondatabase/serverless';
 
 function loadEnvLocal() {
@@ -22,16 +23,7 @@ function loadEnvLocal() {
     }
 }
 
-async function main() {
-    loadEnvLocal();
-    const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-    if (!dbUrl) {
-        console.error('DATABASE_URL or POSTGRES_URL is missing');
-        process.exit(1);
-    }
-
-    const sql = neon(dbUrl);
-
+export async function collectOrphanReport(sql) {
     const [
         orphanCategories,
         orphanMenuCafe,
@@ -93,10 +85,41 @@ async function main() {
         orders_with_deleted_table_id: orphanOrdersTable.length,
     };
 
+    return {
+        report,
+        totalOrphans: Object.values(report).reduce((sum, n) => sum + n, 0),
+        orphanCategories,
+        orphanMenuCafe,
+        orphanMenuCat,
+        orphanTables,
+        orphanOrdersCafe,
+        orphanOrdersTable,
+    };
+}
+
+async function main() {
+    loadEnvLocal();
+    const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+    if (!dbUrl) {
+        console.error('DATABASE_URL or POSTGRES_URL is missing');
+        process.exit(1);
+    }
+
+    const sql = neon(dbUrl);
+    const {
+        report,
+        totalOrphans,
+        orphanCategories,
+        orphanMenuCafe,
+        orphanMenuCat,
+        orphanTables,
+        orphanOrdersCafe,
+        orphanOrdersTable,
+    } = await collectOrphanReport(sql);
+
     console.log('=== CafeChaska Read-Only Orphan Report ===');
     console.table(report);
 
-    const totalOrphans = Object.values(report).reduce((sum, n) => sum + n, 0);
     if (totalOrphans === 0) {
         console.log('Clean: 0 orphan rows detected. Safe to run `npm run migrate -- --include-fks`.');
         return;
@@ -113,7 +136,10 @@ async function main() {
     process.exitCode = 2;
 }
 
-main().catch((err) => {
-    console.error('Orphan report failed:', err?.message || err);
-    process.exit(1);
-});
+const isEntrypoint = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isEntrypoint) {
+    main().catch((err) => {
+        console.error('Orphan report failed:', err?.message || err);
+        process.exit(1);
+    });
+}

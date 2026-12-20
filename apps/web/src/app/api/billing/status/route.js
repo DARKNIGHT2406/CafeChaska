@@ -3,6 +3,7 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { isBillingEnabled, loadCafeEntitlement } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -50,7 +51,7 @@ export async function GET(request) {
             plans,
         });
     } catch (err) {
-        console.error('Get billing status error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/billing/status', message: 'Get billing status error' });
         return NextResponse.json({ message: 'Failed to load billing status' }, { status: 500 });
     }
 }

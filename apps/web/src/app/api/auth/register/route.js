@@ -6,6 +6,7 @@ import { validateNewPassword } from '@/lib/passwordPolicy';
 import { enforcePersistentRateLimit } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
 import { MAX_CAFE_NAME_LENGTH, sanitizeCafeName } from '@/lib/cafeValidation';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -102,7 +103,7 @@ export async function POST(request) {
         }, { status: 201 });
         return attachAuthCookie(response, token, request);
     } catch (err) {
-        console.error('Register error:', err);
+        captureServerError({ err, route: '/api/auth/register', message: 'Register error' });
         return NextResponse.json({ message: 'Failed to register cafe' }, { status: 500 });
     }
 }

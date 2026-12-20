@@ -54,3 +54,45 @@ This document records security, schema, and product decisions made while impleme
 ## 6. Phase 5 — Legal Pages & Sequential GST Invoice Numbers (`006_gst_invoice_counters.sql`)
 - **Legal Notice — Lawyer Review Required:** The pages at `/privacy`, `/terms`, `/refund-policy`, and `/contact` contain **DRAFT - must be reviewed by a lawyer before launch** (also placed as a top-of-file code comment in those page files, hidden from public UI) with placeholders `{{COMPANY_NAME}}`, `{{ADDRESS}}`, `{{SUPPORT_EMAIL}}`, and `{{GRIEVANCE_OFFICER}}`. Replace every placeholder and obtain formal legal review before enabling public self-serve signup.
 - **GST Tax & Invoice Number Format — CA Review Required:** Existing GST-inclusive calculation math in `lib/gst.ts` was left untouched. Sequential invoice numbers use format `INV-<YYZZ>-<00001>` (14 characters, e.g., `INV-2627-00001`, staying within CGST Rule 46's 16-character ceiling), partitioned per cafe and Indian financial year (April 1–March 31 in `Asia/Kolkata` IST). Numbers are assigned atomically and immutably on first bill generation via a single PostgreSQL CTE (`FOR UPDATE OF o` + `ON CONFLICT DO UPDATE`). **Note:** A Chartered Accountant (CA) must confirm exact prefix/series rules applicable to each cafe's registration before commercial tax filing.
+
+
+---
+
+## 7. Week 3 Production Readiness — Sentry & Structured Logging (Phase 1)
+- **Dependency Version:** Added `@sentry/nextjs@11.28.0` (`--save-exact`) only, without upgrading any existing dependency. Version `11.28.0` explicitly supports Next.js 16 (`peerDependencies.next: "^14.0 || ^15.0.0-rc.0 || ^16.0.0-0"`).
+- **Sentry v11 Privacy Configuration:** `@sentry/nextjs` v11 replaced the top-level `sendDefaultPii` flag with `dataCollection`. Server, edge, and client SDK initializations explicitly disable `userInfo: false`, `cookies: false`, `httpHeaders: false`, `httpBodies: []`, and `urlQueryParams: false`, plus run our recursive `beforeSend` and `beforeBreadcrumb` scrubber (`src/lib/sentryScrubber.ts`).
+- **No-Op When Unset:** Sentry is initialized only when `SENTRY_DSN` (server/edge) or `NEXT_PUBLIC_SENTRY_DSN` (browser) is set, and `withSentryConfig` in `next.config.mjs` runs only when `SENTRY_AUTH_TOKEN` is set. Zero Replay integrations are enabled, and `tracesSampleRate` defaults to `0.05` (`SENTRY_TRACES_SAMPLE_RATE`).
+- **Logger Severity Boundary:** `captureServerError` (`src/lib/logger.ts`) logs 4xx client/business outcomes as `warn` without sending them to Sentry, and emits single-line redacted JSON for unexpected 5xx failures.
+
+---
+
+## 8. Week 3 Production Readiness — Health Probes & Daily Cleanup Cron (Phase 2)
+- **Fast Liveness vs Deep Health (`404` Hidden When Unset):** `GET /api/health` is completely DB-free (`{ status, time, version }`). `GET /api/health/deep` requires `x-health-token` matching `HEALTH_CHECK_TOKEN` via SHA-256 + `crypto.timingSafeEqual`, returning `404` when `HEALTH_CHECK_TOKEN` is unset so unconfigured endpoints are not advertised, and `401` on mismatch when configured.
+- **Cleanup Cron Fail-Closed & Strictly Scoped:** `GET /api/cron/cleanup` fails closed (`401`) whenever `CRON_SECRET` is unset or `Authorization: Bearer ...` mismatches, is scheduled daily at `03:00 UTC` (`0 3 * * *`) in `apps/web/vercel.json`, and deletes in batches of `500` ONLY expired `rate_limits`, used or >7-day-expired `password_reset_tokens`, and >90-day-old `email_outbox` rows. Business tables are never touched.
+
+---
+
+## 9. Week 3 Production Readiness — Staging Guards & Advisory-Locked Migrations (Phase 3)
+- **`APP_ENV_LABEL` Script Guard:** Every database script (`migrate.mjs`, `deploy-migrate.mjs`, `reset-default-passwords.mjs`, `seed-neon.mjs`, `seed-staging.mjs`, `create-platform-admin.mjs`, `report-orphans.mjs`, and `backup-db.mjs`) enforces `APP_ENV_LABEL` (`production | staging | development`), refuses cross-environment execution against `VERCEL_ENV`, and unconditionally blocks seed scripts in `production`.
+- **Auto-Migration on Deploy (Default OFF):** `package.json` runs `node scripts/deploy-migrate.mjs && next build`. When `RUN_MIGRATIONS_ON_DEPLOY !== 'true'` or `VERCEL_ENV !== 'production'`, `deploy-migrate.mjs` is an instant zero-DB no-op. When explicitly enabled in production with `APP_ENV_LABEL=production`, it acquires a transaction-scoped advisory lock (`pg_advisory_xact_lock(94827163)`) compatible with `@neondatabase/serverless` `sql.transaction(...)`, excludes `002_foreign_keys.sql` and `*.manual.sql`, and fails the build on any SQL error so the previous ready deployment remains live.
+
+---
+
+## 10. Week 3 Production Readiness — Region, Function Limits & Security Headers (Phase 4)
+- **Region Pinning (`bom1`):** Set `"regions": ["bom1"]` (Mumbai) in `apps/web/vercel.json`. Neon DB should be co-located in `aws-ap-south-1` (Mumbai) — or both moved to Singapore (`sin1` + `aws-ap-southeast-1`) — documented in `docs/PERFORMANCE.md` without failing builds on region mismatch.
+- **Function Timeouts (`maxDuration`):** Set `maxDuration = 60` on `/api/orders/[cafeId]/stream` (above its `45s` poll loop) and `/api/menu/ai-extract`, and `maxDuration = 30` on `/api/menu/bulk-import` and `/api/upload`. **Assumed Vercel Plan Limits:** Assumes Vercel Hobby with Fluid Compute enabled (supports up to `300s`) or Vercel Pro (`maxDuration` up to `300s`–`800s`). **Owner must verify against their active Vercel plan** before production load (standard Hobby without Fluid Compute caps functions lower).
+- **Security Headers & `security.txt`:** Added `Strict-Transport-Security: max-age=63072000; includeSubDomains` alongside existing `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin` without modifying `Content-Security-Policy` (required by `tesseract.js` / `pdfjs-dist`). Added `apps/web/public/.well-known/security.txt` with contact/domain placeholders.
+
+---
+
+## 11. Week 3 Production Readiness — CI Hardening, Backup Guards & Release Discipline (Phase 5)
+- **Pinned GitHub Actions:** `.github/workflows/ci.yml` pins `actions/checkout` (`11bd71901bbe5b1630ceea73d27597364c9af683` / `v4.2.2`) and `actions/setup-node` (`49933ea5288caeca8642d1e84afbd3f7d6820020` / `v4.4.0`) to immutable commit SHAs and runs `npm audit --omit=dev --audit-level=high` plus explicit migration-safety checks alongside lint, typecheck, full test suite, and Next.js build using dummy CI env variables only.
+- **Logical Backup Guard (`scripts/backup-db.mjs`):** Kept strictly manual/local (unscheduled), requires `APP_ENV_LABEL` + `DATABASE_URL` from environment, never prints connection credentials, and refuses any `--out-dir` inside the repository tree so `.dump` artifacts can never be committed accidentally. Primary production recovery relies on Neon PITR branching documented in `docs/RESTORE-DRILL.md`.
+
+---
+
+## 12. Release Notes (Week 3 Pre-Merge Refinements)
+1. **Serialized Migration Locking (`scripts/migrate.mjs`, `scripts/deploy-migrate.mjs`):** Moved `_migrations` reads and `selectPendingMigrations` strictly *after* acquiring `pg_advisory_xact_lock` inside a single `Pool` connection's interactive transaction so concurrent builds or CLI runners cannot re-run migrations (`002_foreign_keys.sql` and `*.manual.*` remain skipped). Verified with a two-runner PGlite concurrency test.
+2. **CI Workflow Hardening (`.github/workflows/ci.yml`):** Added top-level `permissions: contents: read`, per-ref `concurrency` (`cancel-in-progress: true`), and `timeout-minutes: 15` on `verify-web`, keeping every action SHA-pinned without production secrets.
+3. **Conservative HSTS Rollout (`next.config.mjs`, `docs/PERFORMANCE.md`):** Lowered `Strict-Transport-Security` to `max-age=15552000` (180 days) without `includeSubDomains` or `preload`, leaving CSP and all other headers untouched, and documented criteria for raising HSTS later.
+4. **Temporary Root Redirect (`vercel.json`):** Changed the `/` -> `/login` redirect from `permanent: true` to `permanent: false` so a future public marketing landing page is not blocked by cached `308` browser redirects.

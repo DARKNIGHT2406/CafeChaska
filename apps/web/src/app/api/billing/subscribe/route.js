@@ -8,6 +8,7 @@ import { PERMISSIONS } from '@/lib/permissions';
 import { getClientIp } from '@/lib/rateLimit';
 import { getRazorpayTransport } from '@/lib/razorpay';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -96,7 +97,7 @@ export async function POST(request) {
             planCode: plan.code,
         });
     } catch (err) {
-        console.error('Billing subscribe error:', err?.message || err?.code || 'unknown');
+        captureServerError({ err, route: '/api/billing/subscribe', message: 'Billing subscribe error' });
         return NextResponse.json({ message: 'Failed to initiate subscription checkout' }, { status: 500 });
     }
 }

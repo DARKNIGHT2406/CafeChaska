@@ -3,6 +3,7 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -23,7 +24,7 @@ export async function GET(request, context) {
         }
         return NextResponse.json({ cafe });
     } catch (err) {
-        console.error('Get cafe by id error:', err);
+        captureServerError({ err, route: '/api/cafe/[cafeId]', message: 'Get cafe by id error' });
         return NextResponse.json({ message: 'Failed to load cafe settings' }, { status: 500 });
     }
 }
@@ -56,7 +57,7 @@ export async function PATCH(request, context) {
         }
         return NextResponse.json({ cafe: result.cafe });
     } catch (err) {
-        console.error('Update cafe by id error:', err);
+        captureServerError({ err, route: '/api/cafe/[cafeId]', message: 'Update cafe by id error' });
         return NextResponse.json({ message: 'Failed to update cafe settings' }, { status: 500 });
     }
 }

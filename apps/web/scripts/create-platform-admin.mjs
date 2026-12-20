@@ -3,7 +3,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import bcrypt from 'bcryptjs';
 import { neon } from '@neondatabase/serverless';
-import { confirmDatabaseWrite, extractTargetDatabaseMeta, loadEnvLocal } from './migrate.mjs';
+import { assertAppEnvLabel, confirmDatabaseWrite, parseTargetDatabaseInfo } from './dbSafetyPrompt.mjs';
+import { loadEnvLocal } from './migrate.mjs';
 
 const BCRYPT_COST = 12;
 
@@ -66,6 +67,7 @@ function promptHiddenPassword(question) {
 async function run() {
     const appDir = process.cwd();
     loadEnvLocal(path.join(appDir, '.env.local'));
+    assertAppEnvLabel({ operationType: 'admin' });
     const databaseUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
     if (!databaseUrl) {
         console.error('Missing DATABASE_URL or POSTGRES_URL.');
@@ -92,17 +94,12 @@ async function run() {
         process.exit(1);
     }
 
-    const meta = extractTargetDatabaseMeta(databaseUrl);
-    console.log(`Target database host: ${meta.host} (database: ${meta.database})`);
-    const confirmed = await confirmDatabaseWrite({
-        meta,
-        confirmFlag: args.confirmDb,
+    const meta = parseTargetDatabaseInfo(databaseUrl);
+    await confirmDatabaseWrite({
+        dbUrl: databaseUrl,
         actionLabel: `upsert platform admin ${email}`,
+        argv: args.confirmDb ? ['node', 'create-platform-admin.mjs', `--confirm-host=${args.confirmDb}`] : process.argv,
     });
-    if (!confirmed) {
-        console.log('Aborted cleanly.');
-        process.exit(0);
-    }
 
     const sql = neon(databaseUrl);
     const hash = await bcrypt.hash(password, BCRYPT_COST);

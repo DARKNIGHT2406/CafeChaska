@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
 import { verifyOrderToken } from '@/lib/paymentAudit';
 import { buildUpiPaymentPayload, makeOrderPaymentReference } from '@/lib/upi';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -83,7 +84,7 @@ export async function GET(request, context) {
             ...(upiPayload ? { upi: upiPayload } : {}),
         });
     } catch (err) {
-        console.error('Public order status error:', err);
+        captureServerError({ err, route: '/api/orders/public/[orderId]', message: 'Public order status error' });
         return NextResponse.json({ message: 'Failed to load order status' }, { status: 500 });
     }
 }

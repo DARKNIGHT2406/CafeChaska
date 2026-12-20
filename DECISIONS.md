@@ -63,3 +63,10 @@ This document records security, schema, and product decisions made while impleme
 - **Why `/api/tables/[id]/[tableId]` Remains `no-store`:** That endpoint returns payment destination fields (`upiId`, `upiPayeeName`) and daily `orderCodeRequired` status, so it is explicitly pinned to `Cache-Control: no-store`.
 - **Admin Freshness Path:** `MenuManager` sends `?fresh=1`, `x-cafe-fresh: 1`, `cache: 'no-store'`, and auth headers/cookies so admin/staff reads hit a distinct URL key and always receive `Cache-Control: private, no-store` — price edits and Sold Out toggles appear immediately in admin screens and within `<= 30s` (or `MENU_CACHE_SECONDS`) on customer scans.
 - **Suspended Cafes & Errors Never Cached:** Unverified/suspended cafes (checked via `isCafeAcceptingCustomerOrders`), empty/404 lookups, and 500 error responses emit `Cache-Control: no-store`.
+
+---
+
+## 8. Week 4 Quality — Two-Phase SSE Polling & Index `008` (Phase 2)
+- **Two-Step Poll Without Protocol Change:** `pollSseOrderEvents` (`src/lib/sseCursor.ts`) preserves exact cursor (`updated_at_raw|id`), 5-second lookback overlap, `new-order` vs `order-updated` classification, and `mapOrder` JSON payloads while running a lightweight `(id, updated_at_raw)` pre-check first and fetching explicit `mapOrder` columns (omitting `payment_token_hash` and `idempotency_key`) only when unemitted rows exist.
+- **Additive Index `008_orders_stream_index.sql`:** Added `CREATE INDEX IF NOT EXISTS idx_orders_cafe_updated_id_asc ON orders (cafe_id, updated_at ASC, id ASC)` without `CONCURRENTLY` so it executes safely inside transactional `migrate.mjs` runs.
+- **Safe Load-Test Script:** `scripts/load-test-sse.mjs` uses Node built-in `fetch` with zero new dependencies and strictly refuses any target host other than `localhost` or `127.0.0.1`.

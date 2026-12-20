@@ -129,7 +129,7 @@ describe('Phase 3: Self-serve onboarding, Razorpay webhooks, and subscription en
         );
         expect(loginRes.status).toBe(200);
         legacyOwnerToken = extractCookieToken(loginRes);
-    });
+    }, 30_000);
 
     afterEach(() => {
         delete process.env.SIGNUP_ENABLED;

@@ -196,6 +196,9 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
     let tokenVersion;
     try {
         decoded = jwt.verify(token, secret);
+        if (decoded?.scope === 'platform') {
+            return { errorResponse: NextResponse.json({ message: 'Invalid auth token' }, { status: 401 }) };
+        }
         cafeSlug = decoded?.cafeSlug || decoded?.cafe?.slug || '';
         tokenRole = normalizeRole(decoded?.role || 'owner');
         userId = decoded?.userId || (cafeSlug ? `owner-${cafeSlug}` : '');

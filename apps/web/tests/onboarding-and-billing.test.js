@@ -20,6 +20,7 @@ vi.mock('@/lib/db', async () => {
 const { setEmailProviderForTests } = await import('@/lib/emailProvider');
 const { setRazorpayTransportForTests } = await import('@/lib/razorpay');
 const { POST: loginRoute } = await import('@/app/api/auth/login/route.js');
+const { GET: meRoute } = await import('@/app/api/auth/me/route.js');
 const { POST: signupRoute, GET: signupStatusRoute } = await import('@/app/api/auth/signup/route.js');
 const { POST: verifyContactCodeRoute } = await import('@/app/api/cafe/contact/verify-code/route.js');
 const { POST: createCategory } = await import('@/app/api/categories/route.js');
@@ -36,6 +37,7 @@ const sql001 = fs.readFileSync(path.join(migrationsDir, '001_schema_and_indexes.
 const sql003 = fs.readFileSync(path.join(migrationsDir, '003_cafe_users_and_roles.sql'), 'utf8');
 const sql004 = fs.readFileSync(path.join(migrationsDir, '004_owner_contact_and_reset_tokens.sql'), 'utf8');
 const sql005 = fs.readFileSync(path.join(migrationsDir, '005_plans_subscriptions_and_onboarding.sql'), 'utf8');
+const sql007 = fs.readFileSync(path.join(migrationsDir, '007_signup_and_verification_guards.sql'), 'utf8');
 
 function extractCookieToken(res) {
     const raw = res.headers.get('set-cookie') || '';
@@ -99,6 +101,8 @@ describe('Phase 3: Self-serve onboarding, Razorpay webhooks, and subscription en
         for (const stmt of splitSqlStatements(sql004)) await activeSql.query(stmt);
         for (const stmt of splitSqlStatements(sql005)) await activeSql.query(stmt);
         for (const stmt of splitSqlStatements(sql005)) await activeSql.query(stmt); // idempotent rerun
+        for (const stmt of splitSqlStatements(sql007)) await activeSql.query(stmt);
+        for (const stmt of splitSqlStatements(sql007)) await activeSql.query(stmt); // idempotent rerun
 
         await activeSql`
             UPDATE plans SET razorpay_plan_id = 'plan_rzp_starter_1' WHERE code = 'starter'
@@ -135,6 +139,8 @@ describe('Phase 3: Self-serve onboarding, Razorpay webhooks, and subscription en
         delete process.env.SIGNUP_ENABLED;
         delete process.env.BILLING_ENABLED;
         delete process.env.RAZORPAY_WEBHOOK_SECRET;
+        delete process.env.CAPTCHA_SECRET_KEY;
+        delete process.env.CAPTCHA_VERIFY_URL;
         sentEmails = [];
     });
 
@@ -218,6 +224,28 @@ describe('Phase 3: Self-serve onboarding, Razorpay webhooks, and subscription en
         expect(sentEmails[0].template).toBe('welcome_and_verify');
         const codeMatch = String(sentEmails[0].text || '').match(/\b(\d{6})\b/);
         expect(codeMatch).toBeTruthy();
+
+        // While email is unverified, admin features beyond /me and email verification are blocked (403)
+        const unverifiedMe = await meRoute(
+            makeReq('http://localhost:3000/api/auth/me', { method: 'GET', token: ownerToken })
+        );
+        expect(unverifiedMe.status).toBe(200);
+        expect((await unverifiedMe.json()).user.emailVerificationRequired).toBe(true);
+
+        const unverifiedCat = await createCategory(
+            makeReq('http://localhost:3000/api/categories', {
+                token: ownerToken,
+                body: { name: 'Blocked Before Verify' },
+            })
+        );
+        expect(unverifiedCat.status).toBe(403);
+        expect((await unverifiedCat.json()).emailVerificationRequired).toBe(true);
+
+        const unverifiedOrdersRead = await listOrders(
+            makeReq('http://localhost:3000/api/orders/BREW-BITES', { method: 'GET', token: ownerToken }),
+            { params: Promise.resolve({ cafeId: 'BREW-BITES' }) }
+        );
+        expect(unverifiedOrdersRead.status).toBe(403);
 
         const verifyEmailRes = await verifyContactCodeRoute(
             makeReq('http://localhost:3000/api/cafe/contact/verify-code', {
@@ -468,5 +496,182 @@ describe('Phase 3: Self-serve onboarding, Razorpay webhooks, and subscription en
             makeReq('http://localhost:3000/api/billing/status', { method: 'GET', token: staffToken })
         );
         expect(staffBilling.status).toBe(403);
+    });
+
+    it('prevents trial abuse (duplicate email/phone), fails closed on CAPTCHA misconfig, and rolls back failed transactions atomically', async () => {
+        process.env.SIGNUP_ENABLED = 'true';
+        process.env.BILLING_ENABLED = 'true';
+        process.env.RAZORPAY_WEBHOOK_SECRET = WEBHOOK_SECRET;
+
+        // 1) CAPTCHA fail-closed when CAPTCHA_SECRET_KEY is set without valid CAPTCHA_VERIFY_URL
+        process.env.CAPTCHA_SECRET_KEY = 'secret-configured-without-url';
+        const missingUrlRes = await signupRoute(
+            makeReq('http://localhost:3000/api/auth/signup', {
+                ip: '203.0.113.71',
+                body: {
+                    cafeName: 'Captcha Misconfig 1',
+                    ownerName: 'Test',
+                    email: 'cap1@example.com',
+                    phone: '+91 9877777701',
+                    password: 'StrongPassphraseForCafe9',
+                    acceptTerms: true,
+                    captchaToken: 'dummy-token',
+                },
+            })
+        );
+        expect(missingUrlRes.status).toBe(503);
+
+        process.env.CAPTCHA_VERIFY_URL = 'ftp://invalid-scheme.example.com/verify';
+        const badUrlRes = await signupRoute(
+            makeReq('http://localhost:3000/api/auth/signup', {
+                ip: '203.0.113.72',
+                body: {
+                    cafeName: 'Captcha Misconfig 2',
+                    ownerName: 'Test',
+                    email: 'cap2@example.com',
+                    phone: '+91 9877777702',
+                    password: 'StrongPassphraseForCafe9',
+                    acceptTerms: true,
+                    captchaToken: 'dummy-token',
+                },
+            })
+        );
+        expect(badUrlRes.status).toBe(503);
+        delete process.env.CAPTCHA_SECRET_KEY;
+        delete process.env.CAPTCHA_VERIFY_URL;
+
+        // 2) Duplicate email / formatted duplicate phone blocked (409)
+        const dupEmailRes = await signupRoute(
+            makeReq('http://localhost:3000/api/auth/signup', {
+                ip: '203.0.113.73',
+                body: {
+                    cafeName: 'Trial Farmer Email',
+                    ownerName: 'Aarav Clone',
+                    email: 'aarav@brewandbites.in',
+                    phone: '+91 9833333333',
+                    password: 'StrongPassphraseForCafe9',
+                    acceptTerms: true,
+                },
+            })
+        );
+        expect(dupEmailRes.status).toBe(409);
+
+        const dupPhoneRes = await signupRoute(
+            makeReq('http://localhost:3000/api/auth/signup', {
+                ip: '203.0.113.74',
+                body: {
+                    cafeName: 'Trial Farmer Phone',
+                    ownerName: 'Phone Clone',
+                    email: 'phoneclone@example.com',
+                    phone: '09811111111',
+                    password: 'StrongPassphraseForCafe9',
+                    acceptTerms: true,
+                },
+            })
+        );
+        expect(dupPhoneRes.status).toBe(409);
+
+        // 3) Signup mid-transaction failure rolls back cafes, cafe_users, subscriptions, tos_acceptances, and trial_claims
+        const origPgQuery = pg.query.bind(pg);
+        pg.query = async (text, params) => {
+            if (typeof text === 'string' && text.includes('INSERT INTO tos_acceptances')) {
+                throw new Error('Simulated mid-signup DB failure');
+            }
+            return origPgQuery(text, params);
+        };
+        let failedSignupRes;
+        try {
+            failedSignupRes = await signupRoute(
+                makeReq('http://localhost:3000/api/auth/signup', {
+                    ip: '203.0.113.75',
+                    body: {
+                        cafeName: 'MidFail Cafe',
+                        ownerName: 'MidFail Owner',
+                        email: 'midfail@example.com',
+                        phone: '+91 9866666666',
+                        password: 'StrongPassphraseForCafe9',
+                        acceptTerms: true,
+                    },
+                })
+            );
+        } finally {
+            pg.query = origPgQuery;
+        }
+        expect(failedSignupRes.status).toBe(500);
+
+        const rolledBackCafes = await activeSql`SELECT id FROM cafes WHERE name = 'MidFail Cafe'`;
+        const rolledBackUsers = await activeSql`SELECT id FROM cafe_users WHERE email = 'midfail@example.com'`;
+        const rolledBackSubs = await activeSql`SELECT id FROM subscriptions WHERE cafe_slug = 'MIDFAIL-CAFE'`;
+        const rolledBackClaims = await activeSql`SELECT id FROM trial_claims WHERE email_normalized = 'midfail@example.com'`;
+        expect(rolledBackCafes.length).toBe(0);
+        expect(rolledBackUsers.length).toBe(0);
+        expect(rolledBackSubs.length).toBe(0);
+        expect(rolledBackClaims.length).toBe(0);
+
+        // 4) Billing webhook failure AFTER inserting billing_events rolls back so retry succeeds
+        const retrySec = Math.floor(Date.now() / 1000) + 10;
+        const retryBody = JSON.stringify({
+            event: 'subscription.pending',
+            created_at: retrySec,
+            payload: {
+                subscription: {
+                    entity: {
+                        id: 'sub_brew-bites',
+                        notes: { cafe_slug: 'BREW-BITES' },
+                    },
+                },
+            },
+        });
+        const retrySig = signWebhook(retryBody, WEBHOOK_SECRET);
+
+        pg.query = async (text, params) => {
+            if (typeof text === 'string' && text.includes('UPDATE subscriptions')) {
+                throw new Error('Simulated failure after billing_events insert');
+            }
+            return origPgQuery(text, params);
+        };
+        let failWebhookRes;
+        try {
+            failWebhookRes = await webhookRoute(
+                makeReq('http://localhost:3000/api/billing/webhook', {
+                    body: retryBody,
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-razorpay-signature': retrySig,
+                        'x-razorpay-event-id': 'evt_tx_fail_1',
+                    },
+                })
+            );
+        } finally {
+            pg.query = origPgQuery;
+        }
+        expect(failWebhookRes.status).toBe(500);
+
+        // Prove billing_events was rolled back and NOT recorded
+        const unrecordedEvents = await activeSql`
+            SELECT id FROM billing_events WHERE provider_event_id = 'evt_tx_fail_1'
+        `;
+        expect(unrecordedEvents.length).toBe(0);
+
+        // Razorpay retries same event ID -> now succeeds cleanly and applies past_due status
+        const retrySuccessRes = await webhookRoute(
+            makeReq('http://localhost:3000/api/billing/webhook', {
+                body: retryBody,
+                headers: {
+                    'content-type': 'application/json',
+                    'x-razorpay-signature': retrySig,
+                    'x-razorpay-event-id': 'evt_tx_fail_1',
+                },
+            })
+        );
+        expect(retrySuccessRes.status).toBe(200);
+        const retryJson = await retrySuccessRes.json();
+        expect(retryJson.deduplicated).toBeUndefined();
+        expect(retryJson.status).toBe('past_due');
+
+        const recordedEvents = await activeSql`
+            SELECT id FROM billing_events WHERE provider_event_id = 'evt_tx_fail_1'
+        `;
+        expect(recordedEvents.length).toBe(1);
     });
 });

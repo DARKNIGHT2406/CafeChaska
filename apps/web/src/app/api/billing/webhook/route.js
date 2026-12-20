@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { ensureSchema, getSql } from '@/lib/db';
-import { recordCafeAudit } from '@/lib/auditLog';
 import { getGraceDays } from '@/lib/billing';
 import { verifyRazorpayWebhookSignature } from '@/lib/razorpay';
 
@@ -67,35 +66,93 @@ export async function POST(request) {
         await ensureSchema();
         const sql = getSql();
 
-        // Atomic idempotency check: process each provider event at most once
-        const insertedEvent = await sql`
-            INSERT INTO billing_events (id, provider_event_id, event_type, cafe_slug, event_created_at)
-            VALUES (${crypto.randomUUID()}, ${eventId}, ${eventName || 'unknown'}, ${noteSlug}, ${eventCreatedIso})
-            ON CONFLICT (provider_event_id) DO NOTHING
-            RETURNING id
-        `;
+        const eventRowId = crypto.randomUUID();
+        const hasTargetSub = Boolean(nextStatus && (rzpSubId || noteSlug));
+        const periodEndIso = subEntity?.current_end
+            ? new Date(Number(subEntity.current_end) * 1000).toISOString()
+            : null;
+        const graceDays = getGraceDays();
+
+        const txResults = await sql.transaction((tx) => [
+            tx`
+                INSERT INTO billing_events (id, provider_event_id, event_type, cafe_slug, event_created_at)
+                VALUES (${eventRowId}, ${eventId}, ${eventName || 'unknown'}, ${noteSlug}, ${eventCreatedIso})
+                ON CONFLICT (provider_event_id) DO NOTHING
+                RETURNING id
+            `,
+            tx`
+                SELECT id, cafe_slug, plan_code, status, last_webhook_at
+                FROM subscriptions
+                WHERE ${hasTargetSub} = true
+                  AND (
+                      (${rzpSubId !== ''} AND razorpay_subscription_id = ${rzpSubId})
+                      OR (${noteSlug !== ''} AND cafe_slug = ${noteSlug})
+                  )
+                ORDER BY CASE WHEN ${rzpSubId !== ''} AND razorpay_subscription_id = ${rzpSubId} THEN 0 ELSE 1 END
+                LIMIT 1
+            `,
+            tx`
+                UPDATE subscriptions s
+                SET
+                    status = ${nextStatus || 'active'},
+                    current_period_end = COALESCE(${periodEndIso}::timestamptz, s.current_period_end),
+                    grace_ends_at = CASE
+                        WHEN ${nextStatus === 'past_due'} THEN COALESCE(s.grace_ends_at, NOW() + (${graceDays} * INTERVAL '1 day'))
+                        WHEN ${nextStatus === 'active'} THEN NULL
+                        ELSE s.grace_ends_at
+                    END,
+                    razorpay_subscription_id = CASE WHEN ${rzpSubId !== ''} THEN ${rzpSubId} ELSE s.razorpay_subscription_id END,
+                    razorpay_customer_id = CASE WHEN ${rzpCustomerId !== ''} THEN ${rzpCustomerId} ELSE s.razorpay_customer_id END,
+                    last_webhook_at = ${eventCreatedIso}::timestamptz,
+                    updated_at = NOW()
+                WHERE ${hasTargetSub} = true
+                  AND EXISTS (SELECT 1 FROM billing_events be WHERE be.id = ${eventRowId})
+                  AND (
+                      (${rzpSubId !== ''} AND s.razorpay_subscription_id = ${rzpSubId})
+                      OR (${noteSlug !== ''} AND s.cafe_slug = ${noteSlug})
+                  )
+                  AND s.plan_code <> 'legacy'
+                  AND (s.last_webhook_at IS NULL OR ${eventCreatedIso}::timestamptz >= s.last_webhook_at)
+                RETURNING s.id, s.cafe_slug, s.status
+            `,
+            tx`
+                INSERT INTO cafe_audit_logs (
+                    id, cafe_slug, actor_name, actor_role, action, target_type, target_id, details
+                )
+                SELECT
+                    ${crypto.randomUUID()},
+                    s.cafe_slug,
+                    'razorpay',
+                    'webhook',
+                    CASE
+                        WHEN s.last_webhook_at IS NOT NULL AND ${eventCreatedIso}::timestamptz < s.last_webhook_at THEN 'subscription_webhook_ignored_stale'
+                        ELSE ${`subscription_${nextStatus || 'ignored'}`}
+                    END,
+                    'subscription',
+                    s.id,
+                    ${`event=${eventName}`}
+                FROM subscriptions s
+                WHERE ${hasTargetSub} = true
+                  AND EXISTS (SELECT 1 FROM billing_events be WHERE be.id = ${eventRowId})
+                  AND (
+                      (${rzpSubId !== ''} AND s.razorpay_subscription_id = ${rzpSubId})
+                      OR (${noteSlug !== ''} AND s.cafe_slug = ${noteSlug})
+                  )
+                  AND s.plan_code <> 'legacy'
+                LIMIT 1
+            `,
+        ]);
+
+        const insertedEvent = txResults[0] || [];
         if (insertedEvent.length === 0) {
             return NextResponse.json({ ok: true, deduplicated: true });
         }
 
-        if (!nextStatus || (!rzpSubId && !noteSlug)) {
+        if (!hasTargetSub) {
             return NextResponse.json({ ok: true, ignored: true });
         }
 
-        const existingRows = rzpSubId
-            ? await sql`
-                SELECT id, cafe_slug, plan_code, status, last_webhook_at
-                FROM subscriptions
-                WHERE razorpay_subscription_id = ${rzpSubId} OR (${noteSlug !== ''} AND cafe_slug = ${noteSlug})
-                LIMIT 1
-            `
-            : await sql`
-                SELECT id, cafe_slug, plan_code, status, last_webhook_at
-                FROM subscriptions
-                WHERE cafe_slug = ${noteSlug}
-                LIMIT 1
-            `;
-
+        const existingRows = txResults[1] || [];
         if (existingRows.length === 0) {
             return NextResponse.json({ ok: true, unmatched: true });
         }
@@ -105,49 +162,12 @@ export async function POST(request) {
             return NextResponse.json({ ok: true, grandfathered: true });
         }
 
-        // Ignore out-of-order stale events older than the last applied webhook timestamp
-        if (targetSub.last_webhook_at && new Date(eventCreatedIso).getTime() < new Date(targetSub.last_webhook_at).getTime()) {
-            await recordCafeAudit(sql, {
-                cafeSlug: targetSub.cafe_slug,
-                action: 'subscription_webhook_ignored_stale',
-                targetType: 'subscription',
-                targetId: targetSub.id,
-                details: `event=${eventName}`,
-            });
+        const updatedRows = txResults[2] || [];
+        if (updatedRows.length === 0) {
             return NextResponse.json({ ok: true, outOfOrderIgnored: true });
         }
 
-        const periodEndIso = subEntity?.current_end
-            ? new Date(Number(subEntity.current_end) * 1000).toISOString()
-            : null;
-        const graceDays = getGraceDays();
-
-        await sql`
-            UPDATE subscriptions
-            SET
-                status = ${nextStatus},
-                current_period_end = COALESCE(${periodEndIso}, current_period_end),
-                grace_ends_at = CASE
-                    WHEN ${nextStatus === 'past_due'} THEN COALESCE(grace_ends_at, NOW() + (${graceDays} * INTERVAL '1 day'))
-                    WHEN ${nextStatus === 'active'} THEN NULL
-                    ELSE grace_ends_at
-                END,
-                razorpay_subscription_id = CASE WHEN ${rzpSubId !== ''} THEN ${rzpSubId} ELSE razorpay_subscription_id END,
-                razorpay_customer_id = CASE WHEN ${rzpCustomerId !== ''} THEN ${rzpCustomerId} ELSE razorpay_customer_id END,
-                last_webhook_at = ${eventCreatedIso},
-                updated_at = NOW()
-            WHERE id = ${targetSub.id}
-        `;
-
-        await recordCafeAudit(sql, {
-            cafeSlug: targetSub.cafe_slug,
-            action: `subscription_${nextStatus}`,
-            targetType: 'subscription',
-            targetId: targetSub.id,
-            details: `event=${eventName}`,
-        });
-
-        return NextResponse.json({ ok: true, status: nextStatus });
+        return NextResponse.json({ ok: true, status: updatedRows[0].status || nextStatus });
     } catch (err) {
         console.error('Billing webhook error:', err?.code || 'unknown');
         return NextResponse.json({ message: 'Webhook processing failed' }, { status: 500 });

@@ -8,7 +8,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request) {
     try {
-        const auth = await requireAuth(request, { allowMustChangePassword: true });
+        const auth = await requireAuth(request, { allowMustChangePassword: true, allowUnverifiedEmail: true });
         if (auth.errorResponse) return auth.errorResponse;
 
         const cafe = await getCafeBySlug(auth.cafe.slug);
@@ -43,6 +43,7 @@ export async function GET(request) {
                 username: auth.user.username,
                 email: auth.user.email || null,
                 emailVerified: Boolean(auth.user.emailVerified),
+                emailVerificationRequired: Boolean(auth.user.emailVerificationRequired),
                 phone: auth.user.phone || '',
                 role: auth.user.role,
                 mustChangePassword: auth.user.mustChangePassword,

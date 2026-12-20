@@ -22,7 +22,8 @@ Operational guide for configuring environment variables, migrations, super-admin
 | `RAZORPAY_KEY_ID` | Required when `BILLING_ENABLED=true` | Checkout returns `503` | Razorpay Key ID (`rzp_test_...` for staging/test) |
 | `RAZORPAY_KEY_SECRET` | Required when `BILLING_ENABLED=true` | Checkout returns `503` | Razorpay Key Secret |
 | `RAZORPAY_WEBHOOK_SECRET` | Required for webhooks | Webhook returns `401` | Razorpay webhook HMAC-SHA256 verification secret |
-| `CAPTCHA_SECRET_KEY` | Optional | No CAPTCHA check on `/signup` | Server-side verification secret (`CAPTCHA_VERIFY_URL` defaults to Cloudflare Turnstile; override URL if using hCaptcha/reCAPTCHA) |
+| `CAPTCHA_SECRET_KEY` | Optional | CAPTCHA disabled on `/signup` | Enables server-side CAPTCHA verification on `/signup`. When set, requires valid `CAPTCHA_VERIFY_URL` (fails closed if misconfigured). |
+| `CAPTCHA_VERIFY_URL` | Required when `CAPTCHA_SECRET_KEY` is set | Fails closed (`503`) if `CAPTCHA_SECRET_KEY` is set without a valid HTTPS URL | Provider verification endpoint URL (e.g., Cloudflare Turnstile `siteverify`, hCaptcha, or reCAPTCHA) |
 | `GEMINI_API_KEY` | Optional | AI extraction returns `503` | Google Gemini API key for menu digitization |
 | `FRONTEND_URL` | Optional | Falls back to allowed request host | Canonical custom domain origin for generated table QR URLs |
 
@@ -38,7 +39,8 @@ Migrations live in `apps/web/migrations/` and are executed by `apps/web/scripts/
 4. `005_plans_subscriptions_and_onboarding.sql`
 5. `005b_platform_admins.sql`
 6. `006_gst_invoice_counters.sql`
-7. *After orphan cleanup check only (`npm run report-orphans`):* `002_foreign_keys.sql` (`npm run migrate -- --include-fks`)
+7. `007_signup_and_verification_guards.sql`
+8. *After orphan cleanup check only (`npm run report-orphans`):* `002_foreign_keys.sql` (`npm run migrate -- --include-fks`)
 
 Always run `--dry-run` first and confirm target database host/database name before executing against staging or production!
 

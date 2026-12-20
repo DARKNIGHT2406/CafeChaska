@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { ensureSchema, getSql } from '@/lib/db';
-import { recordCafeAudit } from '@/lib/auditLog';
 import { getTrialDays, isSignupEnabled } from '@/lib/billing';
 import { MAX_CAFE_NAME_LENGTH, sanitizeCafeName } from '@/lib/cafeValidation';
 import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
@@ -16,7 +15,7 @@ export const runtime = 'nodejs';
 export async function GET() {
     return NextResponse.json({
         signupEnabled: isSignupEnabled(),
-        captchaEnabled: Boolean(process.env.CAPTCHA_SECRET_KEY),
+        captchaEnabled: Boolean(process.env.CAPTCHA_SECRET_KEY?.trim()),
     });
 }
 
@@ -61,22 +60,55 @@ async function generateUniqueCafeSlug(sql, cafeName) {
     return `CAFE-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
-async function verifyOptionalCaptcha(token, ip) {
-    const verifyUrl = process.env.CAPTCHA_VERIFY_URL?.trim();
-    const secret = process.env.CAPTCHA_SECRET?.trim();
-    if (!verifyUrl || !secret) return true;
-    if (!token || typeof token !== 'string') return false;
+function normalizePhoneForTrial(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+    if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+    return digits;
+}
+
+function isValidCaptchaVerifyUrl(rawUrl) {
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol === 'https:') return true;
+        if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+            return true;
+        }
+        return false;
+    } catch {
+        return false;
+    }
+}
+
+async function verifyCaptchaIfConfigured(token, ip) {
+    const secret = process.env.CAPTCHA_SECRET_KEY?.trim();
+    if (!secret) {
+        return { ok: true };
+    }
+
+    const verifyUrl = process.env.CAPTCHA_VERIFY_URL?.trim() || '';
+    if (!verifyUrl || !isValidCaptchaVerifyUrl(verifyUrl)) {
+        console.error('CAPTCHA_SECRET_KEY is set but CAPTCHA_VERIFY_URL is missing or invalid; failing closed');
+        return { ok: false, status: 503, message: 'Verification service is misconfigured' };
+    }
+
+    if (!token || typeof token !== 'string' || !token.trim()) {
+        return { ok: false, status: 400, message: 'Verification challenge failed. Please try again.' };
+    }
 
     try {
         const res = await fetch(verifyUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ secret, response: token, remoteip: ip }),
+            body: JSON.stringify({ secret, response: token.trim(), remoteip: ip }),
         });
         const data = await res.json().catch(() => ({}));
-        return Boolean(res.ok && data?.success);
+        if (!res.ok || !data?.success) {
+            return { ok: false, status: 400, message: 'Verification challenge failed. Please try again.' };
+        }
+        return { ok: true };
     } catch {
-        return false;
+        return { ok: false, status: 503, message: 'Verification challenge failed. Please try again.' };
     }
 }
 
@@ -107,17 +139,37 @@ export async function POST(request) {
             );
         }
 
-        const captchaOk = await verifyOptionalCaptcha(parsed.data.captchaToken, ip);
-        if (!captchaOk) {
-            return NextResponse.json({ message: 'Verification challenge failed. Please try again.' }, { status: 400 });
+        const captchaResult = await verifyCaptchaIfConfigured(parsed.data.captchaToken, ip);
+        if (!captchaResult.ok) {
+            return NextResponse.json({ message: captchaResult.message }, { status: captchaResult.status || 400 });
         }
 
         const cleanCafeName = sanitizeCafeName(parsed.data.cafeName);
         const cleanOwnerName = sanitizeCafeName(parsed.data.ownerName);
         const cleanEmail = parsed.data.email.toLowerCase();
         const cleanPhone = parsed.data.phone;
-        if (!cleanCafeName || !cleanOwnerName) {
-            return NextResponse.json({ message: 'Valid cafe name and owner name are required' }, { status: 400 });
+        const normalizedPhone = normalizePhoneForTrial(cleanPhone);
+        if (!cleanCafeName || !cleanOwnerName || !normalizedPhone || normalizedPhone.length < 7) {
+            return NextResponse.json({ message: 'Valid cafe name, owner name, email, and phone number are required' }, { status: 400 });
+        }
+
+        const duplicateTrialRows = await sql`
+            SELECT id FROM trial_claims
+            WHERE email_normalized = ${cleanEmail}
+               OR phone_normalized = ${normalizedPhone}
+            LIMIT 1
+        `.catch(() => []);
+        const duplicateUserRows = await sql`
+            SELECT id FROM cafe_users
+            WHERE LOWER(COALESCE(email, '')) = ${cleanEmail}
+               OR (phone_normalized <> '' AND phone_normalized = ${normalizedPhone})
+            LIMIT 1
+        `.catch(() => []);
+        if (duplicateTrialRows.length > 0 || duplicateUserRows.length > 0) {
+            return NextResponse.json(
+                { message: 'An account or free trial with this email or phone number already exists' },
+                { status: 409 }
+            );
         }
 
         const cafeSlug = await generateUniqueCafeSlug(sql, cleanCafeName);
@@ -137,83 +189,89 @@ export async function POST(request) {
         // Determine default active plan dynamically from plans table
         const planRows = await sql`
             SELECT code FROM plans
-            WHERE is_active = true
+            WHERE is_active = true AND code <> 'legacy'
             ORDER BY price_inr_monthly ASC
             LIMIT 1
         `.catch(() => []);
         const defaultPlanCode = planRows[0]?.code || 'starter';
 
-        await sql`
-            INSERT INTO cafes (
-                id, slug, name, password, theme, token_version, owner_email, owner_phone, owner_email_verified_at
-            )
-            VALUES (
-                ${cafeId}, ${cafeSlug}, ${cleanCafeName}, ${passwordHash}, 'japandi', 1, ${cleanEmail}, ${cleanPhone}, NULL
-            )
-        `;
-
-        await sql`
-            INSERT INTO cafe_users (
-                id, cafe_id, name, username, email, phone, email_verified_at, password_hash, role, is_active, must_change_password, token_version
-            )
-            VALUES (
-                ${ownerUserId}, ${cafeSlug}, ${cleanOwnerName}, 'owner', ${cleanEmail}, ${cleanPhone}, NULL, ${passwordHash}, 'owner', true, false, 1
-            )
-        `;
-
-        await sql`
-            INSERT INTO subscriptions (
-                id, cafe_slug, plan_code, status, trial_ends_at
-            )
-            VALUES (
-                ${crypto.randomUUID()},
-                ${cafeSlug},
-                ${defaultPlanCode},
-                'trialing',
-                NOW() + (${trialDays} * INTERVAL '1 day')
-            )
-            ON CONFLICT (cafe_slug) DO NOTHING
-        `;
-
-        await sql`
-            INSERT INTO tos_acceptances (id, cafe_slug, user_id, document, version, ip)
-            VALUES
-                (${crypto.randomUUID()}, ${cafeSlug}, ${ownerUserId}, 'terms', ${TOS_VERSION}, ${ip}),
-                (${crypto.randomUUID()}, ${cafeSlug}, ${ownerUserId}, 'privacy', ${TOS_VERSION}, ${ip})
-        `;
-
         const verificationCode = String(crypto.randomInt(100000, 1000000));
         const codeHash = hashSecretToken(`${ownerUserId}:${cleanEmail}:${verificationCode}`);
-        await sql`
-            INSERT INTO email_verification_codes (
-                id, cafe_id, user_id, email, code_hash, attempts, expires_at
-            )
-            VALUES (
-                ${crypto.randomUUID()}, ${cafeSlug}, ${ownerUserId}, ${cleanEmail}, ${codeHash}, 0, NOW() + INTERVAL '10 minutes'
-            )
-        `;
 
-        await Promise.all([
-            sendAndLogEmail(sql, {
-                to: cleanEmail,
-                cafeSlug,
-                template: 'welcome_and_verify',
-                subject: `Welcome to Cafe Chaska — Verify your ${cleanCafeName} account`,
-                text: `Welcome ${cleanOwnerName}! Your Cafe ID is ${cafeSlug} (14-day free trial started). Enter verification code ${verificationCode} within 10 minutes to verify your email.`,
-                html: `<p>Welcome <strong>${cleanOwnerName}</strong>!</p><p>Your Cafe ID is <strong>${cafeSlug}</strong> and your ${trialDays}-day free trial is active.</p><p>Your email verification code is: <strong style="font-size:20px;letter-spacing:3px;">${verificationCode}</strong> (expires in 10 minutes).</p>`,
-            }),
-            recordCafeAudit(sql, {
-                cafeSlug,
-                actorUserId: ownerUserId,
-                actorName: cleanOwnerName,
-                actorRole: 'owner',
-                action: 'signup_created',
-                targetType: 'cafe',
-                targetId: cafeSlug,
-                ip,
-                details: `plan=${defaultPlanCode};trialDays=${trialDays}`,
-            }),
+        await sql.transaction((tx) => [
+            tx`
+                INSERT INTO cafes (
+                    id, slug, name, password, theme, token_version, owner_email, owner_phone, owner_email_verified_at
+                )
+                VALUES (
+                    ${cafeId}, ${cafeSlug}, ${cleanCafeName}, ${passwordHash}, 'japandi', 1, ${cleanEmail}, ${cleanPhone}, NULL
+                )
+            `,
+            tx`
+                INSERT INTO cafe_users (
+                    id, cafe_id, name, username, email, phone, phone_normalized, email_verified_at, email_verification_required, password_hash, role, is_active, must_change_password, token_version
+                )
+                VALUES (
+                    ${ownerUserId}, ${cafeSlug}, ${cleanOwnerName}, 'owner', ${cleanEmail}, ${cleanPhone}, ${normalizedPhone}, NULL, true, ${passwordHash}, 'owner', true, false, 1
+                )
+            `,
+            tx`
+                INSERT INTO subscriptions (
+                    id, cafe_slug, plan_code, status, trial_ends_at
+                )
+                VALUES (
+                    ${crypto.randomUUID()},
+                    ${cafeSlug},
+                    ${defaultPlanCode},
+                    'trialing',
+                    NOW() + (${trialDays} * INTERVAL '1 day')
+                )
+            `,
+            tx`
+                INSERT INTO tos_acceptances (id, cafe_slug, user_id, document, version, ip)
+                VALUES
+                    (${crypto.randomUUID()}, ${cafeSlug}, ${ownerUserId}, 'terms', ${TOS_VERSION}, ${ip}),
+                    (${crypto.randomUUID()}, ${cafeSlug}, ${ownerUserId}, 'privacy', ${TOS_VERSION}, ${ip})
+            `,
+            tx`
+                INSERT INTO trial_claims (id, cafe_slug, email_normalized, phone_normalized)
+                VALUES (${crypto.randomUUID()}, ${cafeSlug}, ${cleanEmail}, ${normalizedPhone})
+            `,
+            tx`
+                INSERT INTO email_verification_codes (
+                    id, cafe_id, user_id, email, code_hash, attempts, expires_at
+                )
+                VALUES (
+                    ${crypto.randomUUID()}, ${cafeSlug}, ${ownerUserId}, ${cleanEmail}, ${codeHash}, 0, NOW() + INTERVAL '10 minutes'
+                )
+            `,
+            tx`
+                INSERT INTO cafe_audit_logs (
+                    id, cafe_slug, actor_user_id, actor_name, actor_role, action, target_type, target_id, ip, details
+                )
+                VALUES (
+                    ${crypto.randomUUID()},
+                    ${cafeSlug},
+                    ${ownerUserId},
+                    ${cleanOwnerName},
+                    'owner',
+                    'signup_created',
+                    'cafe',
+                    ${cafeSlug},
+                    ${ip},
+                    ${`plan=${defaultPlanCode};trialDays=${trialDays}`}
+                )
+            `,
         ]);
+
+        await sendAndLogEmail(sql, {
+            to: cleanEmail,
+            cafeSlug,
+            template: 'welcome_and_verify',
+            subject: `Welcome to Cafe Chaska — Verify your ${cleanCafeName} account`,
+            text: `Welcome ${cleanOwnerName}! Your Cafe ID is ${cafeSlug} (${trialDays}-day free trial started). Enter verification code ${verificationCode} within 10 minutes to verify your email.`,
+            html: `<p>Welcome <strong>${cleanOwnerName}</strong>!</p><p>Your Cafe ID is <strong>${cafeSlug}</strong> and your ${trialDays}-day free trial is active.</p><p>Your email verification code is: <strong style="font-size:20px;letter-spacing:3px;">${verificationCode}</strong> (expires in 10 minutes).</p>`,
+        });
 
         const token = signCafeToken(
             { id: cafeId, slug: cafeSlug, name: cleanCafeName, tokenVersion: 1 },
@@ -228,6 +286,7 @@ export async function POST(request) {
                     username: 'owner',
                     email: cleanEmail,
                     emailVerified: false,
+                    emailVerificationRequired: true,
                     role: 'owner',
                 },
                 verificationRequired: true,
@@ -236,6 +295,12 @@ export async function POST(request) {
         );
         return attachAuthCookie(response, token, request);
     } catch (err) {
+        if (err?.code === '23505') {
+            return NextResponse.json(
+                { message: 'An account or free trial with this email or phone number already exists' },
+                { status: 409 }
+            );
+        }
         console.error('Public signup error:', err?.code || 'unknown');
         return NextResponse.json({ message: 'Failed to create cafe account' }, { status: 500 });
     }

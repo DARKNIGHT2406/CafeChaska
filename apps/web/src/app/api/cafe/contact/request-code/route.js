@@ -25,7 +25,7 @@ export async function POST(request) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireAuth(request, { role: 'owner' });
+        const auth = await requireAuth(request, { role: 'owner', allowUnverifiedEmail: true });
         if (auth.errorResponse) return auth.errorResponse;
 
         await ensureSchema();

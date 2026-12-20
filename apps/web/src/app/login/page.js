@@ -66,7 +66,9 @@ export default function LoginPage() {
             }
 
             if (data.cafe && data.cafe.slug) {
-                if (data.user?.mustChangePassword) {
+                if (data.user?.emailVerificationRequired) {
+                    router.push(`/${data.cafe.slug}/verify-email`);
+                } else if (data.user?.mustChangePassword) {
                     router.push(`/${data.cafe.slug}/change-password`);
                 } else {
                     router.push(getDefaultRouteForRole(data.cafe.slug, data.user?.role));

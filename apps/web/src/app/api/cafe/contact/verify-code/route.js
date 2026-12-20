@@ -19,7 +19,7 @@ export async function POST(request) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireAuth(request, { role: 'owner' });
+        const auth = await requireAuth(request, { role: 'owner', allowUnverifiedEmail: true });
         if (auth.errorResponse) return auth.errorResponse;
 
         await ensureSchema();
@@ -104,11 +104,23 @@ export async function POST(request) {
             SET verified_at = NOW()
             WHERE id = ${active.id}
         `;
-        await sql`
-            UPDATE cafe_users
-            SET email = ${active.email}, email_verified_at = NOW()
-            WHERE id = ${auth.user.id} AND cafe_id = ${auth.cafe.slug}
-        `;
+        try {
+            await sql`
+                UPDATE cafe_users
+                SET email = ${active.email}, email_verified_at = NOW(), email_verification_required = false
+                WHERE id = ${auth.user.id} AND cafe_id = ${auth.cafe.slug}
+            `;
+        } catch (updateErr) {
+            if (updateErr?.code === '42703') {
+                await sql`
+                    UPDATE cafe_users
+                    SET email = ${active.email}, email_verified_at = NOW()
+                    WHERE id = ${auth.user.id} AND cafe_id = ${auth.cafe.slug}
+                `;
+            } else {
+                throw updateErr;
+            }
+        }
         await sql`
             UPDATE cafes
             SET owner_email = ${active.email}, owner_email_verified_at = NOW()

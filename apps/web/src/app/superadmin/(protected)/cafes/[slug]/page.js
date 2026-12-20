@@ -18,7 +18,6 @@ export default function SuperAdminCafeDetailPage({ params }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
-    const [resetUrl, setResetUrl] = useState('');
     const [trialDays, setTrialDays] = useState(14);
     const [selectedPlan, setSelectedPlan] = useState('');
 
@@ -83,9 +82,6 @@ export default function SuperAdminCafeDetailPage({ params }) {
                 return;
             }
             setMessage(data.message || 'Action completed');
-            if (data.resetUrl) {
-                setResetUrl(data.resetUrl);
-            }
             await refreshDetail();
         } catch {
             setError('Failed to execute action');
@@ -136,19 +132,6 @@ export default function SuperAdminCafeDetailPage({ params }) {
             {message && (
                 <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-xl text-sm">
                     {message}
-                </div>
-            )}
-            {resetUrl && (
-                <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2">
-                    <p className="text-xs font-bold text-amber-950">
-                        One-Time Owner Reset Link (expires in 30 minutes — share securely, do not reuse)
-                    </p>
-                    <input
-                        readOnly
-                        value={resetUrl}
-                        onFocus={(e) => e.target.select()}
-                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-amber-300 rounded-lg"
-                    />
                 </div>
             )}
 
@@ -243,7 +226,7 @@ export default function SuperAdminCafeDetailPage({ params }) {
                         onClick={() => runAction({ action: 'generate_reset_link' })}
                         className="px-4 py-2 rounded-xl border border-wood/30 text-wood text-xs font-bold hover:bg-cream disabled:opacity-50"
                     >
-                        Generate Owner Password Reset Link
+                        Email Owner Password Reset Link
                     </button>
                 </div>
             </section>

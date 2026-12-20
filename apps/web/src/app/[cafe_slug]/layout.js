@@ -35,7 +35,9 @@ async function loadAuthenticatedSession(cafeSlug) {
         try {
             const userRows = await sql`
                 SELECT id, cafe_id, name, username, email, email_verified_at, phone, role,
-                       is_active, must_change_password, COALESCE(token_version, 1) AS token_version
+                       is_active, must_change_password,
+                       COALESCE(email_verification_required, false) AS email_verification_required,
+                       COALESCE(token_version, 1) AS token_version
                 FROM cafe_users
                 WHERE id = ${userId} AND cafe_id = ${cafeSlug}
                 LIMIT 1
@@ -72,6 +74,7 @@ async function loadAuthenticatedSession(cafeSlug) {
                 username: userRow.username,
                 email: userRow.email || null,
                 emailVerified: Boolean(userRow.email_verified_at),
+                emailVerificationRequired: Boolean(userRow.email_verification_required && !userRow.email_verified_at),
                 phone: userRow.phone || '',
                 role: liveRole,
                 isActive: true,
@@ -141,6 +144,10 @@ export default async function CafeLayout({ children, params }) {
 
     const headerList = await headers();
     const pathname = headerList.get('x-pathname') || '';
+
+    if (session.user.emailVerificationRequired && !pathname.endsWith('/verify-email')) {
+        redirect(`/${cafe_slug}/verify-email`);
+    }
 
     if (session.user.mustChangePassword && !pathname.endsWith('/change-password')) {
         redirect(`/${cafe_slug}/change-password`);

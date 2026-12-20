@@ -80,15 +80,34 @@ export async function POST(request) {
         let cafeUsersAvailable = true;
 
         try {
-            const userRows = await sql`
-                SELECT u.id, u.cafe_id, u.name, u.username, u.email, u.password_hash, u.role,
-                       u.is_active, u.must_change_password, COALESCE(u.token_version, 1) AS token_version,
-                       c.id AS cafe_row_id, c.slug AS cafe_slug, c.name AS cafe_name, c.logo_url, c.theme
-                FROM cafe_users u
-                JOIN cafes c ON c.slug = u.cafe_id
-                WHERE u.cafe_id = ${trimmedCafeId} AND u.username = ${normalizedUsername}
-                LIMIT 1
-            `;
+            let userRows;
+            try {
+                userRows = await sql`
+                    SELECT u.id, u.cafe_id, u.name, u.username, u.email, u.email_verified_at, u.password_hash, u.role,
+                           u.is_active, u.must_change_password,
+                           COALESCE(u.email_verification_required, false) AS email_verification_required,
+                           COALESCE(u.token_version, 1) AS token_version,
+                           c.id AS cafe_row_id, c.slug AS cafe_slug, c.name AS cafe_name, c.logo_url, c.theme
+                    FROM cafe_users u
+                    JOIN cafes c ON c.slug = u.cafe_id
+                    WHERE u.cafe_id = ${trimmedCafeId} AND u.username = ${normalizedUsername}
+                    LIMIT 1
+                `;
+            } catch (colErr) {
+                if (colErr?.code === '42703') {
+                    userRows = await sql`
+                        SELECT u.id, u.cafe_id, u.name, u.username, u.email, u.password_hash, u.role,
+                               u.is_active, u.must_change_password, COALESCE(u.token_version, 1) AS token_version,
+                               c.id AS cafe_row_id, c.slug AS cafe_slug, c.name AS cafe_name, c.logo_url, c.theme
+                        FROM cafe_users u
+                        JOIN cafes c ON c.slug = u.cafe_id
+                        WHERE u.cafe_id = ${trimmedCafeId} AND u.username = ${normalizedUsername}
+                        LIMIT 1
+                    `;
+                } else {
+                    throw colErr;
+                }
+            }
             if (userRows.length > 0) {
                 const row = userRows[0];
                 matchedCafe = {
@@ -109,6 +128,7 @@ export async function POST(request) {
                     role: row.role,
                     isActive: row.is_active !== false,
                     mustChangePassword: Boolean(row.must_change_password),
+                    emailVerificationRequired: Boolean(row.email_verification_required && !row.email_verified_at),
                     tokenVersion: Number(row.token_version),
                 };
             }
@@ -217,6 +237,7 @@ export async function POST(request) {
                 username: matchedUser.username,
                 role: matchedUser.role,
                 mustChangePassword: matchedUser.mustChangePassword,
+                emailVerificationRequired: Boolean(matchedUser.emailVerificationRequired),
             },
         });
         return attachAuthCookie(response, token, request);

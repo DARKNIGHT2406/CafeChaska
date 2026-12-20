@@ -17,6 +17,7 @@ vi.mock('@/lib/db', async () => {
     };
 });
 
+const { setEmailProviderForTests } = await import('@/lib/emailProvider');
 const { POST: cafeLogin } = await import('@/app/api/auth/login/route.js');
 const { GET: cafeSettings } = await import('@/app/api/cafe/settings/route.js');
 const { POST: superLogin } = await import('@/app/api/superadmin/login/route.js');
@@ -31,6 +32,7 @@ const sql003 = fs.readFileSync(path.join(migrationsDir, '003_cafe_users_and_role
 const sql004 = fs.readFileSync(path.join(migrationsDir, '004_owner_contact_and_reset_tokens.sql'), 'utf8');
 const sql005 = fs.readFileSync(path.join(migrationsDir, '005_plans_subscriptions_and_onboarding.sql'), 'utf8');
 const sql005b = fs.readFileSync(path.join(migrationsDir, '005b_platform_admins.sql'), 'utf8');
+const sql007 = fs.readFileSync(path.join(migrationsDir, '007_signup_and_verification_guards.sql'), 'utf8');
 
 function extractCookie(res, name) {
     const raw = res.headers.get('set-cookie') || '';
@@ -56,6 +58,7 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
     let pg;
     let cafeToken;
     let platformToken;
+    let sentEmails = [];
 
     beforeAll(async () => {
         process.env.PLATFORM_JWT_SECRET = 'platform_super_secret_minimum_32_chars!';
@@ -80,6 +83,12 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
         for (const stmt of splitSqlStatements(sql005)) await activeSql.query(stmt);
         for (const stmt of splitSqlStatements(sql005b)) await activeSql.query(stmt);
         for (const stmt of splitSqlStatements(sql005b)) await activeSql.query(stmt); // idempotent rerun
+        for (const stmt of splitSqlStatements(sql007)) await activeSql.query(stmt);
+
+        setEmailProviderForTests(async (msg) => {
+            sentEmails.push(msg);
+            return { ok: true, provider: 'fake-test', providerMessageId: `msg-${sentEmails.length}` };
+        });
 
         const adminHash = bcrypt.hashSync('PlatformAdminPass123!', 4);
         await activeSql`
@@ -107,10 +116,12 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
 
     afterEach(() => {
         process.env.PLATFORM_JWT_SECRET = 'platform_super_secret_minimum_32_chars!';
+        sentEmails = [];
     });
 
     afterAll(async () => {
         delete process.env.PLATFORM_JWT_SECRET;
+        setEmailProviderForTests(null);
         await pg?.close();
     });
 
@@ -205,6 +216,26 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
         );
         expect(unsuspRes.status).toBe(200);
 
+        // Owner has no verified email yet -> refuse cleanly without creating token or returning any link
+        const unverifiedResetRes = await superCafeAction(
+            makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/action', {
+                cookie: `platform_token=${platformToken}`,
+                body: { action: 'generate_reset_link' },
+            }),
+            { params: Promise.resolve({ slug: 'CAFE_P4' }) }
+        );
+        expect(unverifiedResetRes.status).toBe(400);
+        const unverifiedResetJson = await unverifiedResetRes.json();
+        expect(unverifiedResetJson.message).toMatch(/no verified email/i);
+        expect(sentEmails.length).toBe(0);
+
+        // Verify owner's email, then trigger reset link -> emailed ONLY to verified email, NEVER returned to superadmin
+        await activeSql`
+            UPDATE cafe_users
+            SET email = 'owner-p4@cafechaska.in', email_verified_at = NOW()
+            WHERE cafe_id = 'CAFE_P4' AND role = 'owner'
+        `;
+
         const resetLinkRes = await superCafeAction(
             makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/action', {
                 cookie: `platform_token=${platformToken}`,
@@ -214,10 +245,19 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
         );
         expect(resetLinkRes.status).toBe(200);
         const resetData = await resetLinkRes.json();
-        const resetToken = new URL(resetData.resetUrl).searchParams.get('token');
-        expect(resetToken).toBeTruthy();
+        expect(resetData.sentToVerifiedEmail).toBe(true);
+        expect(resetData.resetUrl).toBeUndefined();
+        expect(resetData.resetPath).toBeUndefined();
+        expect(JSON.stringify(resetData)).not.toContain('reset-password');
+        expect(JSON.stringify(resetData)).not.toContain('token=');
 
-        // Owner uses super-admin generated link to set new password; old cafe session is invalidated!
+        expect(sentEmails.length).toBe(1);
+        expect(sentEmails[0].to).toBe('owner-p4@cafechaska.in');
+        const urlMatch = String(sentEmails[0].text || '').match(/https?:\/\/[^\s]+\/reset-password\?token=([^\s]+)/);
+        expect(urlMatch).toBeTruthy();
+        const resetToken = decodeURIComponent(urlMatch[1]);
+
+        // Owner uses emailed link to set new password; old cafe session is invalidated!
         const resetExec = await resetPasswordRoute(
             makeReq('http://localhost:3000/api/auth/reset-password', {
                 body: { token: resetToken, newPassword: 'BrandNewOwnerPass123!' },

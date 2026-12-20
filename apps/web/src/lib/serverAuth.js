@@ -176,7 +176,7 @@ function isMissingTableError(err) {
     return code === '42P01' || (msg.includes('relation') && msg.includes('does not exist'));
 }
 
-export async function requireAuth(request, { cafeId, permission, role, allowMustChangePassword = false } = {}) {
+export async function requireAuth(request, { cafeId, permission, role, allowMustChangePassword = false, allowUnverifiedEmail = false } = {}) {
     let secret;
     try {
         secret = getJwtSecret();
@@ -225,7 +225,9 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
         try {
             const userRows = await sql`
                 SELECT id, cafe_id, name, username, email, email_verified_at, phone, role,
-                       is_active, must_change_password, COALESCE(token_version, 1) AS token_version
+                       is_active, must_change_password,
+                       COALESCE(email_verification_required, false) AS email_verification_required,
+                       COALESCE(token_version, 1) AS token_version
                 FROM cafe_users
                 WHERE id = ${userId} AND cafe_id = ${cafeSlug}
                 LIMIT 1
@@ -267,6 +269,7 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
                 username: userRow.username,
                 email: userRow.email || null,
                 emailVerified: Boolean(userRow.email_verified_at),
+                emailVerificationRequired: Boolean(userRow.email_verification_required && !userRow.email_verified_at),
                 phone: userRow.phone || '',
                 role: liveRole,
                 isActive: userRow.is_active !== false,
@@ -300,6 +303,18 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
             };
         } else {
             return { errorResponse: NextResponse.json({ message: 'Invalid auth token' }, { status: 401 }) };
+        }
+
+        if (liveUser.emailVerificationRequired && !allowUnverifiedEmail) {
+            return {
+                errorResponse: NextResponse.json(
+                    {
+                        message: 'Email verification required before accessing admin features',
+                        emailVerificationRequired: true,
+                    },
+                    { status: 403 }
+                ),
+            };
         }
 
         if (liveUser.mustChangePassword && !allowMustChangePassword) {

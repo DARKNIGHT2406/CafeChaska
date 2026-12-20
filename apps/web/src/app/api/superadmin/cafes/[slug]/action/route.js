@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { ensureSchema, getSql } from '@/lib/db';
 import { recordCafeAudit } from '@/lib/auditLog';
-import { hashSecretToken } from '@/lib/emailProvider';
+import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { recordPlatformAudit, requirePlatformAdmin } from '@/lib/platformAuth';
 import { getClientIp } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
@@ -126,7 +126,7 @@ export async function POST(request, context) {
             resultPayload = { ok: true, message: 'Cafe reactivated.' };
         } else if (input.action === 'generate_reset_link') {
             const ownerRows = await sql`
-                SELECT id, cafe_id, name
+                SELECT id, cafe_id, name, email, email_verified_at
                 FROM cafe_users
                 WHERE cafe_id = ${slug} AND role = 'owner'
                 LIMIT 1
@@ -138,6 +138,13 @@ export async function POST(request, context) {
                 );
             }
             const owner = ownerRows[0];
+            if (!owner.email || !owner.email_verified_at) {
+                return NextResponse.json(
+                    { message: 'Cannot send password reset link: cafe owner has no verified email address' },
+                    { status: 400 }
+                );
+            }
+
             const rawToken = crypto.randomBytes(32).toString('base64url');
             const tokenHash = hashSecretToken(rawToken);
             await sql`
@@ -151,15 +158,26 @@ export async function POST(request, context) {
                     ${ip}
                 )
             `;
-            const origin = new URL(request.url).origin;
-            const resetPath = `/reset-password?token=${encodeURIComponent(rawToken)}`;
-            auditDetails = `ownerUserId=${owner.id}`;
+
+            const origin = process.env.FRONTEND_URL?.trim() || new URL(request.url).origin;
+            const cleanOrigin = origin.replace(/\/+$/, '');
+            const resetUrl = `${cleanOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+            await sendAndLogEmail(sql, {
+                to: String(owner.email),
+                cafeSlug: slug,
+                template: 'superadmin_owner_password_reset',
+                subject: `Cafe Chaska — Password reset for ${cafeRows[0].name || slug}`,
+                text: `A platform administrator initiated a password reset for ${cafeRows[0].name || slug} (${slug}). Open this one-time link within 30 minutes to set a new password: ${resetUrl}`,
+                html: `<p>A platform administrator initiated a password reset for <strong>${cafeRows[0].name || slug}</strong> (${slug}).</p><p><a href="${resetUrl}">Reset your password</a> (single-use, expires in 30 minutes).</p>`,
+            });
+
+            auditDetails = `ownerUserId=${owner.id};sentToVerifiedEmail=true`;
             resultPayload = {
                 ok: true,
-                resetUrl: `${origin}${resetPath}`,
-                resetPath,
+                sentToVerifiedEmail: true,
                 expiresInMinutes: 30,
-                message: 'One-time owner password reset link generated (valid for 30 minutes).',
+                message: "One-time password reset link sent to the owner's verified email.",
             };
         }
 

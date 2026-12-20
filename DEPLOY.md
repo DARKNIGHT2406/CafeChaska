@@ -37,7 +37,7 @@ node scripts/reset-default-passwords.mjs
 
 ---
 
-## Step 3: Migrations 001 + 003 -> 004 -> 005 -> 005b -> 006 Run Karo (Additive Only)
+## Step 3: Migrations 001 + 003 -> 004 -> 005 -> 005b -> 006 -> 007 Run Karo (Additive Only)
 Ye saari migrations purely additive aur idempotent (`IF NOT EXISTS`) hain aur purane logins, tables, ya orders ko nahi todti:
 1. `001_schema_and_indexes.sql`
 2. `003_cafe_users_and_roles.sql` (`cafe_users` banata hai aur existing cafe owners ko username `'owner'` ke saath backfill karta hai)
@@ -45,6 +45,7 @@ Ye saari migrations purely additive aur idempotent (`IF NOT EXISTS`) hain aur pu
 4. `005_plans_subscriptions_and_onboarding.sql` (`plans`, `subscriptions` backfill with `'legacy'` active plan, `billing_events`, `tos_acceptances`)
 5. `005b_platform_admins.sql` (`platform_admins`, `platform_audit_logs`)
 6. `006_gst_invoice_counters.sql` (`gst_invoice_counters` aur `orders.gst_invoice_number`)
+7. `007_signup_and_verification_guards.sql` (`email_verification_required`, `phone_normalized`, aur `trial_claims` deduplication)
 
 Pehle Neon Staging branch par test karein, fir Production par:
 
@@ -54,7 +55,7 @@ npm run migrate -- --dry-run
 npm run migrate
 ```
 - Target DB host confirm karne ke baad hi migration chalegi.
-- Confirm output mein confirm karein ki `003` -> `004` -> `005` -> `005b` -> `006` cleanly apply ho gayi hain.
+- Confirm output mein confirm karein ki `003` -> `004` -> `005` -> `005b` -> `006` -> `007` cleanly apply ho gayi hain.
 
 ---
 
@@ -78,7 +79,7 @@ node scripts/create-platform-admin.mjs --email ops@yourdomain.com --name "Platfo
      - `BILLING_ENABLED=false` (pehle OFF rakhein, Razorpay setup ke baad `'true'` karein)
      - `RESEND_API_KEY`, `MAIL_FROM` (owner verification & password reset emails ke liye)
      - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (jab billing enable karein)
-     - `TRIAL_DAYS=14`, `BILLING_GRACE_DAYS=7`, optional `CAPTCHA_SECRET_KEY`
+     - `TRIAL_DAYS=14`, `BILLING_GRACE_DAYS=7`, optional `CAPTCHA_SECRET_KEY` + `CAPTCHA_VERIFY_URL`
 3. Vercel Production deployment **Ready** hone ka wait karein.
 
 ---

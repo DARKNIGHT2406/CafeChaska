@@ -18,7 +18,8 @@ export default function Sidebar({ cafeSlug }) {
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [pendingCount, setPendingCount] = useState(0);
 
-    const isAuthorizedAdmin = isAuthenticated && cafe?.slug === cafeSlug;
+    const isOnboardingLocked = Boolean(user?.emailVerificationRequired || user?.mustChangePassword);
+    const isAuthorizedAdmin = isAuthenticated && cafe?.slug === cafeSlug && !isOnboardingLocked;
     const canViewOrders = isAuthorizedAdmin && can(PERMISSIONS.ORDERS_VIEW);
 
     const fetchPendingCount = useCallback(async () => {
@@ -88,7 +89,9 @@ export default function Sidebar({ cafeSlug }) {
         return () => clearInterval(interval);
     }, [canViewOrders, streamConnected, fetchPendingCount]);
 
-    const links = [
+    const links = isOnboardingLocked
+        ? []
+        : [
         ...(can(PERMISSIONS.DASHBOARD_VIEW)
             ? [{ name: 'Dashboard', href: `/${cafeSlug}/dashboard`, icon: '📊' }]
             : []),

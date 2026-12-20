@@ -210,6 +210,26 @@ export async function isCafeAcceptingCustomerOrders(
     sql: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Record<string, unknown>[]>,
     cafeSlug: string
 ): Promise<boolean> {
+    try {
+        const unverifiedRows = await sql`
+            SELECT id, COALESCE(email_verification_required, false) AS email_verification_required, email_verified_at
+            FROM cafe_users
+            WHERE cafe_id = ${cafeSlug}
+              AND role = 'owner'
+              AND email_verification_required = true
+              AND email_verified_at IS NULL
+            LIMIT 1
+        `;
+        if (unverifiedRows.some((r) => Boolean(r.email_verification_required) && !r.email_verified_at)) {
+            return false;
+        }
+    } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code !== '42P01' && code !== '42703') {
+            throw err;
+        }
+    }
+
     if (!isBillingEnabled()) return true;
     const { entitlement } = await loadCafeEntitlement(sql, cafeSlug);
     return entitlement.allowed;

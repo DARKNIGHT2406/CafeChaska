@@ -62,3 +62,10 @@ From `apps/web/src/app/api/orders/[cafeId]/stream/route.js` and `apps/web/src/li
    - If concurrent active cafe admin tabs exceed ~`100` (where continuous `4.5s` DB polling drives significant Neon compute hours), decouple kitchen notifications from Postgres polling using **Upstash Redis Pub/Sub (or Vercel Queues / Ably / Pusher)**:
      - On `POST /api/orders`, `claim-payment`, and `PATCH /status`, publish `{ orderId, updatedAt }` to channel `cafe-orders:${cafeId}`.
      - Admin clients subscribe via push (or long-poll wakeups), querying Neon Postgres **only when an actual order event arrives**, cutting idle DB queries by **>95%**.
+
+---
+
+## 5. HSTS Rollout & When to Raise `Strict-Transport-Security`
+
+- `apps/web/next.config.mjs` currently sets `Strict-Transport-Security: max-age=15552000` (`180` days) without `includeSubDomains` or `preload`.
+- **When to raise it:** Keep `max-age=15552000` while custom domains, subdomains, or staging hosts are still being provisioned. Only increase `max-age` to `31536000`–`63072000` (1–2 years) and add `includeSubDomains` after verifying valid TLS/HTTPS across **every** apex and subdomain on your primary domain so browsers never get locked out of a non-HTTPS subdomain.

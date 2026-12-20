@@ -18,7 +18,7 @@ describe('Phase 4: Region pinning, maxDuration limits, security headers & securi
         const rootHeaders = headerGroups.find((g) => g.source === '/(.*)')?.headers || [];
         const byKey = Object.fromEntries(rootHeaders.map((h) => [h.key, h.value]));
 
-        expect(byKey['Strict-Transport-Security']).toBe('max-age=63072000; includeSubDomains');
+        expect(byKey['Strict-Transport-Security']).toBe('max-age=15552000');
         expect(byKey['X-Content-Type-Options']).toBe('nosniff');
         expect(byKey['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
         // CSP untouched for OCR/PDF compatibility

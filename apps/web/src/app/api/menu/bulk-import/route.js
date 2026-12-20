@@ -10,6 +10,7 @@ import {
     rejectClientTenantFields,
     verifyRouteOwnershipFromReferer,
 } from '@/lib/menuAiValidation';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -141,7 +142,7 @@ export async function POST(request) {
             { status: 201 }
         );
     } catch (err) {
-        console.error('Bulk menu import error:', err?.code || err?.message || 'unknown');
+        captureServerError({ err, route: '/api/menu/bulk-import', message: 'Bulk menu import error' });
         return NextResponse.json(
             { message: 'Failed to import menu items. No partial changes were saved.' },
             { status: 500 }

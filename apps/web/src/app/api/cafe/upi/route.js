@@ -12,6 +12,7 @@ import {
 } from '@/lib/rateLimit';
 import { buildUpiPaymentPayload, validateUpiConfig } from '@/lib/upi';
 import { recordUpiSettingsAudit } from '@/lib/paymentAudit';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -182,7 +183,7 @@ export async function PATCH(request) {
 
         return NextResponse.json({ cafe, previewUpi });
     } catch (err) {
-        console.error('Update cafe UPI settings error:', err?.code || err?.message || 'unknown');
+        captureServerError({ err, route: '/api/cafe/upi', message: 'Update cafe UPI settings error' });
         return NextResponse.json({ message: 'Failed to update UPI payment settings' }, { status: 500 });
     }
 }

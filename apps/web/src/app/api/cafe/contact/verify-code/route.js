@@ -5,6 +5,7 @@ import { recordCafeAudit } from '@/lib/auditLog';
 import { constantTimeHexEqual, hashSecretToken } from '@/lib/emailProvider';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -147,7 +148,7 @@ export async function POST(request) {
                 { status: 503 }
             );
         }
-        console.error('Verify contact code error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/cafe/contact/verify-code', message: 'Verify contact code error' });
         return NextResponse.json({ message: 'Failed to verify code' }, { status: 500 });
     }
 }

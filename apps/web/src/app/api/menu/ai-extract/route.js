@@ -14,6 +14,7 @@ import {
     sanitizeMenuText,
     validateUploadedMenuFiles,
 } from '@/lib/menuAiValidation';
+import { captureServerError, logError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -115,7 +116,7 @@ export async function POST(request) {
 
         const apiKey = process.env.GEMINI_API_KEY;
         if (!apiKey || !apiKey.trim()) {
-            console.error('CRITICAL: GEMINI_API_KEY is not configured');
+            logError({ route: '/api/menu/ai-extract', code: 'GEMINI_KEY_MISSING', message: 'GEMINI_API_KEY is not configured' });
             return NextResponse.json(
                 { message: 'AI Menu Extraction is not configured on the server (missing GEMINI_API_KEY).' },
                 { status: 503 }
@@ -201,7 +202,7 @@ export async function POST(request) {
             truncated,
         });
     } catch (err) {
-        console.error('AI menu extract error:', err?.status || err?.code || 'unknown');
+        captureServerError({ err, route: '/api/menu/ai-extract', message: 'AI menu extract error' });
         return NextResponse.json(
             { message: 'Failed to analyze menu files right now. Please try again.' },
             { status: 500 }

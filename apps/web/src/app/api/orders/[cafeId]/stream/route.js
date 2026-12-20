@@ -6,6 +6,7 @@ import {
     SSE_OVERLAP_LOOKBACK_SECONDS,
     SSE_POLL_INTERVAL_MS,
 } from '@/lib/sseCursor';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -101,7 +102,7 @@ export async function GET(request, context) {
                         send(': ping\n\n');
                     }
                 } catch (err) {
-                    console.error('SSE poll error:', err);
+                    captureServerError({ err, route: '/api/orders/[cafeId]/stream', message: 'SSE poll error' });
                     send(': ping\n\n');
                 }
             }

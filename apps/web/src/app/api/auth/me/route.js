@@ -3,6 +3,7 @@ import { getSql } from '@/lib/db';
 import { isBillingEnabled, loadCafeEntitlement } from '@/lib/billing';
 import { getCafeBySlug } from '@/lib/cafeSettings';
 import { requireAuth } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -50,7 +51,7 @@ export async function GET(request) {
             },
         });
     } catch (err) {
-        console.error('Get current auth user error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/auth/me', message: 'Get current auth user error' });
         return NextResponse.json({ message: 'Failed to load profile' }, { status: 500 });
     }
 }

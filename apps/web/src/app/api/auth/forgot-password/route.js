@@ -5,6 +5,7 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { recordCafeAudit } from '@/lib/auditLog';
 import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -119,7 +120,7 @@ export async function POST(request) {
 
         return NextResponse.json({ message: GENERIC_MESSAGE });
     } catch (err) {
-        console.error('Forgot password error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/auth/forgot-password', message: 'Forgot password error' });
         return NextResponse.json({ message: GENERIC_MESSAGE });
     }
 }

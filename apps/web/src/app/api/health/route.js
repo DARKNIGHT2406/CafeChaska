@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -13,7 +14,7 @@ export async function GET() {
             headers: { 'Content-Type': 'text/plain' },
         });
     } catch (err) {
-        console.error('Health check failed:', err);
+        captureServerError({ err, route: '/api/health', message: 'Health check failed' });
         return NextResponse.json({ message: 'Database unavailable' }, { status: 500 });
     }
 }

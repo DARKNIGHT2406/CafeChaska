@@ -6,6 +6,7 @@ import { PERMISSIONS } from '@/lib/permissions';
 import { getClientIp } from '@/lib/rateLimit';
 import { getRazorpayTransport } from '@/lib/razorpay';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -62,7 +63,7 @@ export async function POST(request) {
             cancelAtPeriodEnd: true,
         });
     } catch (err) {
-        console.error('Cancel subscription error:', err?.message || 'unknown');
+        captureServerError({ err, route: '/api/billing/cancel', message: 'Cancel subscription error' });
         return NextResponse.json({ message: 'Failed to cancel subscription' }, { status: 500 });
     }
 }

@@ -50,6 +50,7 @@ export default function PrivacyPolicyPage() {
                     <li><strong>Google Gemini:</strong> Optional AI menu image/PDF digitization when triggered by a cafe admin.</li>
                     <li><strong>Razorpay:</strong> Platform SaaS subscription billing for cafes (kept separate from customer food payments).</li>
                     <li><strong>Resend:</strong> Transactional email delivery (verification codes, password resets, and onboarding emails).</li>
+                    <li><strong>Sentry:</strong> Error monitoring and diagnostics for unexpected server or browser failures (configured with PII scrubbing and without intentionally sending personal data).</li>
                 </ul>
             </section>
 

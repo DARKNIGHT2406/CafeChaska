@@ -5,6 +5,7 @@ import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
 import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -108,7 +109,7 @@ export async function POST(request) {
         `;
         return NextResponse.json(mapMenuItem(rows[0]), { status: 201 });
     } catch (err) {
-        console.error('Create menu item error:', err);
+        captureServerError({ err, route: '/api/menu-items', message: 'Create menu item error' });
         return NextResponse.json({ message: 'Failed to create menu item' }, { status: 500 });
     }
 }

@@ -10,6 +10,7 @@ import {
     incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -257,7 +258,7 @@ export async function POST(request) {
         });
         return attachAuthCookie(response, token, request);
     } catch (err) {
-        console.error('Login Error:', err);
+        captureServerError({ err, route: '/api/auth/login', message: 'Login Error' });
         return NextResponse.json({ message: 'Login failed' }, { status: 500 });
     }
 }

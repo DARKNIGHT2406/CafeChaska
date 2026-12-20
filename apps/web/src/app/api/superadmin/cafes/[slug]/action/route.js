@@ -7,6 +7,7 @@ import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { recordPlatformAudit, requirePlatformAdmin } from '@/lib/platformAuth';
 import { getClientIp } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -205,7 +206,7 @@ export async function POST(request, context) {
 
         return NextResponse.json(resultPayload);
     } catch (err) {
-        console.error('Platform cafe action error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/superadmin/cafes/[slug]/action', message: 'Platform cafe action error' });
         return NextResponse.json({ message: 'Failed to execute platform action' }, { status: 500 });
     }
 }

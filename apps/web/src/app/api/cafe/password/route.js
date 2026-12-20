@@ -16,6 +16,7 @@ import {
     signCafeToken,
     verifySameOrigin,
 } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -46,7 +47,7 @@ async function recordPasswordAudit(sql, { cafeSlug, actorUserId = '', actorName 
             `.catch(() => {});
             return;
         }
-        console.error('Password audit log write failed:', auditErr?.code || 'unknown');
+        captureServerError({ err: auditErr, route: '/api/cafe/password', message: 'Password audit log write failed' });
     }
 }
 
@@ -210,7 +211,7 @@ export async function PATCH(request) {
         const response = NextResponse.json({ message: 'Password updated successfully' });
         return attachAuthCookie(response, freshToken, request);
     } catch (err) {
-        console.error('Change cafe password error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/cafe/password', message: 'Change cafe password error' });
         return NextResponse.json({ message: 'Failed to update password' }, { status: 500 });
     }
 }

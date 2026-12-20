@@ -4,6 +4,7 @@ import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
 import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -32,7 +33,7 @@ export async function GET(request, context) {
 
         return NextResponse.json(rows.map(mapMenuItem));
     } catch (err) {
-        console.error('List menu items error:', err);
+        captureServerError({ err, route: '/api/menu-items/[id]', message: 'List menu items error' });
         return NextResponse.json({ message: 'Failed to load menu items' }, { status: 500 });
     }
 }
@@ -156,7 +157,7 @@ export async function PUT(request, context) {
         `;
         return NextResponse.json(mapMenuItem(rows[0]));
     } catch (err) {
-        console.error('Update menu item error:', err);
+        captureServerError({ err, route: '/api/menu-items/[id]', message: 'Update menu item error' });
         return NextResponse.json({ message: 'Failed to update menu item' }, { status: 500 });
     }
 }
@@ -188,7 +189,7 @@ export async function DELETE(request, context) {
 
         return NextResponse.json({ message: 'Item deleted' });
     } catch (err) {
-        console.error('Delete menu item error:', err);
+        captureServerError({ err, route: '/api/menu-items/[id]', message: 'Delete menu item error' });
         return NextResponse.json({ message: 'Failed to delete menu item' }, { status: 500 });
     }
 }

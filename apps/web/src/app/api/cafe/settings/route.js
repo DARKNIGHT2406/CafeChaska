@@ -34,7 +34,22 @@ export async function GET(request) {
             : null;
 
         const dailyOrderCode = cafe.orderCodeEnabled ? deriveDailyOrderCode(cafe.slug) : null;
-        return NextResponse.json({ cafe, previewUpi, dailyOrderCode });
+        return NextResponse.json({
+            cafe,
+            previewUpi,
+            dailyOrderCode,
+            user: {
+                id: auth.user.id,
+                name: auth.user.name,
+                username: auth.user.username,
+                email: auth.user.email || null,
+                emailVerified: Boolean(auth.user.emailVerified),
+                emailVerificationRequired: Boolean(auth.user.emailVerificationRequired),
+                phone: auth.user.phone || '',
+                role: auth.user.role,
+                mustChangePassword: Boolean(auth.user.mustChangePassword),
+            },
+        });
     } catch (err) {
         console.error('Get cafe settings error:', err);
         return NextResponse.json({ message: 'Failed to load cafe settings' }, { status: 500 });

@@ -20,6 +20,7 @@ const { setEmailProviderForTests, hashSecretToken } = await import('@/lib/emailP
 const { POST: loginRoute } = await import('@/app/api/auth/login/route.js');
 const { POST: requestCodeRoute } = await import('@/app/api/cafe/contact/request-code/route.js');
 const { POST: verifyCodeRoute } = await import('@/app/api/cafe/contact/verify-code/route.js');
+const { GET: getCafeSettingsRoute } = await import('@/app/api/cafe/settings/route.js');
 const { POST: forgotPasswordRoute } = await import('@/app/api/auth/forgot-password/route.js');
 const { POST: resetPasswordRoute } = await import('@/app/api/auth/reset-password/route.js');
 const { GET: listOrders } = await import('@/app/api/orders/[cafeId]/route.js');
@@ -106,15 +107,47 @@ describe('Phase 2: Owner email verification, forgot-password reset, anti-enumera
                 body: { email: 'owner-noconfig@cafe.test', phone: '+91 9876543210' },
             }));
             expect(res.status).toBe(200);
+            const resJson = await res.json();
+            expect(resJson.delivered).toBe(false);
+            expect(resJson.errorCode).toBe('missing_config');
             const outbox = await activeSql`SELECT status, error_code FROM email_outbox ORDER BY created_at DESC LIMIT 1`;
             expect(outbox[0].status).toBe('skipped');
             expect(outbox[0].error_code).toBe('missing_config');
+
+            // In production NODE_ENV, missing RESEND_API_KEY/MAIL_FROM fails cleanly with 503 (never 500)
+            const prevNodeEnv = process.env.NODE_ENV;
+            process.env.NODE_ENV = 'production';
+            try {
+                const prodRes = await requestCodeRoute(makeReq('http://localhost:3000/api/cafe/contact/request-code', {
+                    token: ownerToken,
+                    ip: '198.51.100.199',
+                    body: { email: 'owner-noconfig@cafe.test', phone: '+91 9876543210' },
+                }));
+                expect(prodRes.status).toBe(503);
+                const prodJson = await prodRes.json();
+                expect(prodJson.errorCode).toBe('missing_config');
+                expect(prodJson.message).toMatch(/RESEND_API_KEY|MAIL_FROM/i);
+            } finally {
+                process.env.NODE_ENV = prevNodeEnv;
+            }
         } finally {
             if (prevKey !== undefined) process.env.RESEND_API_KEY = prevKey;
         }
     });
 
     it('verifies owner email via 6-digit code, blocks >5 failed attempts, and blocks reset until verified', async () => {
+        // Expired verification code must be rejected with 400 when no active code exists
+        await activeSql`
+            INSERT INTO email_verification_codes (id, cafe_id, user_id, email, code_hash, attempts, expires_at)
+            VALUES ('otp-exp-1', 'CAFE001', 'owner-CAFE001', 'owner@cafe.test', ${hashSecretToken('owner-CAFE001:owner@cafe.test:999999')}, 0, NOW() - INTERVAL '1 minute')
+        `;
+        const expiredOtpRes = await verifyCodeRoute(makeReq('http://localhost:3000/api/cafe/contact/verify-code', {
+            token: ownerToken,
+            ip: '198.51.100.209',
+            body: { code: '999999' },
+        }));
+        expect(expiredOtpRes.status).toBe(400);
+
         // Request verification code
         const reqCodeRes = await requestCodeRoute(makeReq('http://localhost:3000/api/cafe/contact/request-code', {
             token: ownerToken,
@@ -164,7 +197,6 @@ describe('Phase 2: Owner email verification, forgot-password reset, anti-enumera
         }));
         expect(sixthAttempt.status).toBe(429);
 
-        // Request fresh code & verify cleanly
         const reqFresh = await requestCodeRoute(makeReq('http://localhost:3000/api/cafe/contact/request-code', {
             token: ownerToken,
             ip: '198.51.100.205',
@@ -179,6 +211,16 @@ describe('Phase 2: Owner email verification, forgot-password reset, anti-enumera
             body: { code: freshCode },
         }));
         expect(verifyOk.status).toBe(200);
+
+        // Settings endpoint immediately reflects user.emailVerified = true so the dashboard banner disappears
+        const settingsAfterVerify = await getCafeSettingsRoute(makeReq('http://localhost:3000/api/cafe/settings', {
+            method: 'GET',
+            token: ownerToken,
+        }));
+        expect(settingsAfterVerify.status).toBe(200);
+        const settingsJson = await settingsAfterVerify.json();
+        expect(settingsJson.user?.emailVerified).toBe(true);
+        expect(settingsJson.user?.email).toBe('owner@cafe.test');
     });
 
     it('issues single-use 30m reset link, enforces expiry/reuse, invalidates sessions & notifies owner', async () => {

@@ -34,7 +34,10 @@ export default function OwnerContactSection({ user, onVerifiedRefresh }) {
                 throw new Error(data.message || 'Failed to send verification code');
             }
             setCodeSent(true);
-            setToast({ type: 'success', message: data.message || '6-digit verification code sent (valid 10 minutes).' });
+            setToast({
+                type: data.delivered === false ? 'warning' : 'success',
+                message: data.message || '6-digit verification code sent (valid 10 minutes).',
+            });
             await onVerifiedRefresh?.();
         } catch (err) {
             setToast({ type: 'error', message: err.message || 'Failed to send verification code' });
@@ -102,13 +105,15 @@ export default function OwnerContactSection({ user, onVerifiedRefresh }) {
                     className={`mb-5 px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-sm font-medium ${
                         toast.type === 'success'
                             ? 'bg-green-50 border-green-200 text-green-800'
-                            : 'bg-red-50 border-red-200 text-red-700'
+                            : toast.type === 'warning'
+                                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                : 'bg-red-50 border-red-200 text-red-700'
                     }`}
                 >
                     <div className="flex items-center gap-2">
                         {toast.type === 'success'
                             ? <CheckCircle2 size={16} className="shrink-0 text-green-600" />
-                            : <AlertCircle size={16} className="shrink-0 text-red-600" />}
+                            : <AlertCircle size={16} className={`shrink-0 ${toast.type === 'warning' ? 'text-amber-600' : 'text-red-600'}`} />}
                         <span>{toast.message}</span>
                     </div>
                     <button type="button" onClick={() => setToast(null)} className="text-xs underline shrink-0">

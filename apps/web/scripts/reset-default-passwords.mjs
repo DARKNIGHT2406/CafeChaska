@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { neon } from '@neondatabase/serverless';
-import { confirmDatabaseWrite, parseTargetDatabaseInfo } from './dbSafetyPrompt.mjs';
+import { assertAppEnvLabel, confirmDatabaseWrite, parseTargetDatabaseInfo } from './dbSafetyPrompt.mjs';
 
 function loadEnvLocal() {
     const envPath = path.join(process.cwd(), '.env.local');
@@ -26,6 +26,8 @@ function loadEnvLocal() {
 }
 
 loadEnvLocal();
+
+assertAppEnvLabel({ operationType: 'reset' });
 
 const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
 if (!dbUrl) {

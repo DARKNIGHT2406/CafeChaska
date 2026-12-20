@@ -7,10 +7,10 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { getDefaultRouteForRole, hasPermission, normalizeRole, PERMISSIONS } from '@/lib/permissions';
 import { getTokenVersionFromPayload, verifyJwtToken } from '@/lib/serverAuth';
 
-function isMissingTableError(err) {
+function isMissingSchemaPart(err) {
     const code = err?.code;
     const msg = String(err?.message || '').toLowerCase();
-    return code === '42P01' || (msg.includes('relation') && msg.includes('does not exist'));
+    return code === '42P01' || code === '42703' || (msg.includes('relation') && msg.includes('does not exist'));
 }
 
 async function loadAuthenticatedSession(cafeSlug) {
@@ -33,14 +33,24 @@ async function loadAuthenticatedSession(cafeSlug) {
         let cafeUsersMissing = false;
         try {
             const userRows = await sql`
-                SELECT id, cafe_id, name, username, email, role, is_active, must_change_password, COALESCE(token_version, 1) AS token_version
+                SELECT id, cafe_id, name, username, email, email_verified_at, phone, role,
+                       is_active, must_change_password, COALESCE(token_version, 1) AS token_version
                 FROM cafe_users
                 WHERE id = ${userId} AND cafe_id = ${cafeSlug}
                 LIMIT 1
             `;
             userRow = userRows[0] || null;
         } catch (err) {
-            if (isMissingTableError(err)) {
+            if (err?.code === '42703') {
+                const fallbackRows = await sql`
+                    SELECT id, cafe_id, name, username, email, role,
+                           is_active, must_change_password, COALESCE(token_version, 1) AS token_version
+                    FROM cafe_users
+                    WHERE id = ${userId} AND cafe_id = ${cafeSlug}
+                    LIMIT 1
+                `;
+                userRow = fallbackRows[0] || null;
+            } else if (isMissingSchemaPart(err)) {
                 cafeUsersMissing = true;
             } else {
                 throw err;
@@ -60,6 +70,8 @@ async function loadAuthenticatedSession(cafeSlug) {
                 name: userRow.name,
                 username: userRow.username,
                 email: userRow.email || null,
+                emailVerified: Boolean(userRow.email_verified_at),
+                phone: userRow.phone || '',
                 role: liveRole,
                 isActive: true,
                 mustChangePassword: Boolean(userRow.must_change_password),

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { API_URL } from '@/config';
 import { getDefaultRouteForRole } from '@/lib/permissions';
@@ -141,6 +142,13 @@ export default function LoginPage() {
                     >
                         {loading ? 'Signing in...' : 'Sign In'}
                     </button>
+
+                    <div className="flex items-center justify-between text-xs pt-1">
+                        <Link href="/forgot-password" className="text-wood font-semibold hover:underline">
+                            Forgot password?
+                        </Link>
+                        <span className="text-dark/45">Staff? Use your username</span>
+                    </div>
                 </form>
 
                 <div className="mt-6 text-center text-xs text-dark/45">

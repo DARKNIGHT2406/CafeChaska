@@ -31,6 +31,8 @@ export async function GET(request) {
                 name: auth.user.name,
                 username: auth.user.username,
                 email: auth.user.email || null,
+                emailVerified: Boolean(auth.user.emailVerified),
+                phone: auth.user.phone || '',
                 role: auth.user.role,
                 mustChangePassword: auth.user.mustChangePassword,
             },

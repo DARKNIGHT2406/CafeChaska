@@ -2,6 +2,7 @@
 
 import { use, useEffect, useState } from 'react';
 import OrderCodeAndGstSections from '@/components/settings/OrderCodeAndGstSections';
+import OwnerContactSection from '@/components/settings/OwnerContactSection';
 import PasswordChangeSection from '@/components/settings/PasswordChangeSection';
 import ProfileBrandingSection from '@/components/settings/ProfileBrandingSection';
 import SettingsNavTabs from '@/components/settings/SettingsNavTabs';
@@ -12,7 +13,7 @@ import { getAuthHeaders } from '@/lib/cafeAuth';
 
 export default function SettingsPage({ params }) {
     const { cafe_slug } = use(params);
-    const { cafe, loading, updateCafeProfile, refreshCafe } = useCafe();
+    const { cafe, user, loading, updateCafeProfile, refreshCafe } = useCafe();
     const [previewUpi, setPreviewUpi] = useState(null);
     const [dailyOrderCode, setDailyOrderCode] = useState(null);
 
@@ -71,6 +72,8 @@ export default function SettingsPage({ params }) {
                 onDailyOrderCodeChange={setDailyOrderCode}
                 onRefreshCafe={refreshCafe}
             />
+
+            <OwnerContactSection user={user} onVerifiedRefresh={refreshCafe} />
 
             <PasswordChangeSection cafeSlug={cafe_slug} cafe={cafe} />
         </div>

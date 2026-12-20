@@ -4,6 +4,7 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import DashboardChartsAndFeed from '@/components/dashboard/DashboardChartsAndFeed';
 import DashboardKpiGrid from '@/components/dashboard/DashboardKpiGrid';
+import OwnerContactBanner from '@/components/dashboard/OwnerContactBanner';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -18,7 +19,7 @@ const DATE_RANGES = [
 export default function Dashboard({ params }) {
     const { cafe_slug } = use(params);
     const router = useRouter();
-    const { cafe, isAuthenticated, loading: cafeLoading, streamConnected, subscribeOrderEvents } = useCafe();
+    const { cafe, user, isAuthenticated, loading: cafeLoading, streamConnected, subscribeOrderEvents } = useCafe();
     const displayCafeName = cafe?.name || cafe_slug;
 
     const [range, setRange] = useState('today');
@@ -204,6 +205,8 @@ export default function Dashboard({ params }) {
                     {error}
                 </div>
             )}
+
+            <OwnerContactBanner cafeSlug={cafe_slug} user={user} />
 
             {data?.orderCodeEnabled && data?.dailyOrderCode && (
                 <div className="mb-6 bg-white border border-wood/15 rounded-2xl px-5 py-4 shadow-sm flex flex-wrap items-center justify-between gap-4">

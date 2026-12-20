@@ -83,8 +83,20 @@ export async function middleware(request) {
     if (match) {
         const routeSlug = match[1];
 
-        // Ignore public routes like /login, /demo (if any)
-        if (['login', 'demo', 'favicon.ico'].includes(routeSlug)) {
+        // Ignore public routes
+        if ([
+            'login',
+            'signup',
+            'forgot-password',
+            'reset-password',
+            'privacy',
+            'terms',
+            'refund-policy',
+            'contact',
+            'superadmin',
+            'demo',
+            'favicon.ico',
+        ].includes(routeSlug)) {
             return NextResponse.next();
         }
 

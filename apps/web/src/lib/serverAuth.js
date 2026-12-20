@@ -221,14 +221,24 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
 
         try {
             const userRows = await sql`
-                SELECT id, cafe_id, name, username, email, role, is_active, must_change_password, COALESCE(token_version, 1) AS token_version
+                SELECT id, cafe_id, name, username, email, email_verified_at, phone, role,
+                       is_active, must_change_password, COALESCE(token_version, 1) AS token_version
                 FROM cafe_users
                 WHERE id = ${userId} AND cafe_id = ${cafeSlug}
                 LIMIT 1
             `;
             userRow = userRows[0] || null;
         } catch (err) {
-            if (isMissingTableError(err)) {
+            if (err?.code === '42703') {
+                const fallbackRows = await sql`
+                    SELECT id, cafe_id, name, username, email, role,
+                           is_active, must_change_password, COALESCE(token_version, 1) AS token_version
+                    FROM cafe_users
+                    WHERE id = ${userId} AND cafe_id = ${cafeSlug}
+                    LIMIT 1
+                `;
+                userRow = fallbackRows[0] || null;
+            } else if (isMissingTableError(err)) {
                 cafeUsersMissing = true;
             } else {
                 throw err;
@@ -253,6 +263,8 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
                 name: userRow.name,
                 username: userRow.username,
                 email: userRow.email || null,
+                emailVerified: Boolean(userRow.email_verified_at),
+                phone: userRow.phone || '',
                 role: liveRole,
                 isActive: userRow.is_active !== false,
                 mustChangePassword: Boolean(userRow.must_change_password),

@@ -473,6 +473,7 @@ export default function OrderStatusView({
                 <PrintableBillModal
                     order={placedOrder}
                     cafeName={displayCafeName}
+                    cafeLogoUrl={tableInfo?.cafeLogoUrl || null}
                     tableNumber={displayTable}
                     orderToken={trackedOrders?.find((t) => t.orderId === placedOrder.id)?.paymentToken || ''}
                     onClose={() => setShowBillModal(false)}

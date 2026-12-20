@@ -277,6 +277,7 @@ export default function OrderManagementPage({ params }) {
                 <PrintableBillModal
                     order={billOrder}
                     cafeName={displayCafeName}
+                    cafeLogoUrl={cafe?.logoUrl || null}
                     tableNumber={billOrder.tableNumber}
                     onInvoiceIssued={(orderId, gstInvoiceNumber) => {
                         setBillOrder((cur) => (cur && cur.id === orderId ? { ...cur, gstInvoiceNumber } : cur));

@@ -2,8 +2,10 @@ import { NextResponse } from 'next/server';
 import { del } from '@vercel/blob';
 import { handleUpload } from '@vercel/blob/client';
 import { ensureSchema, getSql } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { enforcePersistentRateLimit } from '@/lib/rateLimit';
-import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import { verifyUploadedBlobMagicBytes } from '@/lib/uploadMagicBytes';
 
 export const runtime = 'nodejs';
@@ -31,7 +33,7 @@ export async function POST(request) {
     try {
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== 'object' || typeof body.type !== 'string') {
-            const auth = await requireCafeAdmin(request);
+            const auth = await requireAuth(request, { permission: PERMISSIONS.UPLOAD_MEDIA });
             if (auth.errorResponse) return auth.errorResponse;
             return NextResponse.json({ message: 'Invalid upload request payload' }, { status: 400 });
         }
@@ -40,12 +42,14 @@ export async function POST(request) {
             const originErr = verifySameOrigin(request);
             if (originErr) return originErr;
 
-            const auth = await requireCafeAdmin(request);
+            const auth = await requireAuth(request, { permission: PERMISSIONS.UPLOAD_MEDIA });
             if (auth.errorResponse) return auth.errorResponse;
             adminAuth = auth;
 
             await ensureSchema();
             const sql = getSql();
+            const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+            if (billingErr) return billingErr;
             const limited = await enforcePersistentRateLimit(sql, request, {
                 keyPrefix: 'upload',
                 identifier: auth.cafe.slug,

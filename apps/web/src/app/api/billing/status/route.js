@@ -1,0 +1,56 @@
+import { NextResponse } from 'next/server';
+import { ensureSchema, getSql } from '@/lib/db';
+import { isBillingEnabled, loadCafeEntitlement } from '@/lib/billing';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth } from '@/lib/serverAuth';
+
+export const runtime = 'nodejs';
+
+export async function GET(request) {
+    try {
+        const auth = await requireAuth(request, { permission: PERMISSIONS.BILLING_MANAGE });
+        if (auth.errorResponse) return auth.errorResponse;
+
+        await ensureSchema();
+        const sql = getSql();
+        const billingEnabled = isBillingEnabled();
+
+        const [{ subscription, entitlement }, planRows] = await Promise.all([
+            loadCafeEntitlement(sql, auth.cafe.slug),
+            sql`
+                SELECT code, name, price_inr_monthly, razorpay_plan_id, limits, is_active
+                FROM plans
+                WHERE is_active = true
+                ORDER BY price_inr_monthly ASC
+            `.catch(() => []),
+        ]);
+
+        const plans = planRows.map((p) => ({
+            code: p.code,
+            name: p.name,
+            priceInrMonthly: Number(p.price_inr_monthly) || 0,
+            hasRazorpayPlan: Boolean(p.razorpay_plan_id),
+            limits: p.limits || {},
+        }));
+
+        return NextResponse.json({
+            billingEnabled,
+            subscription: subscription
+                ? {
+                    planCode: subscription.plan_code,
+                    status: subscription.status,
+                    trialEndsAt: subscription.trial_ends_at || null,
+                    currentPeriodEnd: subscription.current_period_end || null,
+                    graceEndsAt: subscription.grace_ends_at || null,
+                    cancelAtPeriodEnd: Boolean(subscription.cancel_at_period_end),
+                    hasRazorpaySubscription: Boolean(subscription.razorpay_subscription_id),
+                }
+                : null,
+            entitlement,
+            plans,
+        });
+    } catch (err) {
+        console.error('Get billing status error:', err?.code || 'unknown');
+        return NextResponse.json({ message: 'Failed to load billing status' }, { status: 500 });
+    }
+}

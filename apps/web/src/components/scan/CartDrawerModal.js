@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Check, ChevronRight } from 'lucide-react';
 import { roundMoney } from '@/hooks/useTableScanOrders';
 import { formatTableLabel } from '@/lib/tableOrderStorage';
@@ -100,6 +101,13 @@ export default function CartDrawerModal({
                                     placeholder="Your name (optional)"
                                     className="w-full text-sm px-3 py-2 rounded-xl border border-wood/20 focus:border-wood focus:outline-none text-dark bg-cream/20"
                                 />
+                                <p className="text-[11px] text-dark/55 px-1">
+                                    Your name and order are shared with this cafe. See{' '}
+                                    <Link href="/privacy" className="text-wood font-semibold hover:underline">
+                                        Privacy Policy
+                                    </Link>
+                                    .
+                                </p>
                                 <textarea
                                     rows={2}
                                     aria-label="Special kitchen instructions for this order"

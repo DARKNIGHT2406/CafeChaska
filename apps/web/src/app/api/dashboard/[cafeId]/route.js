@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql, mapOrder } from '@/lib/db';
 import { deriveDailyOrderCode } from '@/lib/orderCode';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -140,7 +141,7 @@ function buildTrendSeries(validOrders, bounds) {
 export async function GET(request, context) {
     try {
         const { cafeId } = await context.params;
-        const auth = await requireCafeAdmin(request, cafeId);
+        const auth = await requireAuth(request, { cafeId, permission: PERMISSIONS.DASHBOARD_VIEW });
         if (auth.errorResponse) return auth.errorResponse;
 
         const { searchParams } = new URL(request.url);

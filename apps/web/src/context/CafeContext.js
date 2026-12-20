@@ -4,17 +4,30 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { usePathname } from 'next/navigation';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
+import { hasPermission } from '@/lib/permissions';
 
 const CafeContext = createContext(null);
 
-export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
+export function CafeProvider({
+    cafeSlug,
+    initialCafe = null,
+    initialUser = null,
+    initialBillingEnabled = false,
+    initialEntitlement = null,
+    children,
+}) {
     const pathname = usePathname();
     const [cafe, setCafe] = useState(() => initialCafe || { slug: cafeSlug, name: cafeSlug, theme: 'japandi' });
+    const [user, setUser] = useState(() => initialUser);
+    const [billingEnabled, setBillingEnabled] = useState(() => Boolean(initialBillingEnabled));
+    const [entitlement, setEntitlement] = useState(() => initialEntitlement);
     const [loading, setLoading] = useState(!initialCafe);
     const [streamState, setStreamState] = useState({ slug: null, connected: false });
     const [tabVisible, setTabVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
     const orderListenersRef = useRef(new Set());
     const isAuthenticated = Boolean(cafe?.id && cafe?.slug === cafeSlug);
+    const can = useCallback((permission) => hasPermission(user?.role || 'owner', permission), [user?.role]);
+    const isOwner = (user?.role || 'owner') === 'owner';
     const streamConnected = Boolean(isAuthenticated && cafeSlug && tabVisible && streamState.slug === cafeSlug && streamState.connected);
 
     const subscribeOrderEvents = useCallback((listener) => {
@@ -95,12 +108,22 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
             return null;
         }
         try {
-            const res = await fetch(`${API_URL}/api/cafe/settings`, {
+            const endpoint = isOwner ? `${API_URL}/api/cafe/settings` : `${API_URL}/api/auth/me`;
+            const res = await fetch(endpoint, {
                 headers: getAuthHeaders(),
                 credentials: 'include',
             });
             if (!res.ok) return null;
             const data = await res.json();
+            if (data?.user) {
+                setUser(data.user);
+            }
+            if (typeof data?.billingEnabled === 'boolean') {
+                setBillingEnabled(data.billingEnabled);
+            }
+            if (Object.prototype.hasOwnProperty.call(data || {}, 'entitlement')) {
+                setEntitlement(data.entitlement || null);
+            }
             if (data?.cafe) {
                 setCafe(data.cafe);
                 return data.cafe;
@@ -111,7 +134,7 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
             setLoading(false);
         }
         return null;
-    }, [cafeSlug]);
+    }, [cafeSlug, isOwner]);
 
     useEffect(() => {
         if (initialCafe && initialCafe.slug === cafeSlug) {
@@ -123,12 +146,21 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
         let active = true;
         const load = async () => {
             try {
-                const res = await fetch(`${API_URL}/api/cafe/settings`, {
+                const res = await fetch(`${API_URL}/api/auth/me`, {
                     headers: getAuthHeaders(),
                     credentials: 'include',
                 });
                 if (!res.ok || !active) return;
                 const data = await res.json();
+                if (active && data?.user) {
+                    setUser(data.user);
+                }
+                if (active && typeof data?.billingEnabled === 'boolean') {
+                    setBillingEnabled(data.billingEnabled);
+                }
+                if (active && Object.prototype.hasOwnProperty.call(data || {}, 'entitlement')) {
+                    setEntitlement(data.entitlement || null);
+                }
                 if (active && data?.cafe) {
                     setCafe(data.cafe);
                 }
@@ -200,7 +232,24 @@ export function CafeProvider({ cafeSlug, initialCafe = null, children }) {
     );
 
     return (
-        <CafeContext.Provider value={{ cafe, loading, isAuthenticated, streamConnected, subscribeOrderEvents, updateCafeName, updateCafeProfile, refreshCafe }}>
+        <CafeContext.Provider
+            value={{
+                cafe,
+                user,
+                setUser,
+                isOwner,
+                can,
+                loading,
+                billingEnabled,
+                entitlement,
+                isAuthenticated,
+                streamConnected,
+                subscribeOrderEvents,
+                updateCafeName,
+                updateCafeProfile,
+                refreshCafe,
+            }}
+        >
             {children}
         </CafeContext.Provider>
     );

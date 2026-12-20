@@ -9,9 +9,12 @@ import ScanMenuOcrModal from '@/components/ScanMenuOcrModal';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
+import { PERMISSIONS } from '@/lib/permissions';
 
 export default function MenuManager({ cafeSlug }) {
-    const { cafe, isAuthenticated, loading: cafeLoading } = useCafe();
+    const { cafe, can, isAuthenticated, loading: cafeLoading } = useCafe();
+    const canManageMenu = can(PERMISSIONS.MENU_MANAGE);
+    const canManageCategories = can(PERMISSIONS.CATEGORIES_MANAGE);
     const [categories, setCategories] = useState([]);
     const [items, setItems] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState(null);
@@ -355,31 +358,33 @@ export default function MenuManager({ cafeSlug }) {
 
     return (
         <div className="w-full max-w-full">
-            <div className="flex flex-wrap items-center justify-end gap-3 mb-4">
-                <button
-                    type="button"
-                    onClick={() => setIsOcrModalOpen(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-wood border border-wood/30 font-bold text-sm hover:bg-cream transition-colors shadow-sm"
-                >
-                    <FileText size={16} />
-                    📄 Scan Menu (Image/PDF)
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setIsAiModalOpen(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cream text-wood border border-wood/25 font-bold text-sm hover:bg-wood hover:text-cream transition-colors shadow-sm"
-                >
-                    <Sparkles size={16} />
-                    ✨ AI Menu Upload
-                </button>
-                <button
-                    type="button"
-                    onClick={openAddModal}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-wood text-cream font-bold text-sm hover:opacity-90 transition-opacity shadow-sm"
-                >
-                    + Add Item
-                </button>
-            </div>
+            {canManageMenu && (
+                <div className="flex flex-wrap items-center justify-end gap-3 mb-4">
+                    <button
+                        type="button"
+                        onClick={() => setIsOcrModalOpen(true)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-wood border border-wood/30 font-bold text-sm hover:bg-cream transition-colors shadow-sm"
+                    >
+                        <FileText size={16} />
+                        📄 Scan Menu (Image/PDF)
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setIsAiModalOpen(true)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cream text-wood border border-wood/25 font-bold text-sm hover:bg-wood hover:text-cream transition-colors shadow-sm"
+                    >
+                        <Sparkles size={16} />
+                        ✨ AI Menu Upload
+                    </button>
+                    <button
+                        type="button"
+                        onClick={openAddModal}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-wood text-cream font-bold text-sm hover:opacity-90 transition-opacity shadow-sm"
+                    >
+                        + Add Item
+                    </button>
+                </div>
+            )}
 
             {successMessage && (
                 <div
@@ -443,7 +448,7 @@ export default function MenuManager({ cafeSlug }) {
                         <div key={cat.id} className="relative group shrink-0">
                             <button
                                 onClick={() => setSelectedCategory(cat.id)}
-                                onDoubleClick={(e) => handleStartEdit(e, cat)}
+                                onDoubleClick={(e) => canManageCategories && handleStartEdit(e, cat)}
                                 className={`whitespace-nowrap px-6 py-2 rounded-full font-medium transition-all ${isSelected
                                     ? 'bg-wood text-cream shadow-md'
                                     : 'bg-white text-dark/60 hover:bg-wood/10'
@@ -451,29 +456,33 @@ export default function MenuManager({ cafeSlug }) {
                             >
                                 {cat.name}
                             </button>
-                            <button
-                                type="button"
-                                onClick={(e) => handleStartEdit(e, cat)}
-                                className="absolute -top-1.5 right-4 bg-white border border-wood/20 text-wood text-[10px] w-5 h-5 rounded-full flex items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
-                                title="Edit Name"
-                                aria-label={`Rename category ${cat.name}`}
-                            >
-                                ✎
-                            </button>
-                            <button
-                                type="button"
-                                onClick={(e) => handleDeleteCategory(e, cat)}
-                                className="absolute -top-1.5 -right-1 bg-white border border-red-200 text-red-600 text-[11px] w-5 h-5 rounded-full flex items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
-                                title="Delete Category"
-                                aria-label={`Delete category ${cat.name}`}
-                            >
-                                ×
-                            </button>
+                            {canManageCategories && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => handleStartEdit(e, cat)}
+                                        className="absolute -top-1.5 right-4 bg-white border border-wood/20 text-wood text-[10px] w-5 h-5 rounded-full flex items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
+                                        title="Edit Name"
+                                        aria-label={`Rename category ${cat.name}`}
+                                    >
+                                        ✎
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => handleDeleteCategory(e, cat)}
+                                        className="absolute -top-1.5 -right-1 bg-white border border-red-200 text-red-600 text-[11px] w-5 h-5 rounded-full flex items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity hover:scale-110 shadow-sm z-10"
+                                        title="Delete Category"
+                                        aria-label={`Delete category ${cat.name}`}
+                                    >
+                                        ×
+                                    </button>
+                                </>
+                            )}
                         </div>
                     );
                 })}
 
-                {isAddingCategory ? (
+                {canManageCategories && (isAddingCategory ? (
                     <form onSubmit={handleCreateCategory} className="flex items-center gap-2 shrink-0">
                         <input
                             autoFocus
@@ -510,7 +519,7 @@ export default function MenuManager({ cafeSlug }) {
                     >
                         <span>+</span> Add Category
                     </button>
-                )}
+                ))}
             </div>
 
             {/* Items Grid */}
@@ -522,6 +531,7 @@ export default function MenuManager({ cafeSlug }) {
                         <ManagerItemCard
                             key={item.id}
                             item={item}
+                            canManageMenu={canManageMenu}
                             toggling={togglingId === item.id}
                             onToggleAvailability={() => handleToggleAvailability(item)}
                             onEdit={() => openEditModal(item)}
@@ -530,13 +540,15 @@ export default function MenuManager({ cafeSlug }) {
                     ))}
 
                     {/* Add Item Card */}
-                    <button
-                        onClick={openAddModal}
-                        className="bg-cream/50 rounded-2xl border-2 border-dashed border-wood/20 flex flex-col items-center justify-center min-h-[112px] md:min-h-[300px] hover:bg-cream hover:border-wood/40 transition-all text-wood/60 hover:text-wood mb-4"
-                    >
-                        <span className="text-4xl mb-2">+</span>
-                        <span className="font-medium">Add New Item</span>
-                    </button>
+                    {canManageMenu && (
+                        <button
+                            onClick={openAddModal}
+                            className="bg-cream/50 rounded-2xl border-2 border-dashed border-wood/20 flex flex-col items-center justify-center min-h-[112px] md:min-h-[300px] hover:bg-cream hover:border-wood/40 transition-all text-wood/60 hover:text-wood mb-4"
+                        >
+                            <span className="text-4xl mb-2">+</span>
+                            <span className="font-medium">Add New Item</span>
+                        </button>
+                    )}
                 </div>
             )}
 
@@ -570,7 +582,7 @@ export default function MenuManager({ cafeSlug }) {
     );
 }
 
-function ManagerItemCard({ item, toggling, onToggleAvailability, onEdit, onDelete }) {
+function ManagerItemCard({ item, canManageMenu, toggling, onToggleAvailability, onEdit, onDelete }) {
     const [isExpanded, setIsExpanded] = useState(false);
     const [currentImageIndex, setCurrentImageIndex] = useState(0);
     const [brokenSrcs, setBrokenSrcs] = useState({});
@@ -668,28 +680,32 @@ function ManagerItemCard({ item, toggling, onToggleAvailability, onEdit, onDelet
                         >
                             {toggling ? '...' : isSoldOut ? 'Sold out' : 'Available'}
                         </button>
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onEdit();
-                            }}
-                            className="bg-cream text-wood border border-wood/20 px-4 py-2 rounded-lg font-bold shadow-sm uppercase text-xs hover:bg-wood hover:text-cream active:scale-95 transition-all"
-                        >
-                            EDIT
-                        </button>
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onDelete();
-                            }}
-                            title="Delete Item"
-                            aria-label={`Delete ${item.name}`}
-                            className="p-2 rounded-lg text-red-600 border border-red-200 hover:bg-red-50 active:scale-95 transition-all"
-                        >
-                            <Trash2 size={16} />
-                        </button>
+                        {canManageMenu && (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onEdit();
+                                    }}
+                                    className="bg-cream text-wood border border-wood/20 px-4 py-2 rounded-lg font-bold shadow-sm uppercase text-xs hover:bg-wood hover:text-cream active:scale-95 transition-all"
+                                >
+                                    EDIT
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onDelete();
+                                    }}
+                                    title="Delete Item"
+                                    aria-label={`Delete ${item.name}`}
+                                    className="p-2 rounded-lg text-red-600 border border-red-200 hover:bg-red-50 active:scale-95 transition-all"
+                                >
+                                    <Trash2 size={16} />
+                                </button>
+                            </>
+                        )}
                     </div>
                 </div>
 

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql, mapCategory } from '@/lib/db';
-import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -28,7 +30,7 @@ export async function PUT(request, context) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireCafeAdmin(request);
+        const auth = await requireAuth(request, { permission: PERMISSIONS.CATEGORIES_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;
@@ -40,6 +42,8 @@ export async function PUT(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
         const rows = await sql`
             UPDATE categories
             SET name = ${name}
@@ -62,7 +66,7 @@ export async function DELETE(request, context) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireCafeAdmin(request);
+        const auth = await requireAuth(request, { permission: PERMISSIONS.CATEGORIES_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;
@@ -70,6 +74,8 @@ export async function DELETE(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
 
         const catRows = await sql`
             SELECT id FROM categories

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { ensureSchema, getSql } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
 import { deriveDailyOrderCode } from '@/lib/orderCode';
@@ -10,6 +12,11 @@ export async function GET(request) {
     try {
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
+
+        await ensureSchema();
+        const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
 
         const cafe = await getCafeBySlug(auth.cafe.slug);
         if (!cafe) {
@@ -41,6 +48,11 @@ export async function PATCH(request) {
 
         const auth = await requireCafeAdmin(request);
         if (auth.errorResponse) return auth.errorResponse;
+
+        await ensureSchema();
+        const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
 
         const body = await request.json().catch(() => ({}));
         if (body.cafeId && body.cafeId !== auth.cafe.slug) {

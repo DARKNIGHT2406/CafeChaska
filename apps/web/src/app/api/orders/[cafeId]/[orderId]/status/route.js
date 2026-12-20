@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
-import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
+import { formatVerifiedByActor, PERMISSIONS } from '@/lib/permissions';
+import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import { getClientIp } from '@/lib/rateLimit';
 import { recordPaymentAudit } from '@/lib/paymentAudit';
 
@@ -25,8 +27,9 @@ export async function PATCH(request, context) {
         if (originErr) return originErr;
 
         const { cafeId, orderId } = await context.params;
-        const auth = await requireCafeAdmin(request, cafeId);
+        const auth = await requireAuth(request, { cafeId, permission: PERMISSIONS.ORDERS_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
+        const verifiedActor = formatVerifiedByActor(auth.user, auth.cafe.slug);
 
         const body = await request.json().catch(() => ({}));
         const action = typeof body.action === 'string' ? body.action.trim() : '';
@@ -36,6 +39,8 @@ export async function PATCH(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
         await expireStaleUpiOrders(sql, cafeId);
 
         const currentRows = await sql`
@@ -67,7 +72,7 @@ export async function PATCH(request, context) {
                     payment_status = 'paid',
                     status = CASE WHEN status = 'pending' THEN 'confirmed' ELSE status END,
                     payment_verified_at = NOW(),
-                    payment_verified_by = ${auth.cafe.slug},
+                    payment_verified_by = ${verifiedActor},
                     updated_at = NOW()
                 WHERE id = ${orderId}
                   AND cafe_id = ${cafeId}
@@ -87,7 +92,9 @@ export async function PATCH(request, context) {
                 cafeSlug: cafeId,
                 orderId,
                 action: 'payment_approved',
-                actor: auth.cafe.slug,
+                actor: verifiedActor,
+                actorUserId: auth.user.id,
+                actorName: auth.user.name,
                 ip,
                 details: current.payment_utr ? `utr:${current.payment_utr}` : `method:${current.payment_method || 'counter'}`,
             });
@@ -115,7 +122,7 @@ export async function PATCH(request, context) {
                     payment_status = 'rejected',
                     status = 'cancelled',
                     payment_verified_at = NOW(),
-                    payment_verified_by = ${auth.cafe.slug},
+                    payment_verified_by = ${verifiedActor},
                     updated_at = NOW()
                 WHERE id = ${orderId}
                   AND cafe_id = ${cafeId}
@@ -135,7 +142,9 @@ export async function PATCH(request, context) {
                 cafeSlug: cafeId,
                 orderId,
                 action: 'payment_rejected',
-                actor: auth.cafe.slug,
+                actor: verifiedActor,
+                actorUserId: auth.user.id,
+                actorName: auth.user.name,
                 ip,
                 details: current.payment_utr ? `utr:${current.payment_utr}` : 'no-utr',
             });
@@ -198,7 +207,7 @@ export async function PATCH(request, context) {
                 status = COALESCE(${nextStatus ?? null}, status),
                 payment_status = COALESCE(${nextPaymentStatus ?? null}, payment_status),
                 payment_verified_at = CASE WHEN ${markVerified} THEN NOW() ELSE payment_verified_at END,
-                payment_verified_by = CASE WHEN ${markVerified} THEN ${auth.cafe.slug} ELSE payment_verified_by END,
+                payment_verified_by = CASE WHEN ${markVerified} THEN ${verifiedActor} ELSE payment_verified_by END,
                 updated_at = NOW()
             WHERE id = ${orderId}
               AND cafe_id = ${cafeId}
@@ -219,7 +228,9 @@ export async function PATCH(request, context) {
                 cafeSlug: cafeId,
                 orderId,
                 action: markVerified ? 'payment_approved' : 'order_cancelled',
-                actor: auth.cafe.slug,
+                actor: verifiedActor,
+                actorUserId: auth.user.id,
+                actorName: auth.user.name,
                 ip,
                 details: `method:${current.payment_method || 'counter'}`,
             });

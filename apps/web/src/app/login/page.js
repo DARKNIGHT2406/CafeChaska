@@ -1,16 +1,20 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import LegalFooter from '@/components/LegalFooter';
 import { API_URL } from '@/config';
+import { getDefaultRouteForRole } from '@/lib/permissions';
 
 export default function LoginPage() {
     const router = useRouter();
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [health, setHealth] = useState('Checking service...');
+    const [signupEnabled, setSignupEnabled] = useState(false);
 
-    // Health Check on Mount
+    // Health Check + Signup availability on Mount
     useEffect(() => {
         fetch(`${API_URL}/api/health`)
             .then(res => {
@@ -18,6 +22,13 @@ export default function LoginPage() {
                 setHealth('Online');
             })
             .catch(() => setHealth('Offline'));
+
+        fetch(`${API_URL}/api/auth/signup`)
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => {
+                if (data?.signupEnabled) setSignupEnabled(true);
+            })
+            .catch(() => {});
     }, []);
 
     const handleLogin = async (e) => {
@@ -33,7 +44,11 @@ export default function LoginPage() {
                     'Content-Type': 'application/json',
                 },
                 credentials: 'include',
-                body: JSON.stringify({ cafeId: e.target.email.value, password: e.target.password.value }),
+                body: JSON.stringify({
+                    cafeId: e.target.email.value,
+                    username: e.target.username?.value || '',
+                    password: e.target.password.value,
+                }),
             });
 
             let data;
@@ -51,8 +66,13 @@ export default function LoginPage() {
             }
 
             if (data.cafe && data.cafe.slug) {
-                console.log('Redirecting to:', `/${data.cafe.slug}/dashboard`);
-                router.push(`/${data.cafe.slug}/dashboard`);
+                if (data.user?.emailVerificationRequired) {
+                    router.push(`/${data.cafe.slug}/verify-email`);
+                } else if (data.user?.mustChangePassword) {
+                    router.push(`/${data.cafe.slug}/change-password`);
+                } else {
+                    router.push(getDefaultRouteForRole(data.cafe.slug, data.user?.role));
+                }
             } else {
                 console.error('Login successful but no slug found:', data);
                 setError('Login successful, but Cafe data is missing. Please contact support.');
@@ -95,6 +115,19 @@ export default function LoginPage() {
                     </div>
 
                     <div>
+                        <label className="block text-sm font-medium text-dark/80 mb-1" htmlFor="username">
+                            Username <span className="text-xs text-dark/45 font-normal">(optional — leave blank for Owner)</span>
+                        </label>
+                        <input
+                            type="text"
+                            id="username"
+                            autoComplete="username"
+                            className="w-full px-4 py-3 rounded-lg border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/30"
+                            placeholder="Leave blank for Owner, or enter staff username"
+                        />
+                    </div>
+
+                    <div>
                         <label className="block text-sm font-medium text-dark/80 mb-1" htmlFor="password">
                             Password
                         </label>
@@ -120,11 +153,29 @@ export default function LoginPage() {
                     >
                         {loading ? 'Signing in...' : 'Sign In'}
                     </button>
+
+                    <div className="flex items-center justify-between text-xs pt-1">
+                        <Link href="/forgot-password" className="text-wood font-semibold hover:underline">
+                            Forgot password?
+                        </Link>
+                        <span className="text-dark/45">Staff? Use your username</span>
+                    </div>
                 </form>
 
                 <div className="mt-6 text-center text-xs text-dark/45">
-                    Need access? Contact your cafe administrator.
+                    {signupEnabled ? (
+                        <span>
+                            New cafe?{' '}
+                            <Link href="/signup" className="text-wood font-semibold hover:underline">
+                                Start a 14-day free trial
+                            </Link>
+                        </span>
+                    ) : (
+                        'Need access? Contact your cafe administrator.'
+                    )}
                 </div>
+
+                <LegalFooter className="mt-4 pt-3 border-t border-wood/10 pb-0" />
             </div>
         </div>
     );

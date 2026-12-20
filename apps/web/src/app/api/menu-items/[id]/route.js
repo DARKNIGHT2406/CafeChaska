@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
-import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -41,15 +43,27 @@ export async function PUT(request, context) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireCafeAdmin(request);
+        const auth = await requireAuth(request, { permission: PERMISSIONS.MENU_AVAILABILITY });
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;
         const cafeId = auth.cafe.slug;
         const body = await request.json().catch(() => ({}));
 
+        if (auth.user.role === 'staff') {
+            const disallowedKeys = Object.keys(body || {}).filter((k) => k !== 'isAvailable');
+            if (disallowedKeys.length > 0 || typeof body?.isAvailable !== 'boolean') {
+                return NextResponse.json(
+                    { message: 'Forbidden: staff can only toggle item availability' },
+                    { status: 403 }
+                );
+            }
+        }
+
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
         const existing = await sql`
             SELECT * FROM menu_items
             WHERE id = ${id} AND cafe_id = ${cafeId}
@@ -153,7 +167,7 @@ export async function DELETE(request, context) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireCafeAdmin(request);
+        const auth = await requireAuth(request, { permission: PERMISSIONS.MENU_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;
@@ -161,6 +175,8 @@ export async function DELETE(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
         const rows = await sql`
             DELETE FROM menu_items
             WHERE id = ${id} AND cafe_id = ${cafeId}

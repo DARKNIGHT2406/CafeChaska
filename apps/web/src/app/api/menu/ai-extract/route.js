@@ -2,8 +2,10 @@ import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
 import { ensureSchema, getSql } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { enforcePersistentRateLimit } from '@/lib/rateLimit';
-import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import {
     AiExtractionResponseSchema,
     getCategoryPlaceholderUrl,
@@ -65,7 +67,7 @@ export async function POST(request) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireCafeAdmin(request);
+        const auth = await requireAuth(request, { permission: PERMISSIONS.MENU_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
 
         const queryViolation = rejectClientTenantFields(request, null);
@@ -75,6 +77,8 @@ export async function POST(request) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
 
         const limited = await enforcePersistentRateLimit(sql, request, {
             keyPrefix: 'ai-menu-scan',

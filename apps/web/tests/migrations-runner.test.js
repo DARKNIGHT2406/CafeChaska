@@ -19,10 +19,12 @@ describe('3.2 Migrations, FK gating & zero runtime DDL', () => {
         expect(files).toContain('001_schema_and_indexes.sql');
         expect(files).toContain('002_foreign_keys.sql');
 
+        const nonFkFiles = files.filter((f) => !f.includes('foreign_keys'));
         const defaultPending = selectPendingMigrations(files, [], { includeFks: false });
-        expect(defaultPending).toEqual(['001_schema_and_indexes.sql']);
+        expect(defaultPending).toEqual(nonFkFiles);
+        expect(defaultPending).not.toContain('002_foreign_keys.sql');
 
-        const withFkPending = selectPendingMigrations(files, ['001_schema_and_indexes.sql'], { includeFks: true });
+        const withFkPending = selectPendingMigrations(files, nonFkFiles, { includeFks: true });
         expect(withFkPending).toEqual(['002_foreign_keys.sql']);
 
         const fkSql = fs.readFileSync(path.join(dir, '002_foreign_keys.sql'), 'utf8');

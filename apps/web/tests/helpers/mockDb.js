@@ -29,10 +29,12 @@ export function createMockDbState() {
         tables: [],
         orders: [],
         rateLimits: new Map(),
+        cafeUsers: [],
         auditLogs: {
             payment: [],
             upi: [],
             password: [],
+            cafe: [],
         },
     };
 }
@@ -57,6 +59,20 @@ export function seedTestCafe(state, { slug = 'CAFE001', name = 'Cafe One', passw
         created_at: new Date(state.nowMs).toISOString(),
     };
     state.cafes.push(cafe);
+    state.cafeUsers.push({
+        id: `owner-${slug}`,
+        cafe_id: slug,
+        name,
+        username: 'owner',
+        email: null,
+        password_hash: hash,
+        role: 'owner',
+        is_active: true,
+        must_change_password: false,
+        token_version: tokenVersion,
+        created_at: cafe.created_at,
+        last_login_at: null,
+    });
     return cafe;
 }
 
@@ -114,6 +130,122 @@ export function createMockSql(state) {
             return [{ count, retry_after_sec: retryAfter }];
         }
 
+        // Cafe users queries (Phase 1)
+        if (q.includes('FROM cafe_users u JOIN cafes c ON c.slug = u.cafe_id WHERE u.cafe_id =')) {
+            const [cafeId, username] = values;
+            const u = state.cafeUsers.find((r) => r.cafe_id === cafeId && r.username === username);
+            if (!u) return [];
+            const c = state.cafes.find((row) => row.slug === u.cafe_id);
+            if (!c) return [];
+            return [{
+                ...u,
+                cafe_row_id: c.id,
+                cafe_slug: c.slug,
+                cafe_name: c.name,
+                logo_url: c.logo_url,
+                theme: c.theme,
+            }];
+        }
+
+        if (q.includes('FROM cafe_users u JOIN cafes c ON c.slug = u.cafe_id WHERE u.id =')) {
+            const [userId, cafeId] = values;
+            const u = state.cafeUsers.find((r) => r.id === userId && r.cafe_id === cafeId && r.is_active !== false);
+            if (!u) return [];
+            const c = state.cafes.find((row) => row.slug === u.cafe_id);
+            if (!c) return [];
+            return [{ ...u, cafe_row_id: c.id, cafe_name: c.name }];
+        }
+
+        if (q.includes('FROM cafe_users WHERE id =') && q.includes('AND cafe_id =')) {
+            const [userId, cafeId] = values;
+            const u = state.cafeUsers.find((r) => r.id === userId && r.cafe_id === cafeId);
+            return u ? [{ ...u }] : [];
+        }
+
+        if (q.includes('FROM cafe_users WHERE cafe_id =') && q.includes('AND username =')) {
+            const [cafeId, username] = values;
+            const u = state.cafeUsers.find((r) => r.cafe_id === cafeId && r.username === username);
+            return u ? [{ ...u }] : [];
+        }
+
+        if (q.includes('FROM cafe_users WHERE cafe_id =')) {
+            const [cafeId] = values;
+            return state.cafeUsers.filter((r) => r.cafe_id === cafeId).map((r) => ({ ...r }));
+        }
+
+        if (q.startsWith('INSERT INTO cafe_users')) {
+            const [id, cafeId, name, username] = values;
+            const hasLiteralNullEmail = q.includes('$4, NULL,');
+            const email = hasLiteralNullEmail ? null : values[4];
+            const hash = hasLiteralNullEmail ? values[4] : values[5];
+            const role = q.includes("'owner'")
+                ? 'owner'
+                : (hasLiteralNullEmail ? values[5] : values[6]);
+            const mustChange = q.includes("'owner', true, false, 1") ? false : true;
+            if (state.cafeUsers.some((r) => r.cafe_id === cafeId && r.username === username)) {
+                if (q.includes('ON CONFLICT (cafe_id, username) DO NOTHING')) return [];
+                const err = new Error('duplicate key');
+                err.code = '23505';
+                throw err;
+            }
+            const row = {
+                id,
+                cafe_id: cafeId,
+                name,
+                username,
+                email,
+                password_hash: hash,
+                role,
+                is_active: true,
+                must_change_password: mustChange,
+                token_version: 1,
+                created_at: nowIso,
+                last_login_at: null,
+            };
+            state.cafeUsers.push(row);
+            return [{ ...row }];
+        }
+
+        if (q.startsWith('UPDATE cafe_users SET last_login_at = NOW()')) {
+            const [userId, cafeId] = values;
+            const u = state.cafeUsers.find((r) => r.id === userId && r.cafe_id === cafeId);
+            if (u) u.last_login_at = nowIso;
+            return [];
+        }
+
+        if (q.startsWith('UPDATE cafe_users SET password_hash =') && q.includes("WHERE cafe_id =") && q.includes("role = 'owner'")) {
+            const [hash, nextVer, cafeId] = values;
+            const u = state.cafeUsers.find((r) => r.cafe_id === cafeId && r.role === 'owner');
+            if (u) {
+                u.password_hash = hash;
+                u.must_change_password = false;
+                u.token_version = Number(nextVer);
+            }
+            return [];
+        }
+
+        if (q.startsWith('UPDATE cafe_users SET password_hash =') && q.includes('WHERE id =')) {
+            const [hash, userId, cafeId, oldHash] = values;
+            const u = state.cafeUsers.find((r) => r.id === userId && r.cafe_id === cafeId && r.password_hash === oldHash);
+            if (!u) return [];
+            u.password_hash = hash;
+            u.must_change_password = false;
+            u.token_version = (u.token_version ?? 1) + 1;
+            return [{ ...u }];
+        }
+
+        if (q.startsWith('UPDATE cafe_users SET role = COALESCE(')) {
+            const [role, isActive, nextHash, resetPw, userId, cafeId] = values;
+            const u = state.cafeUsers.find((r) => r.id === userId && r.cafe_id === cafeId && r.role !== 'owner');
+            if (!u) return [];
+            if (role !== null && role !== undefined) u.role = role;
+            if (isActive !== null && isActive !== undefined) u.is_active = Boolean(isActive);
+            if (nextHash !== null && nextHash !== undefined) u.password_hash = nextHash;
+            if (resetPw) u.must_change_password = true;
+            u.token_version = (u.token_version ?? 1) + 1;
+            return [{ ...u }];
+        }
+
         // Token version lookup (requireCafeAdmin)
         if (q.startsWith('SELECT COALESCE(token_version, 1) AS token_version FROM cafes WHERE slug =')) {
             const cafe = state.cafes.find((c) => c.slug === values[0]);
@@ -151,13 +283,23 @@ export function createMockSql(state) {
         }
 
         // Cafes password + token_version atomic update
-        if (q.startsWith('UPDATE cafes SET password =')) {
+        if (q.startsWith('UPDATE cafes SET password =') && q.includes('AND password =')) {
             const [hashed, slug, currentHash] = values;
             const cafe = state.cafes.find((c) => c.slug === slug && c.password === currentHash);
             if (!cafe) return [];
             cafe.password = hashed;
             cafe.token_version = (cafe.token_version ?? 1) + 1;
             return [{ id: cafe.id, slug: cafe.slug, token_version: cafe.token_version }];
+        }
+
+        if (q.startsWith('UPDATE cafes SET password =') && q.includes('WHERE slug =')) {
+            const [hashed, nextVer, slug] = values;
+            const cafe = state.cafes.find((c) => c.slug === slug);
+            if (cafe) {
+                cafe.password = hashed;
+                cafe.token_version = Number(nextVer);
+            }
+            return [];
         }
 
         // Cafes profile update
@@ -182,16 +324,45 @@ export function createMockSql(state) {
         }
 
         // Audit log inserts
+        if (q.startsWith('INSERT INTO cafe_audit_logs')) {
+            state.auditLogs.cafe.push({
+                id: values[0],
+                cafe_slug: values[1],
+                actor_user_id: values[2],
+                actor_name: values[3],
+                actor_role: values[4],
+                action: values[5],
+                target_type: values[6],
+                target_id: values[7],
+                ip: values[8],
+                details: values[9],
+            });
+            return [];
+        }
         if (q.startsWith('INSERT INTO password_audit_logs')) {
-            state.auditLogs.password.push({ id: values[0], cafe_slug: values[1], ip: values[2], success: values[3], reason: values[4] });
+            state.auditLogs.password.push({
+                id: values[0],
+                cafe_slug: values[1],
+                ip: values.length > 5 ? values[4] : values[2],
+                success: values.length > 5 ? values[5] : values[3],
+                reason: values.length > 5 ? values[6] : values[4],
+            });
             return [];
         }
         if (q.startsWith('INSERT INTO payment_audit_logs')) {
-            state.auditLogs.payment.push({ id: values[0], cafe_slug: values[1], order_id: values[2], action: values[3], actor: values[4], ip: values[5], details: values[6] });
+            state.auditLogs.payment.push({
+                id: values[0],
+                cafe_slug: values[1],
+                order_id: values[2],
+                action: values[3],
+                actor: values[4],
+                actor_user_id: values.length > 7 ? values[5] : '',
+                actor_name: values.length > 7 ? values[6] : '',
+            });
             return [];
         }
         if (q.startsWith('INSERT INTO upi_settings_audit_logs')) {
-            state.auditLogs.upi.push({ id: values[0], cafe_slug: values[1], reason: values[8] });
+            state.auditLogs.upi.push({ id: values[0], cafe_slug: values[1], reason: values[values.length - 1] });
             return [];
         }
 

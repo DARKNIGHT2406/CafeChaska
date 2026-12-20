@@ -1,5 +1,6 @@
 import { ensureSchema, getSql, mapOrder } from '@/lib/db';
-import { requireCafeAdmin } from '@/lib/serverAuth';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth } from '@/lib/serverAuth';
 import {
     selectUnemittedEvents,
     SSE_OVERLAP_LOOKBACK_SECONDS,
@@ -23,7 +24,7 @@ function parseCursor(rawCursor) {
 
 export async function GET(request, context) {
     const { cafeId } = await context.params;
-    const auth = await requireCafeAdmin(request, cafeId);
+    const auth = await requireAuth(request, { cafeId, permission: PERMISSIONS.ORDERS_VIEW });
     if (auth.errorResponse) return auth.errorResponse;
 
     await ensureSchema();

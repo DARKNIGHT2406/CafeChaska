@@ -443,6 +443,7 @@ export default function OrderStatusView({
                     order={placedOrder}
                     cafeName={displayCafeName}
                     tableNumber={displayTable}
+                    orderToken={trackedOrders?.find((t) => t.orderId === placedOrder.id)?.paymentToken || ''}
                     onClose={() => setShowBillModal(false)}
                 />
             )}

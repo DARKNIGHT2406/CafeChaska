@@ -2,6 +2,7 @@
 
 import { use, useEffect, useState } from 'react';
 import CafeBrandLogo from '@/components/CafeBrandLogo';
+import LegalFooter from '@/components/LegalFooter';
 import MenuItemCard from '@/components/MenuItemCard';
 import CartDrawerModal from '@/components/scan/CartDrawerModal';
 import OrderStatusView from '@/components/scan/OrderStatusView';
@@ -176,6 +177,8 @@ export default function CustomerOrderPage({ params }) {
                         </div>
                     )}
                 </div>
+
+                <LegalFooter className="mt-8" />
             </div>
 
             <CartDrawerModal

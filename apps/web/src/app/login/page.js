@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import LegalFooter from '@/components/LegalFooter';
 import { API_URL } from '@/config';
 import { getDefaultRouteForRole } from '@/lib/permissions';
 
@@ -171,6 +172,8 @@ export default function LoginPage() {
                         'Need access? Contact your cafe administrator.'
                     )}
                 </div>
+
+                <LegalFooter className="mt-4 pt-3 border-t border-wood/10 pb-0" />
             </div>
         </div>
     );

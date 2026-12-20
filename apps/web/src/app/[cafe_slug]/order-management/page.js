@@ -278,6 +278,12 @@ export default function OrderManagementPage({ params }) {
                     order={billOrder}
                     cafeName={displayCafeName}
                     tableNumber={billOrder.tableNumber}
+                    onInvoiceIssued={(orderId, gstInvoiceNumber) => {
+                        setBillOrder((cur) => (cur && cur.id === orderId ? { ...cur, gstInvoiceNumber } : cur));
+                        setOrders((prev) =>
+                            prev.map((o) => (o.id === orderId ? { ...o, gstInvoiceNumber } : o))
+                        );
+                    }}
                     onClose={() => setBillOrder(null)}
                 />
             )}

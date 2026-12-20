@@ -158,6 +158,8 @@ export function mapOrder(row) {
         items: Array.isArray(row.items) ? row.items : [],
         totalAmount: Number(row.total_amount),
         gstBreakdown: row.gst_breakdown || null,
+        gstInvoiceNumber: row.gst_invoice_number || '',
+        gstInvoiceIssuedAt: row.gst_invoice_issued_at || null,
         paymentStatus: row.payment_status || 'pending',
         paymentMethod: row.payment_method || 'counter',
         paymentUtr: row.payment_utr || '',

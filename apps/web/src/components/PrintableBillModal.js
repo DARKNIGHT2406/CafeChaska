@@ -1,6 +1,9 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { Printer, X } from 'lucide-react';
+import { API_URL } from '@/config';
+import { getAuthHeaders } from '@/lib/cafeAuth';
 
 function roundMoney(v) {
     return (Math.round((Number(v) || 0) * 100) / 100).toFixed(2);
@@ -15,10 +18,55 @@ function formatBillTime(iso) {
     }).format(new Date(iso));
 }
 
-export default function PrintableBillModal({ order, cafeName, tableNumber, onClose }) {
+export default function PrintableBillModal({ order, cafeName, tableNumber, orderToken = '', onInvoiceIssued, onClose }) {
+    const orderId = order?.id || '';
+    const existingInvoice = order?.gstInvoiceNumber || '';
+    const gstEnabled = Boolean(order?.gstBreakdown?.enabled);
+    const cafeId = order?.cafeId || '';
+    const [fetchedInvoice, setFetchedInvoice] = useState({ orderId: '', invoiceNumber: '' });
+
+    useEffect(() => {
+        if (!orderId || !gstEnabled || existingInvoice) {
+            return;
+        }
+        let active = true;
+        const issueInvoice = async () => {
+            try {
+                const res = orderToken
+                    ? await fetch(`${API_URL}/api/orders/public/${orderId}/invoice`, {
+                          method: 'POST',
+                          headers: {
+                              'Content-Type': 'application/json',
+                              'x-order-token': orderToken,
+                          },
+                          body: JSON.stringify({}),
+                      })
+                    : await fetch(`${API_URL}/api/orders/${cafeId}/${orderId}/invoice`, {
+                          method: 'POST',
+                          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                          credentials: 'include',
+                          body: JSON.stringify({}),
+                      });
+                if (!res.ok || !active) return;
+                const data = await res.json().catch(() => ({}));
+                if (active && data?.gstInvoiceNumber) {
+                    setFetchedInvoice({ orderId, invoiceNumber: data.gstInvoiceNumber });
+                    if (typeof onInvoiceIssued === 'function') {
+                        onInvoiceIssued(orderId, data.gstInvoiceNumber);
+                    }
+                }
+            } catch {
+                // Keep bill printable even if offline
+            }
+        };
+        issueInvoice();
+        return () => { active = false; };
+    }, [cafeId, existingInvoice, gstEnabled, onInvoiceIssued, orderId, orderToken]);
+
     if (!order) return null;
 
     const gst = order.gstBreakdown?.enabled ? order.gstBreakdown : null;
+    const invoiceNumber = existingInvoice || (fetchedInvoice.orderId === order.id ? fetchedInvoice.invoiceNumber : '');
     const items = Array.isArray(order.items) ? order.items : [];
     const displayCafe = cafeName || order.cafeId || 'Cafe Chaska';
     const displayTable = tableNumber || order.tableNumber || 'Table';
@@ -57,6 +105,12 @@ export default function PrintableBillModal({ order, cafeName, tableNumber, onClo
                     </div>
 
                     <div className="space-y-1 text-[11px] border-b border-dashed border-dark/25 pb-3">
+                        {invoiceNumber && (
+                            <div className="flex justify-between">
+                                <span>Invoice #</span>
+                                <span className="font-bold">{invoiceNumber}</span>
+                            </div>
+                        )}
                         <div className="flex justify-between">
                             <span>Order #</span>
                             <span className="font-bold">{order.id?.slice(0, 8).toUpperCase()}</span>

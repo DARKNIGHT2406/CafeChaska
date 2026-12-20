@@ -58,6 +58,37 @@ export default function OrderStatusView({
     const isLateWindowClosed = isExpired && (graceRemainingSec === null || graceRemainingSec === 0);
     const isPaid = pStatus === 'paid';
     const isClaimed = isUpi && pStatus === 'claimed' && !isRejectedOrCancelled;
+
+    const handleDownloadQr = () => {
+        if (!upiPayload?.qrCodeData || typeof document === 'undefined') return;
+        const filename = `upi-pay-${placedOrder.paymentReference || placedOrder.id.slice(0, 8)}.png`;
+        try {
+            const parts = String(upiPayload.qrCodeData).split(',');
+            if (parts.length === 2 && parts[0].includes(';base64')) {
+                const binary = atob(parts[1]);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                const blob = new Blob([bytes], { type: 'image/png' });
+                const objectUrl = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = objectUrl;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+                return;
+            }
+        } catch {
+            // Fall through to direct link download
+        }
+        const fallback = document.createElement('a');
+        fallback.href = upiPayload.qrCodeData;
+        fallback.download = filename;
+        document.body.appendChild(fallback);
+        fallback.click();
+        document.body.removeChild(fallback);
+    };
     const isAwaitingPay = isUpi && pStatus === 'pending' && !isRejectedOrCancelled && !isExpired;
     const allowUtrEntry = isAwaitingPay || (isExpired && !isLateWindowClosed);
     const tableLabel = formatTableLabel(displayTable);
@@ -183,14 +214,14 @@ export default function OrderStatusView({
                                         Open UPI app
                                     </a>
                                     <div className="grid grid-cols-2 gap-2">
-                                        <a
-                                            href={upiPayload.qrCodeData}
-                                            download={`upi-pay-${placedOrder.paymentReference || placedOrder.id.slice(0, 8)}.png`}
+                                        <button
+                                            type="button"
+                                            onClick={handleDownloadQr}
                                             className="inline-flex items-center justify-center gap-1.5 bg-white text-wood border border-wood/20 py-2 px-3 rounded-xl font-semibold text-xs hover:bg-cream transition-colors"
                                         >
                                             <Download size={14} />
                                             Download QR
-                                        </a>
+                                        </button>
                                         <button
                                             type="button"
                                             onClick={onCopyUpi}
@@ -442,6 +473,7 @@ export default function OrderStatusView({
                 <PrintableBillModal
                     order={placedOrder}
                     cafeName={displayCafeName}
+                    cafeLogoUrl={tableInfo?.cafeLogoUrl || null}
                     tableNumber={displayTable}
                     orderToken={trackedOrders?.find((t) => t.orderId === placedOrder.id)?.paymentToken || ''}
                     onClose={() => setShowBillModal(false)}

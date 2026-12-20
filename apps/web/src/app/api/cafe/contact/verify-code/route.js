@@ -141,6 +141,12 @@ export async function POST(request) {
 
         return NextResponse.json({ verified: true, email: active.email });
     } catch (err) {
+        if (err?.code === '42P01' || err?.code === '42703') {
+            return NextResponse.json(
+                { message: 'Owner email verification requires database migration 004. Please run npm run migrate first.' },
+                { status: 503 }
+            );
+        }
         console.error('Verify contact code error:', err?.code || 'unknown');
         return NextResponse.json({ message: 'Failed to verify code' }, { status: 500 });
     }

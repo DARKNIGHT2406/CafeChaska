@@ -235,14 +235,29 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
             userRow = userRows[0] || null;
         } catch (err) {
             if (err?.code === '42703') {
-                const fallbackRows = await sql`
-                    SELECT id, cafe_id, name, username, email, role,
-                           is_active, must_change_password, COALESCE(token_version, 1) AS token_version
-                    FROM cafe_users
-                    WHERE id = ${userId} AND cafe_id = ${cafeSlug}
-                    LIMIT 1
-                `;
-                userRow = fallbackRows[0] || null;
+                try {
+                    const pre007Rows = await sql`
+                        SELECT id, cafe_id, name, username, email, email_verified_at, phone, role,
+                               is_active, must_change_password, COALESCE(token_version, 1) AS token_version
+                        FROM cafe_users
+                        WHERE id = ${userId} AND cafe_id = ${cafeSlug}
+                        LIMIT 1
+                    `;
+                    userRow = pre007Rows[0] || null;
+                } catch (err2) {
+                    if (err2?.code === '42703') {
+                        const pre004Rows = await sql`
+                            SELECT id, cafe_id, name, username, email, role,
+                                   is_active, must_change_password, COALESCE(token_version, 1) AS token_version
+                            FROM cafe_users
+                            WHERE id = ${userId} AND cafe_id = ${cafeSlug}
+                            LIMIT 1
+                        `;
+                        userRow = pre004Rows[0] || null;
+                    } else {
+                        throw err2;
+                    }
+                }
             } else if (isMissingTableError(err)) {
                 cafeUsersMissing = true;
             } else {
@@ -276,8 +291,21 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
                 mustChangePassword: Boolean(userRow.must_change_password),
                 tokenVersion: Number(userRow.token_version),
             };
-        } else if ((cafeUsersMissing || !decoded?.userId) && tokenRole === 'owner') {
-            // Backward-compatible owner fallback if migration 003 hasn't backfilled yet or mock/legacy token is used
+        } else if (
+            tokenRole === 'owner' &&
+            (cafeUsersMissing || !decoded?.userId || userId === `owner-${cafeSlug}`)
+        ) {
+            if (!cafeUsersMissing) {
+                const existingOwner = await sql`
+                    SELECT id FROM cafe_users
+                    WHERE cafe_id = ${cafeSlug} AND username = 'owner'
+                    LIMIT 1
+                `;
+                if (existingOwner.length > 0) {
+                    return { errorResponse: NextResponse.json({ message: 'Invalid auth token' }, { status: 401 }) };
+                }
+            }
+            // Backward-compatible owner fallback if migration 003 hasn't backfilled this cafe yet
             const rows = await sql`
                 SELECT COALESCE(token_version, 1) AS token_version
                 FROM cafes

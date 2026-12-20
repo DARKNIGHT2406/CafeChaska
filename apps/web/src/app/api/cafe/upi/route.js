@@ -96,7 +96,25 @@ export async function PATCH(request) {
             return NextResponse.json({ message: validation.error }, { status: 400 });
         }
 
-        const passwordMatch = await bcrypt.compare(currentPassword, existing.password);
+        let passwordHash = existing.password;
+        try {
+            const ownerUserRows = await sql`
+                SELECT password_hash
+                FROM cafe_users
+                WHERE id = ${auth.user.id} AND cafe_id = ${cafeSlug}
+                LIMIT 1
+            `;
+            if (ownerUserRows[0]?.password_hash) {
+                passwordHash = ownerUserRows[0].password_hash;
+            }
+        } catch (userLookupErr) {
+            const code = userLookupErr?.code;
+            if (code !== '42P01' && code !== '42703') {
+                throw userLookupErr;
+            }
+        }
+
+        const passwordMatch = await bcrypt.compare(currentPassword, passwordHash);
         if (!passwordMatch) {
             await Promise.all([
                 incrementPersistentRateLimit(sql, request, cafeLimitOpts),
@@ -168,3 +186,5 @@ export async function PATCH(request) {
         return NextResponse.json({ message: 'Failed to update UPI payment settings' }, { status: 500 });
     }
 }
+
+export { PATCH as PUT };

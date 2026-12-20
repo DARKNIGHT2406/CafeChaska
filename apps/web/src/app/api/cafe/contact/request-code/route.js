@@ -66,6 +66,29 @@ export async function POST(request) {
             WHERE id = ${auth.user.id} AND cafe_id = ${auth.cafe.slug}
             LIMIT 1
         `;
+        if (existingRows.length === 0) {
+            await sql`
+                INSERT INTO cafe_users (
+                    id, cafe_id, name, username, email, password_hash, role,
+                    is_active, must_change_password, token_version, created_at
+                )
+                SELECT
+                    ${auth.user.id},
+                    c.slug,
+                    COALESCE(NULLIF(TRIM(c.name), ''), c.slug),
+                    'owner',
+                    NULL,
+                    c.password,
+                    'owner',
+                    true,
+                    false,
+                    COALESCE(c.token_version, 1),
+                    COALESCE(c.created_at, NOW())
+                FROM cafes c
+                WHERE c.slug = ${auth.cafe.slug}
+                ON CONFLICT (cafe_id, username) DO NOTHING
+            `;
+        }
         const prevEmail = String(existingRows[0]?.email || '').toLowerCase();
         const emailChanged = prevEmail !== cleanEmail;
 
@@ -104,7 +127,7 @@ export async function POST(request) {
             )
         `;
 
-        await sendAndLogEmail(sql, {
+        const emailResult = await sendAndLogEmail(sql, {
             to: cleanEmail,
             cafeSlug: auth.cafe.slug,
             template: 'owner_email_verification',
@@ -122,15 +145,59 @@ export async function POST(request) {
             targetType: 'cafe_user',
             targetId: auth.user.id,
             ip,
-            details: `email=${cleanEmail}`,
+            details: `email=${cleanEmail};delivery=${emailResult.status}`,
         });
+
+        if (!emailResult.ok) {
+            if (emailResult.errorCode === 'missing_config') {
+                if (process.env.NODE_ENV === 'production') {
+                    return NextResponse.json(
+                        {
+                            message: 'Email delivery is not configured on the server (missing RESEND_API_KEY or MAIL_FROM). Please contact your platform administrator.',
+                            delivered: false,
+                            deliveryStatus: 'skipped',
+                            errorCode: 'missing_config',
+                        },
+                        { status: 503 }
+                    );
+                }
+                console.warn(`[DEV EMAIL NOTICE] Verification email delivery skipped for ${auth.cafe.slug} (missing RESEND_API_KEY or MAIL_FROM).`);
+                return NextResponse.json({
+                    message: 'Email provider is not configured in dev/test mode; verification email was not sent externally.',
+                    delivered: false,
+                    devMode: true,
+                    deliveryStatus: 'skipped',
+                    errorCode: 'missing_config',
+                    email: cleanEmail,
+                    phone: cleanPhone,
+                });
+            }
+
+            return NextResponse.json(
+                {
+                    message: 'Mail provider failed to deliver the verification code. Please check your email settings and try again.',
+                    delivered: false,
+                    deliveryStatus: emailResult.status || 'failed',
+                    errorCode: emailResult.errorCode || 'delivery_failed',
+                },
+                { status: 502 }
+            );
+        }
 
         return NextResponse.json({
             message: 'Verification code sent to your email.',
+            delivered: true,
+            deliveryStatus: 'sent',
             email: cleanEmail,
             phone: cleanPhone,
         });
     } catch (err) {
+        if (err?.code === '42P01' || err?.code === '42703') {
+            return NextResponse.json(
+                { message: 'Owner email verification requires database migration 004. Please run npm run migrate first.' },
+                { status: 503 }
+            );
+        }
         console.error('Request contact verification error:', err?.code || 'unknown');
         return NextResponse.json({ message: 'Failed to send verification code' }, { status: 500 });
     }

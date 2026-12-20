@@ -88,3 +88,11 @@ This document records security, schema, and product decisions made while impleme
 ## 11. Week 3 Production Readiness — CI Hardening, Backup Guards & Release Discipline (Phase 5)
 - **Pinned GitHub Actions:** `.github/workflows/ci.yml` pins `actions/checkout` (`11bd71901bbe5b1630ceea73d27597364c9af683` / `v4.2.2`) and `actions/setup-node` (`49933ea5288caeca8642d1e84afbd3f7d6820020` / `v4.4.0`) to immutable commit SHAs and runs `npm audit --omit=dev --audit-level=high` plus explicit migration-safety checks alongside lint, typecheck, full test suite, and Next.js build using dummy CI env variables only.
 - **Logical Backup Guard (`scripts/backup-db.mjs`):** Kept strictly manual/local (unscheduled), requires `APP_ENV_LABEL` + `DATABASE_URL` from environment, never prints connection credentials, and refuses any `--out-dir` inside the repository tree so `.dump` artifacts can never be committed accidentally. Primary production recovery relies on Neon PITR branching documented in `docs/RESTORE-DRILL.md`.
+
+---
+
+## 12. Release Notes (Week 3 Pre-Merge Refinements)
+1. **Serialized Migration Locking (`scripts/migrate.mjs`, `scripts/deploy-migrate.mjs`):** Moved `_migrations` reads and `selectPendingMigrations` strictly *after* acquiring `pg_advisory_xact_lock` inside a single `Pool` connection's interactive transaction so concurrent builds or CLI runners cannot re-run migrations (`002_foreign_keys.sql` and `*.manual.*` remain skipped). Verified with a two-runner PGlite concurrency test.
+2. **CI Workflow Hardening (`.github/workflows/ci.yml`):** Added top-level `permissions: contents: read`, per-ref `concurrency` (`cancel-in-progress: true`), and `timeout-minutes: 15` on `verify-web`, keeping every action SHA-pinned without production secrets.
+3. **Conservative HSTS Rollout (`next.config.mjs`, `docs/PERFORMANCE.md`):** Lowered `Strict-Transport-Security` to `max-age=15552000` (180 days) without `includeSubDomains` or `preload`, leaving CSP and all other headers untouched, and documented criteria for raising HSTS later.
+4. **Temporary Root Redirect (`vercel.json`):** Changed the `/` -> `/login` redirect from `permanent: true` to `permanent: false` so a future public marketing landing page is not blocked by cached `308` browser redirects.

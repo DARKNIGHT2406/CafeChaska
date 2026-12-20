@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
+import { recordCafeAudit } from '@/lib/auditLog';
 import { validateNewPassword } from '@/lib/passwordPolicy';
 import {
     checkPersistentRateLimit,
@@ -11,7 +12,7 @@ import {
 } from '@/lib/rateLimit';
 import {
     attachAuthCookie,
-    requireCafeAdmin,
+    requireAuth,
     signCafeToken,
     verifySameOrigin,
 } from '@/lib/serverAuth';
@@ -23,14 +24,28 @@ const FAIL_WINDOW_MS = 15 * 60_000;
 const MAX_CAFE_FAILS = 5;
 const MAX_IP_FAILS = 15;
 
-async function recordPasswordAudit(sql, { cafeSlug, ip, success, reason }) {
+async function recordPasswordAudit(sql, { cafeSlug, actorUserId = '', actorName = '', ip, success, reason }) {
     try {
         await sql`
-            INSERT INTO password_audit_logs (id, cafe_slug, ip, success, reason)
-            VALUES (${crypto.randomUUID()}, ${cafeSlug}, ${ip}, ${Boolean(success)}, ${String(reason || '').slice(0, 64)})
+            INSERT INTO password_audit_logs (id, cafe_slug, actor_user_id, actor_name, ip, success, reason)
+            VALUES (
+                ${crypto.randomUUID()},
+                ${cafeSlug},
+                ${String(actorUserId || '').slice(0, 80)},
+                ${String(actorName || '').slice(0, 80)},
+                ${ip},
+                ${Boolean(success)},
+                ${String(reason || '').slice(0, 64)}
+            )
         `;
     } catch (auditErr) {
-        // Never fail an already-succeeded password change or leak audit internals
+        if (auditErr?.code === '42703') {
+            await sql`
+                INSERT INTO password_audit_logs (id, cafe_slug, ip, success, reason)
+                VALUES (${crypto.randomUUID()}, ${cafeSlug}, ${ip}, ${Boolean(success)}, ${String(reason || '').slice(0, 64)})
+            `.catch(() => {});
+            return;
+        }
         console.error('Password audit log write failed:', auditErr?.code || 'unknown');
     }
 }
@@ -40,7 +55,7 @@ export async function PATCH(request) {
         const originError = verifySameOrigin(request);
         if (originError) return originError;
 
-        const auth = await requireCafeAdmin(request);
+        const auth = await requireAuth(request, { role: 'owner', allowMustChangePassword: true });
         if (auth.errorResponse) return auth.errorResponse;
 
         await ensureSchema();
@@ -69,6 +84,8 @@ export async function PATCH(request) {
         if (limited) {
             await recordPasswordAudit(sql, {
                 cafeSlug,
+                actorUserId: auth.user.id,
+                actorName: auth.user.name,
                 ip: clientIp,
                 success: false,
                 reason: 'rate_limited',
@@ -105,6 +122,8 @@ export async function PATCH(request) {
                 incrementPersistentRateLimit(sql, request, ipLimitOpts),
                 recordPasswordAudit(sql, {
                     cafeSlug,
+                    actorUserId: auth.user.id,
+                    actorName: auth.user.name,
                     ip: clientIp,
                     success: false,
                     reason: 'wrong_current_password',
@@ -121,6 +140,8 @@ export async function PATCH(request) {
         if (!policy.valid) {
             await recordPasswordAudit(sql, {
                 cafeSlug,
+                actorUserId: auth.user.id,
+                actorName: auth.user.name,
                 ip: clientIp,
                 success: false,
                 reason: policy.reason || 'policy_rejected',
@@ -140,40 +161,56 @@ export async function PATCH(request) {
         `;
 
         if (updatedRows.length === 0) {
-            await recordPasswordAudit(sql, {
-                cafeSlug,
-                ip: clientIp,
-                success: false,
-                reason: 'concurrent_update_conflict',
-            });
             return NextResponse.json(
-                { message: 'Password could not be updated because credentials changed. Please sign in and retry.' },
+                { message: 'Password update conflicted with another change. Please try again.' },
                 { status: 409 }
             );
         }
 
-        await clearPersistentRateLimit(sql, request, cafeLimitOpts);
-
         const updatedCafe = updatedRows[0];
-        const nextToken = signCafeToken({
-            id: updatedCafe.id,
-            slug: updatedCafe.slug,
-            tokenVersion: updatedCafe.token_version,
-        });
+        const nextVersion = Number(updatedCafe.token_version);
 
-        await recordPasswordAudit(sql, {
-            cafeSlug,
-            ip: clientIp,
-            success: true,
-            reason: 'updated',
-        });
+        // Keep the owner row in cafe_users in sync when present
+        await sql`
+            UPDATE cafe_users
+            SET
+                password_hash = ${hashed},
+                must_change_password = false,
+                token_version = ${nextVersion}
+            WHERE cafe_id = ${cafeSlug} AND role = 'owner'
+        `.catch(() => {});
 
-        const response = NextResponse.json({
-            message: 'Password updated successfully. Other active sessions have been signed out.',
-        });
-        return attachAuthCookie(response, nextToken, request);
+        await Promise.all([
+            clearPersistentRateLimit(sql, request, cafeLimitOpts),
+            clearPersistentRateLimit(sql, request, ipLimitOpts),
+            recordPasswordAudit(sql, {
+                cafeSlug,
+                actorUserId: auth.user.id,
+                actorName: auth.user.name,
+                ip: clientIp,
+                success: true,
+                reason: 'updated',
+            }),
+            recordCafeAudit(sql, {
+                cafeSlug,
+                actorUserId: auth.user.id,
+                actorName: auth.user.name,
+                actorRole: auth.user.role,
+                action: 'owner_password_changed',
+                targetType: 'cafe_user',
+                targetId: auth.user.id,
+                ip: clientIp,
+            }),
+        ]);
+
+        const freshToken = signCafeToken(
+            { id: updatedCafe.id, slug: updatedCafe.slug, name: cafeRow.name, tokenVersion: nextVersion },
+            { ...auth.user, tokenVersion: nextVersion }
+        );
+        const response = NextResponse.json({ message: 'Password updated successfully' });
+        return attachAuthCookie(response, freshToken, request);
     } catch (err) {
-        console.error('Change password error:', err?.name || 'Error');
+        console.error('Change cafe password error:', err?.code || 'unknown');
         return NextResponse.json({ message: 'Failed to update password' }, { status: 500 });
     }
 }

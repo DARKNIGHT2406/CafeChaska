@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import QRCode from 'qrcode';
 import { ensureSchema, getSql, mapTable } from '@/lib/db';
-import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -58,7 +59,7 @@ function resolveFrontendUrl(request) {
 export async function GET(request, context) {
     try {
         const { id: cafeId } = await context.params;
-        const auth = await requireCafeAdmin(request, cafeId);
+        const auth = await requireAuth(request, { cafeId, permission: PERMISSIONS.TABLES_VIEW });
         if (auth.errorResponse) return auth.errorResponse;
 
         await ensureSchema();
@@ -82,7 +83,7 @@ export async function POST(request, context) {
         if (originErr) return originErr;
 
         const { id: cafeId } = await context.params;
-        const auth = await requireCafeAdmin(request, cafeId);
+        const auth = await requireAuth(request, { cafeId, permission: PERMISSIONS.TABLES_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
 
         const targetCafeId = auth.cafe.slug;
@@ -127,7 +128,7 @@ export async function DELETE(request, context) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireCafeAdmin(request);
+        const auth = await requireAuth(request, { permission: PERMISSIONS.TABLES_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
 
         const { id } = await context.params;

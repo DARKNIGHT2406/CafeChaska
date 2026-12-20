@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
-import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
+import { PERMISSIONS } from '@/lib/permissions';
+import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
@@ -34,7 +35,7 @@ export async function POST(request) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireCafeAdmin(request);
+        const auth = await requireAuth(request, { permission: PERMISSIONS.MENU_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
 
         const body = await request.json().catch(() => ({}));

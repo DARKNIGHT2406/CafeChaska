@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
+import { recordCafeAudit } from '@/lib/auditLog';
 import {
     checkPersistentRateLimit,
     clearPersistentRateLimit,
+    getClientIp,
     getPersistentRateLimitCount,
     incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
@@ -18,20 +20,33 @@ const MAX_IP_FAILS = 40;
 const PROGRESSIVE_DELAY_THRESHOLD = 5;
 const MAX_PROGRESSIVE_DELAY_MS = 2000;
 
+function isMissingTableError(err) {
+    const code = err?.code;
+    const msg = String(err?.message || '').toLowerCase();
+    return code === '42P01' || (msg.includes('relation') && msg.includes('does not exist'));
+}
+
 export async function POST(request) {
     try {
-        const { cafeId, password } = await request.json();
+        const body = await request.json().catch(() => ({}));
+        const { cafeId, username, password } = body;
         if (!cafeId || !password) {
             return NextResponse.json({ message: 'Cafe ID and password are required' }, { status: 400 });
         }
 
         const trimmedCafeId = String(cafeId).trim();
+        const normalizedUsername = String(username || '').trim().toLowerCase() || 'owner';
+        const rateIdentifier = normalizedUsername === 'owner'
+            ? trimmedCafeId
+            : `${trimmedCafeId}:${normalizedUsername}`;
+        const ip = getClientIp(request);
+
         await ensureSchema();
         const sql = getSql();
 
         const cafeIpOpts = {
             keyPrefix: 'login-cafe-ip',
-            identifier: trimmedCafeId,
+            identifier: rateIdentifier,
             includeIp: true,
             maxRequests: MAX_CAFE_IP_FAILS,
             windowMs: LOGIN_WINDOW_MS,
@@ -44,7 +59,7 @@ export async function POST(request) {
         };
         const cafeDistOpts = {
             keyPrefix: 'login-cafe-dist',
-            identifier: trimmedCafeId,
+            identifier: rateIdentifier,
             includeIp: false,
             windowMs: LOGIN_WINDOW_MS,
         };
@@ -54,30 +69,119 @@ export async function POST(request) {
             (await checkPersistentRateLimit(sql, request, ipOpts));
         if (limited) return limited;
 
-        // Slow down distributed guessing against one cafe without locking out the legitimate owner's IP
         const distFails = await getPersistentRateLimitCount(sql, request, cafeDistOpts);
         if (distFails >= PROGRESSIVE_DELAY_THRESHOLD) {
             const delayMs = Math.min(MAX_PROGRESSIVE_DELAY_MS, (distFails - PROGRESSIVE_DELAY_THRESHOLD + 1) * 200);
             await new Promise((resolve) => setTimeout(resolve, delayMs));
         }
 
-        const rows = await sql`
-            SELECT id, slug, name, logo_url, password, theme, COALESCE(token_version, 1) AS token_version
-            FROM cafes
-            WHERE slug = ${trimmedCafeId}
-            LIMIT 1
-        `;
+        let matchedUser = null;
+        let matchedCafe = null;
+        let cafeUsersAvailable = true;
 
-        const cafe = rows[0];
-        const isMatch = cafe
-            ? await bcrypt.compare(String(password), cafe.password)
+        try {
+            const userRows = await sql`
+                SELECT u.id, u.cafe_id, u.name, u.username, u.email, u.password_hash, u.role,
+                       u.is_active, u.must_change_password, COALESCE(u.token_version, 1) AS token_version,
+                       c.id AS cafe_row_id, c.slug AS cafe_slug, c.name AS cafe_name, c.logo_url, c.theme
+                FROM cafe_users u
+                JOIN cafes c ON c.slug = u.cafe_id
+                WHERE u.cafe_id = ${trimmedCafeId} AND u.username = ${normalizedUsername}
+                LIMIT 1
+            `;
+            if (userRows.length > 0) {
+                const row = userRows[0];
+                matchedCafe = {
+                    id: row.cafe_row_id,
+                    slug: row.cafe_slug,
+                    name: row.cafe_name || row.cafe_slug,
+                    logo_url: row.logo_url || null,
+                    theme: row.theme || 'japandi',
+                    token_version: Number(row.token_version),
+                };
+                matchedUser = {
+                    id: row.id,
+                    cafeId: row.cafe_id,
+                    name: row.name,
+                    username: row.username,
+                    email: row.email || null,
+                    passwordHash: row.password_hash,
+                    role: row.role,
+                    isActive: row.is_active !== false,
+                    mustChangePassword: Boolean(row.must_change_password),
+                    tokenVersion: Number(row.token_version),
+                };
+            }
+        } catch (err) {
+            if (isMissingTableError(err)) {
+                cafeUsersAvailable = false;
+            } else {
+                throw err;
+            }
+        }
+
+        // Backward-compatible owner fallback before migration 003 backfill or in legacy mock tests
+        if (!matchedUser && normalizedUsername === 'owner') {
+            const rows = await sql`
+                SELECT id, slug, name, logo_url, password, theme, COALESCE(token_version, 1) AS token_version
+                FROM cafes
+                WHERE slug = ${trimmedCafeId}
+                LIMIT 1
+            `;
+            if (rows.length > 0) {
+                const c = rows[0];
+                matchedCafe = {
+                    id: c.id,
+                    slug: c.slug,
+                    name: c.name || c.slug,
+                    logo_url: c.logo_url || null,
+                    theme: c.theme || 'japandi',
+                    token_version: Number(c.token_version),
+                };
+                matchedUser = {
+                    id: `owner-${c.slug}`,
+                    cafeId: c.slug,
+                    name: c.name || c.slug,
+                    username: 'owner',
+                    email: null,
+                    passwordHash: c.password,
+                    role: 'owner',
+                    isActive: true,
+                    mustChangePassword: false,
+                    tokenVersion: Number(c.token_version),
+                };
+            }
+        }
+
+        const canCompare = Boolean(matchedUser && matchedUser.isActive);
+        const isMatch = canCompare
+            ? await bcrypt.compare(String(password), matchedUser.passwordHash)
             : await bcrypt.compare(String(password), DUMMY_BCRYPT_HASH).then(() => false);
 
-        if (!cafe || !isMatch) {
+        if (!matchedUser || !matchedUser.isActive || !isMatch) {
             await Promise.all([
                 incrementPersistentRateLimit(sql, request, cafeIpOpts),
                 incrementPersistentRateLimit(sql, request, ipOpts),
                 incrementPersistentRateLimit(sql, request, cafeDistOpts),
+                ...(matchedCafe && cafeUsersAvailable
+                    ? [
+                        recordCafeAudit(sql, {
+                            cafeSlug: matchedCafe.slug,
+                            actorUserId: matchedUser?.id || '',
+                            actorName: matchedUser?.name || normalizedUsername,
+                            actorRole: matchedUser?.role || 'unknown',
+                            action: 'login_failed',
+                            targetType: 'cafe_user',
+                            targetId: matchedUser?.id || normalizedUsername,
+                            ip,
+                            details: !matchedUser
+                                ? `username=${normalizedUsername};reason=not_found`
+                                : !matchedUser.isActive
+                                    ? `username=${normalizedUsername};reason=inactive`
+                                    : `username=${normalizedUsername};reason=bad_password`,
+                        }),
+                    ]
+                    : []),
             ]);
             return NextResponse.json({ message: 'Invalid Cafe ID or password' }, { status: 401 });
         }
@@ -85,23 +189,39 @@ export async function POST(request) {
         await Promise.all([
             clearPersistentRateLimit(sql, request, cafeIpOpts),
             clearPersistentRateLimit(sql, request, cafeDistOpts),
+            ...(cafeUsersAvailable
+                ? [
+                    sql`
+                        UPDATE cafe_users
+                        SET last_login_at = NOW()
+                        WHERE id = ${matchedUser.id} AND cafe_id = ${matchedCafe.slug}
+                    `.catch(() => {}),
+                ]
+                : []),
         ]);
 
-        const token = signCafeToken(cafe);
-        const logoUrl = cafe.logo_url || null;
+        const token = signCafeToken(matchedCafe, matchedUser);
+        const logoUrl = matchedCafe.logo_url || null;
         const response = NextResponse.json({
             cafe: {
-                id: cafe.id,
-                slug: cafe.slug,
-                name: cafe.name || cafe.slug,
+                id: matchedCafe.id,
+                slug: matchedCafe.slug,
+                name: matchedCafe.name || matchedCafe.slug,
                 logoUrl,
                 logo_url: logoUrl,
-                theme: cafe.theme || 'japandi',
+                theme: matchedCafe.theme || 'japandi',
+            },
+            user: {
+                id: matchedUser.id,
+                name: matchedUser.name,
+                username: matchedUser.username,
+                role: matchedUser.role,
+                mustChangePassword: matchedUser.mustChangePassword,
             },
         });
         return attachAuthCookie(response, token, request);
     } catch (err) {
-        console.error('Login error:', err);
-        return NextResponse.json({ message: 'Unable to sign in right now' }, { status: 500 });
+        console.error('Login Error:', err);
+        return NextResponse.json({ message: 'Login failed' }, { status: 500 });
     }
 }

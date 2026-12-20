@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { API_URL } from '@/config';
+import { getDefaultRouteForRole } from '@/lib/permissions';
 
 export default function LoginPage() {
     const router = useRouter();
@@ -33,7 +34,11 @@ export default function LoginPage() {
                     'Content-Type': 'application/json',
                 },
                 credentials: 'include',
-                body: JSON.stringify({ cafeId: e.target.email.value, password: e.target.password.value }),
+                body: JSON.stringify({
+                    cafeId: e.target.email.value,
+                    username: e.target.username?.value || '',
+                    password: e.target.password.value,
+                }),
             });
 
             let data;
@@ -51,8 +56,11 @@ export default function LoginPage() {
             }
 
             if (data.cafe && data.cafe.slug) {
-                console.log('Redirecting to:', `/${data.cafe.slug}/dashboard`);
-                router.push(`/${data.cafe.slug}/dashboard`);
+                if (data.user?.mustChangePassword) {
+                    router.push(`/${data.cafe.slug}/change-password`);
+                } else {
+                    router.push(getDefaultRouteForRole(data.cafe.slug, data.user?.role));
+                }
             } else {
                 console.error('Login successful but no slug found:', data);
                 setError('Login successful, but Cafe data is missing. Please contact support.');
@@ -91,6 +99,19 @@ export default function LoginPage() {
                             className="w-full px-4 py-3 rounded-lg border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/30"
                             placeholder="e.g. CAFE001"
                             required
+                        />
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-dark/80 mb-1" htmlFor="username">
+                            Username <span className="text-xs text-dark/45 font-normal">(optional — leave blank for Owner)</span>
+                        </label>
+                        <input
+                            type="text"
+                            id="username"
+                            autoComplete="username"
+                            className="w-full px-4 py-3 rounded-lg border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/30"
+                            placeholder="Leave blank for Owner, or enter staff username"
                         />
                     </div>
 

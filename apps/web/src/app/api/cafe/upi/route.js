@@ -80,6 +80,8 @@ export async function PATCH(request) {
         if (!validation.valid) {
             await recordUpiSettingsAudit(sql, {
                 cafeSlug,
+                actorUserId: auth.user.id,
+                actorName: auth.user.name,
                 oldUpiId: existing.upi_id,
                 newUpiId: String(body.upiId || '').trim(),
                 oldPayeeName: existing.upi_payee_name,
@@ -98,6 +100,8 @@ export async function PATCH(request) {
                 incrementPersistentRateLimit(sql, request, ipLimitOpts),
                 recordUpiSettingsAudit(sql, {
                     cafeSlug,
+                    actorUserId: auth.user.id,
+                    actorName: auth.user.name,
                     oldUpiId: existing.upi_id,
                     newUpiId: validation.upiId,
                     oldPayeeName: existing.upi_payee_name,
@@ -134,6 +138,8 @@ export async function PATCH(request) {
         const cafe = mapCafeProfile(updatedRows[0]);
         await recordUpiSettingsAudit(sql, {
             cafeSlug,
+            actorUserId: auth.user.id,
+            actorName: auth.user.name,
             oldUpiId: existing.upi_id,
             newUpiId: cafe.upiId,
             oldPayeeName: existing.upi_payee_name,

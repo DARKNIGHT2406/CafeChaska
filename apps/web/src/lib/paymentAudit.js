@@ -37,37 +37,70 @@ export function verifyOrderToken(suppliedToken, expectedHash) {
     return crypto.timingSafeEqual(a, b);
 }
 
-export async function recordPaymentAudit(sql, { cafeSlug, orderId, action, actor, ip, details = '' }) {
+export async function recordPaymentAudit(
+    sql,
+    { cafeSlug, orderId, action, actor, actorUserId = '', actorName = '', ip, details = '' }
+) {
     try {
         await sql`
-            INSERT INTO payment_audit_logs (id, cafe_slug, order_id, action, actor, ip, details)
+            INSERT INTO payment_audit_logs (id, cafe_slug, order_id, action, actor, actor_user_id, actor_name, ip, details)
             VALUES (
                 ${crypto.randomUUID()},
                 ${cafeSlug},
                 ${orderId},
                 ${String(action).slice(0, 64)},
-                ${String(actor).slice(0, 64)},
+                ${String(actor).slice(0, 80)},
+                ${String(actorUserId || '').slice(0, 80)},
+                ${String(actorName || '').slice(0, 80)},
                 ${String(ip || 'unknown').slice(0, 80)},
                 ${String(details || '').slice(0, 200)}
             )
         `;
     } catch (err) {
+        if (err?.code === '42703') {
+            await sql`
+                INSERT INTO payment_audit_logs (id, cafe_slug, order_id, action, actor, ip, details)
+                VALUES (
+                    ${crypto.randomUUID()},
+                    ${cafeSlug},
+                    ${orderId},
+                    ${String(action).slice(0, 64)},
+                    ${String(actor).slice(0, 64)},
+                    ${String(ip || 'unknown').slice(0, 80)},
+                    ${String(details || '').slice(0, 200)}
+                )
+            `.catch(() => {});
+            return;
+        }
         console.error('Payment audit log write failed:', err?.code || 'unknown');
     }
 }
 
 export async function recordUpiSettingsAudit(
     sql,
-    { cafeSlug, oldUpiId = '', newUpiId = '', oldPayeeName = '', newPayeeName = '', ip, success, reason = '' }
+    {
+        cafeSlug,
+        actorUserId = '',
+        actorName = '',
+        oldUpiId = '',
+        newUpiId = '',
+        oldPayeeName = '',
+        newPayeeName = '',
+        ip,
+        success,
+        reason = '',
+    }
 ) {
     try {
         await sql`
             INSERT INTO upi_settings_audit_logs (
-                id, cafe_slug, old_upi_id, new_upi_id, old_payee_name, new_payee_name, ip, success, reason
+                id, cafe_slug, actor_user_id, actor_name, old_upi_id, new_upi_id, old_payee_name, new_payee_name, ip, success, reason
             )
             VALUES (
                 ${crypto.randomUUID()},
                 ${cafeSlug},
+                ${String(actorUserId || '').slice(0, 80)},
+                ${String(actorName || '').slice(0, 80)},
                 ${String(oldUpiId || '').slice(0, 120)},
                 ${String(newUpiId || '').slice(0, 120)},
                 ${String(oldPayeeName || '').slice(0, 60)},
@@ -78,6 +111,25 @@ export async function recordUpiSettingsAudit(
             )
         `;
     } catch (err) {
+        if (err?.code === '42703') {
+            await sql`
+                INSERT INTO upi_settings_audit_logs (
+                    id, cafe_slug, old_upi_id, new_upi_id, old_payee_name, new_payee_name, ip, success, reason
+                )
+                VALUES (
+                    ${crypto.randomUUID()},
+                    ${cafeSlug},
+                    ${String(oldUpiId || '').slice(0, 120)},
+                    ${String(newUpiId || '').slice(0, 120)},
+                    ${String(oldPayeeName || '').slice(0, 60)},
+                    ${String(newPayeeName || '').slice(0, 60)},
+                    ${String(ip || 'unknown').slice(0, 80)},
+                    ${Boolean(success)},
+                    ${String(reason || '').slice(0, 64)}
+                )
+            `.catch(() => {});
+            return;
+        }
         console.error('UPI settings audit log write failed:', err?.code || 'unknown');
     }
 }

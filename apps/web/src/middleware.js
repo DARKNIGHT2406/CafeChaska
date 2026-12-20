@@ -99,12 +99,17 @@ export async function middleware(request) {
         // Verify HMAC-SHA256 JWT signature, expiry, and tenant slug
         try {
             const payload = await verifyEdgeJwt(token.value);
-            if (!payload?.cafe?.slug || payload.cafe.slug !== routeSlug) {
+            const payloadSlug = payload?.cafeSlug || payload?.cafe?.slug;
+            if (!payloadSlug || payloadSlug !== routeSlug) {
                 return NextResponse.redirect(new URL('/login', request.url));
             }
         } catch {
             return NextResponse.redirect(new URL('/login', request.url));
         }
+
+        const requestHeaders = new Headers(request.headers);
+        requestHeaders.set('x-pathname', pathname);
+        return NextResponse.next({ request: { headers: requestHeaders } });
     }
 
     return NextResponse.next();

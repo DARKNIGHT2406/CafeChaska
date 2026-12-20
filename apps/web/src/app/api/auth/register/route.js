@@ -81,9 +81,24 @@ export async function POST(request) {
             VALUES (${id}, ${trimmedSlug}, ${displayName}, ${hashed}, 'japandi', 1)
         `;
 
-        const token = signCafeToken({ id, slug: trimmedSlug, tokenVersion: 1 });
+        const ownerUserId = `owner-${trimmedSlug}`;
+        await sql`
+            INSERT INTO cafe_users (
+                id, cafe_id, name, username, email, password_hash, role, is_active, must_change_password, token_version
+            )
+            VALUES (
+                ${ownerUserId}, ${trimmedSlug}, ${displayName}, 'owner', NULL, ${hashed}, 'owner', true, false, 1
+            )
+            ON CONFLICT (cafe_id, username) DO NOTHING
+        `.catch(() => {});
+
+        const token = signCafeToken(
+            { id, slug: trimmedSlug, name: displayName, tokenVersion: 1 },
+            { id: ownerUserId, role: 'owner', name: displayName, tokenVersion: 1 }
+        );
         const response = NextResponse.json({
             cafe: { id, slug: trimmedSlug, name: displayName, theme: 'japandi' },
+            user: { id: ownerUserId, name: displayName, username: 'owner', role: 'owner', mustChangePassword: false },
         }, { status: 201 });
         return attachAuthCookie(response, token, request);
     } catch (err) {

@@ -4,6 +4,7 @@ import { use, useEffect, useState } from 'react';
 import OrderCodeAndGstSections from '@/components/settings/OrderCodeAndGstSections';
 import PasswordChangeSection from '@/components/settings/PasswordChangeSection';
 import ProfileBrandingSection from '@/components/settings/ProfileBrandingSection';
+import SettingsNavTabs from '@/components/settings/SettingsNavTabs';
 import UpiSettingsSection from '@/components/settings/UpiSettingsSection';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
@@ -44,6 +45,8 @@ export default function SettingsPage({ params }) {
                     Manage your cafe branding, payment QR, GST billing, and administrator security.
                 </p>
             </header>
+
+            <SettingsNavTabs cafeSlug={cafe_slug} activeTab="general" />
 
             <ProfileBrandingSection
                 cafeSlug={cafe_slug}

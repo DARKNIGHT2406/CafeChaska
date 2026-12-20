@@ -1,0 +1,42 @@
+import { NextResponse } from 'next/server';
+import { getCafeBySlug } from '@/lib/cafeSettings';
+import { requireAuth } from '@/lib/serverAuth';
+
+export const runtime = 'nodejs';
+
+export async function GET(request) {
+    try {
+        const auth = await requireAuth(request, { allowMustChangePassword: true });
+        if (auth.errorResponse) return auth.errorResponse;
+
+        const cafe = await getCafeBySlug(auth.cafe.slug);
+        if (!cafe) {
+            return NextResponse.json({ message: 'Cafe not found' }, { status: 404 });
+        }
+
+        return NextResponse.json({
+            cafe: {
+                id: cafe.id,
+                slug: cafe.slug,
+                name: cafe.name,
+                logoUrl: cafe.logoUrl,
+                logo_url: cafe.logo_url,
+                theme: cafe.theme,
+                upiEnabled: cafe.upiEnabled,
+                orderCodeEnabled: cafe.orderCodeEnabled,
+                gstEnabled: cafe.gstEnabled,
+            },
+            user: {
+                id: auth.user.id,
+                name: auth.user.name,
+                username: auth.user.username,
+                email: auth.user.email || null,
+                role: auth.user.role,
+                mustChangePassword: auth.user.mustChangePassword,
+            },
+        });
+    } catch (err) {
+        console.error('Get current auth user error:', err?.code || 'unknown');
+        return NextResponse.json({ message: 'Failed to load profile' }, { status: 500 });
+    }
+}

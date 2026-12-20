@@ -8,19 +8,21 @@ import CafeBrandLogo from '@/components/CafeBrandLogo';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
+import { PERMISSIONS } from '@/lib/permissions';
 
 export default function Sidebar({ cafeSlug }) {
     const pathname = usePathname();
     const router = useRouter();
-    const { cafe, isAuthenticated, streamConnected, subscribeOrderEvents } = useCafe();
+    const { cafe, user, can, isAuthenticated, streamConnected, subscribeOrderEvents } = useCafe();
     const displayName = cafe?.name || cafeSlug;
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [pendingCount, setPendingCount] = useState(0);
 
     const isAuthorizedAdmin = isAuthenticated && cafe?.slug === cafeSlug;
+    const canViewOrders = isAuthorizedAdmin && can(PERMISSIONS.ORDERS_VIEW);
 
     const fetchPendingCount = useCallback(async () => {
-        if (!cafeSlug || !isAuthorizedAdmin) return;
+        if (!cafeSlug || !canViewOrders) return;
         try {
             const res = await fetch(`${API_URL}/api/orders/${cafeSlug}?summary=pendingCount`, {
                 headers: getAuthHeaders(),
@@ -34,10 +36,10 @@ export default function Sidebar({ cafeSlug }) {
         } catch {
             // Keep existing badge count on transient network hiccups
         }
-    }, [cafeSlug, isAuthorizedAdmin]);
+    }, [cafeSlug, canViewOrders]);
 
     useEffect(() => {
-        if (!isAuthorizedAdmin) return;
+        if (!canViewOrders) return;
 
         let active = true;
         const loadCount = async () => {
@@ -74,21 +76,23 @@ export default function Sidebar({ cafeSlug }) {
             window.removeEventListener('orders:pending-count', handleCountSync);
             unsubscribe();
         };
-    }, [cafeSlug, isAuthorizedAdmin, fetchPendingCount, subscribeOrderEvents]);
+    }, [cafeSlug, canViewOrders, fetchPendingCount, subscribeOrderEvents]);
 
     // Poll only while SSE is disconnected and tab is visible
     useEffect(() => {
-        if (!isAuthorizedAdmin || streamConnected) return;
+        if (!canViewOrders || streamConnected) return;
         const interval = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             fetchPendingCount();
         }, 15000);
         return () => clearInterval(interval);
-    }, [isAuthorizedAdmin, streamConnected, fetchPendingCount]);
+    }, [canViewOrders, streamConnected, fetchPendingCount]);
 
     const links = [
-        { name: 'Dashboard', href: `/${cafeSlug}/dashboard`, icon: '📊' },
-        ...(isAuthorizedAdmin
+        ...(can(PERMISSIONS.DASHBOARD_VIEW)
+            ? [{ name: 'Dashboard', href: `/${cafeSlug}/dashboard`, icon: '📊' }]
+            : []),
+        ...(canViewOrders
             ? [{
                 name: 'Order Management',
                 href: `/${cafeSlug}/order-management`,
@@ -96,9 +100,15 @@ export default function Sidebar({ cafeSlug }) {
                 badge: pendingCount,
             }]
             : []),
-        { name: 'Menu', href: `/${cafeSlug}/menu-management`, icon: '🍔' },
-        { name: 'Tables', href: `/${cafeSlug}/table-management`, icon: '🪑' },
-        { name: 'Settings', href: `/${cafeSlug}/settings`, icon: '⚙️' },
+        ...(can(PERMISSIONS.MENU_READ)
+            ? [{ name: 'Menu', href: `/${cafeSlug}/menu-management`, icon: '🍔' }]
+            : []),
+        ...(can(PERMISSIONS.TABLES_VIEW)
+            ? [{ name: 'Tables', href: `/${cafeSlug}/table-management`, icon: '🪑' }]
+            : []),
+        ...(can(PERMISSIONS.SETTINGS_MANAGE)
+            ? [{ name: 'Settings', href: `/${cafeSlug}/settings`, icon: '⚙️' }]
+            : []),
     ];
 
     const toggleMenu = () => setIsMobileMenuOpen(!isMobileMenuOpen);
@@ -167,7 +177,9 @@ export default function Sidebar({ cafeSlug }) {
                         />
                         <div className="min-w-0">
                             <h2 className="text-xl font-bold text-wood tracking-tight truncate">{displayName}</h2>
-                            <p className="text-xs text-dark/40 uppercase tracking-widest mt-0.5">Manager • {cafeSlug}</p>
+                            <p className="text-xs text-dark/40 uppercase tracking-widest mt-0.5">
+                                {user?.role || 'owner'} • {cafeSlug}
+                            </p>
                         </div>
                     </div>
                 </div>
@@ -234,6 +246,14 @@ export default function Sidebar({ cafeSlug }) {
                 </nav>
 
                 <div className="p-4 border-t border-wood/5">
+                    {user?.name && (
+                        <div className="px-4 py-2 mb-2 rounded-xl bg-cream/60 border border-wood/10 flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-dark truncate">{user.name}</span>
+                            <span className="text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-full bg-wood/10 text-wood shrink-0">
+                                {user.role}
+                            </span>
+                        </div>
+                    )}
                     <button
                         onClick={handleLogout}
                         className="flex items-center gap-3 px-4 py-3 w-full text-left text-red-500 hover:bg-red-50 rounded-xl transition-colors"

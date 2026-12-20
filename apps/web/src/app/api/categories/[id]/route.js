@@ -1,13 +1,19 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql, mapCategory } from '@/lib/db';
 import { requireActiveSubscriptionWrite } from '@/lib/billing';
+import {
+    buildMenuCacheHeaders,
+    canCachePublicCafeMenu,
+    getMenuCacheSeconds,
+    isFreshOrAuthenticatedMenuRequest,
+} from '@/lib/menuCache';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 
-// GET /api/categories/:cafeId (Public for QR menu)
-export async function GET(_request, context) {
+// GET /api/categories/:cafeId (Public for QR menu; admin fetches pass ?fresh=1 / auth)
+export async function GET(request, context) {
     try {
         const { id: cafeId } = await context.params;
         await ensureSchema();
@@ -17,10 +23,23 @@ export async function GET(_request, context) {
             WHERE cafe_id = ${cafeId}
             ORDER BY created_at ASC
         `;
-        return NextResponse.json(rows.map(mapCategory));
+        const isFreshOrAuth = isFreshOrAuthenticatedMenuRequest(request);
+        const cacheSeconds = getMenuCacheSeconds();
+        const canCache =
+            !isFreshOrAuth &&
+            cacheSeconds > 0 &&
+            rows.length > 0 &&
+            (await canCachePublicCafeMenu(sql, cafeId));
+
+        return NextResponse.json(rows.map(mapCategory), {
+            headers: buildMenuCacheHeaders({ isFreshOrAuth, canCache, cacheSeconds }),
+        });
     } catch (err) {
         console.error('List categories error:', err);
-        return NextResponse.json({ message: 'Failed to load categories' }, { status: 500 });
+        return NextResponse.json(
+            { message: 'Failed to load categories' },
+            { status: 500, headers: { 'Cache-Control': 'no-store' } }
+        );
     }
 }
 

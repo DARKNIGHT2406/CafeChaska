@@ -5,7 +5,7 @@
         {
             "source": "/",
             "destination": "/login",
-            "permanent": true
+            "permanent": false
         }
     ],
     "crons": [

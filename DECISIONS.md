@@ -1,0 +1,55 @@
+# CafeChaska SaaS Foundation — Architecture & Product Decisions
+
+This document records security, schema, and product decisions made while implementing SaaS Foundation (Phases 1–5) on branch `feat/saas-foundation`.
+
+---
+
+## 1. Zero New Dependencies Policy
+- **Decision:** Keep existing `package.json` dependencies untouched (`fetch` + `node:crypto` + already-installed `zod`, `bcryptjs`, `jsonwebtoken`, `lucide-react`).
+- **Rationale:** Reduces supply-chain risk and avoids churn before stabilization. Both Resend email delivery (`emailProvider.ts`) and Razorpay Subscriptions REST + webhook HMAC-SHA256 verification (`razorpay.ts`) are small, thin `fetch` / `crypto.timingSafeEqual` wrappers.
+
+---
+
+## 2. Phase 1 — Multi-User Accounts, RBAC & Sessions (`003_cafe_users_and_roles.sql`)
+- **Backward-Compatible Owner Fallback:** `003` backfills one `'owner'` user row (`username = 'owner'`) per existing cafe reusing `cafes.password`. `serverAuth.js` checks `cafe_users` first and falls back to `cafes.password` / `cafes.token_version` only while a cafe lacks a `cafe_users` row, ensuring zero disruption before or during rollout.
+- **Login UX:** Existing `Cafe ID + Password` owners leave `username` blank, which defaults to `'owner'`. Managers and staff supply their username.
+- **Permission Matrix:** Enforced server-side via `requireAuth(request, { cafeId, permission })` and mirrored in Sidebar/Settings UI:
+  - `owner`: full access (settings, UPI, GST, billing, team, menu, categories, tables, orders, dashboard, data export).
+  - `manager`: dashboard, orders, payment approval, menu, categories, tables (blocked from billing, team, UPI, settings, GST, password changes).
+  - `staff`: view orders, update order/payment statuses, approve/reject payments, toggle menu item Sold Out status (`isAvailable` only on `PUT /api/menu-items/[id]`). Blocked from price/description edits, deletes, uploads, table management, dashboard revenue, and settings.
+- **Audit Attribution:** `payment_verified_by` and `cafe_audit_logs` record `"<Actor Name> (<role>) [<userId>]"`, `actor_user_id`, and `actor_role`.
+
+---
+
+## 3. Phase 2 — Owner Contact Verification & Forgot-Password (`004_owner_contact_and_reset_tokens.sql`)
+- **Email Provider Abstraction:** `src/lib/emailProvider.ts` sends via Resend when `RESEND_API_KEY` and `MAIL_FROM` are set. When unset, it logs a server warning without throwing and records `status = 'skipped_unconfigured'` in `email_outbox`. Outbox stores delivery metadata only — never OTPs, reset URLs, or passwords.
+- **Verification & Reset Security:**
+  - Owner email verification uses a CSPRNG 6-digit code stored as a SHA-256 hash (`10m` TTL, max `5` verification attempts).
+  - Unverified emails can **never** receive a password reset link.
+  - Forgot-password always returns the same HTTP 200 generic message with uniform pre-hashing (`hashSecretToken`) to prevent Cafe ID / email enumeration.
+  - Reset links expire in `30` minutes, are single-use (`used_at` guarded in `UPDATE ... WHERE used_at IS NULL`), enforce `validateNewPassword()`, increment `token_version` (invalidating all sessions), clear sibling unused reset tokens, and notify the owner by email.
+  - Staff and manager passwords are reset exclusively by the owner from *Settings → Team & Roles* (not email reset).
+
+---
+
+## 4. Phase 3 — Self-Serve Onboarding & Subscription Billing (`005_plans_subscriptions_and_onboarding.sql`)
+- **Default-OFF Feature Flags:** `SIGNUP_ENABLED` and `BILLING_ENABLED` both default to `false` so deploying this release does not alter existing cafes' flows.
+- **Grandfathered Legacy Cafes:** `005` backfills every pre-existing cafe onto plan code `'legacy'` with status `'active'`. Entitlement checks treat `'legacy'` cafes as always active and never lock them out.
+- **Plan Pricing Placeholders:** Seeded Starter (`₹499/mo`) and Growth (`₹999/mo`) rows in `plans` use placeholder pricing and empty `razorpay_plan_id`. Operators update pricing, limits JSON, and `razorpay_plan_id` directly in DB when going live.
+- **Configurable Trial & Grace Windows:** `TRIAL_DAYS` defaults to `14` days; `BILLING_GRACE_DAYS` defaults to `7` days for `past_due`.
+- **CAPTCHA Hook:** Optional `CAPTCHA_SECRET_KEY` (+ optional `CAPTCHA_VERIFY_URL`) enables server-side token verification on `POST /api/auth/signup` when configured.
+- **Payment Source of Truth & Isolation:** Razorpay Subscriptions money settles to the platform's Razorpay account and is completely isolated from cafes' own customer UPI QR settings. Browser callbacks are never trusted; only `POST /api/billing/webhook` activates/suspends subscriptions using raw-body HMAC-SHA256 `timingSafeEqual`, 24-hour max webhook age check, atomic `billing_events` `provider_event_id` deduplication, and `last_webhook_at` out-of-order protection.
+- **Suspended Cafe Behavior:** Read-only admin access (`402` on writes), full JSON export (`GET /api/cafe/export`) always allowed, and public customer checkout returns `403` `"This cafe is temporarily unable to take online orders"`. Data is never auto-deleted.
+
+---
+
+## 5. Phase 4 — Platform Super-Admin (`005b_platform_admins.sql`)
+- **Migration Ordering Choice:** The platform-admin migration is named `005b_platform_admins.sql` so it runs cleanly after `005` while keeping `006_gst_invoice_counters.sql` at number `006`.
+- **Strict Auth Isolation:** Platform operators authenticate via `/superadmin/login` against `platform_admins` using separate cookie `'platform_token'` (`4h` TTL) and separate `PLATFORM_JWT_SECRET` (minimum 16 chars; never falls back to cafe `JWT_SECRET`). `requireAuth` rejects `scope === 'platform'` tokens and `requirePlatformAdmin` rejects cafe tokens.
+- **Zero Sensitive Customer/Cafe Secret Exposure:** Platform endpoints return aggregate counts (`orderCount`, `activeUserCount`) and subscription metadata only — never password hashes, reset tokens, UPI IDs, or customer names/orders. Password recovery generates a one-time 30-minute reset link (`password_reset_tokens`) rather than viewing or setting an owner's password directly.
+
+---
+
+## 6. Phase 5 — Legal Pages & Sequential GST Invoice Numbers (`006_gst_invoice_counters.sql`)
+- **Legal Notice — Lawyer Review Required:** The pages at `/privacy`, `/terms`, `/refund-policy`, and `/contact` contain **DRAFT - must be reviewed by a lawyer before launch** (also placed as a top-of-file code comment in those page files, hidden from public UI) with placeholders `{{COMPANY_NAME}}`, `{{ADDRESS}}`, `{{SUPPORT_EMAIL}}`, and `{{GRIEVANCE_OFFICER}}`. Replace every placeholder and obtain formal legal review before enabling public self-serve signup.
+- **GST Tax & Invoice Number Format — CA Review Required:** Existing GST-inclusive calculation math in `lib/gst.ts` was left untouched. Sequential invoice numbers use format `INV-<YYZZ>-<00001>` (14 characters, e.g., `INV-2627-00001`, staying within CGST Rule 46's 16-character ceiling), partitioned per cafe and Indian financial year (April 1–March 31 in `Asia/Kolkata` IST). Numbers are assigned atomically and immutably on first bill generation via a single PostgreSQL CTE (`FOR UPDATE OF o` + `ON CONFLICT DO UPDATE`). **Note:** A Chartered Accountant (CA) must confirm exact prefix/series rules applicable to each cafe's registration before commercial tax filing.

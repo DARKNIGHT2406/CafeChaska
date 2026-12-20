@@ -10,15 +10,22 @@ Is guide ko strictly step-by-step follow karein taaki live customer orders, paym
 
 ---
 
+## Feature Flag Defaults (Zero Disruption Guarantee)
+- `SIGNUP_ENABLED` default **OFF** (`false`) hai.
+- `BILLING_ENABLED` default **OFF** (`false`) hai.
+- In flags ko off rakh kar deploy karne par saare existing cafes bina kisi interruption, lock-out, ya extra login step ke pehle jaise hi kaam karte rahenge. Flags ko sirf staging test pass hone ke baad ek-ek karke enable karein.
+
+---
+
 ## Step 1: Database Backup Pehle Banao (Mandatory)
 1. Neon Console mein apna Production branch open karein.
-2. Naya **Snapshot / Backup Branch** create karein (e.g. `backup-before-hardening-YYYY-MM-DD`).
-3. Confirm karein ki aapke local shell ya CI mein `.env.local` sirf tab load ho jab aap intentionally production target host verify kar chuke hon.
+2. Naya **Snapshot / Backup Branch** create karein (e.g. `backup-before-saas-YYYY-MM-DD`).
+3. Confirm karein ki aapke local shell ya CI mein `.env.local` sirf tab load ho jab aap intentionally target host verify kar chuke hon.
 
 ---
 
 ## Step 2: Legacy Default Passwords Reset Karo
-Agar kisi cafe ka password abhi bhi uske `cafe_id` (slug) ke barabar hai, toh naya code deploy karne se pehle unhe random passwords se reset karein:
+Agar kisi cafe ka password abhi bhi uske `cafe_id` (slug) ke barabar hai, toh deploy se pehle unhe random passwords se reset karein:
 
 ```bash
 cd apps/web
@@ -30,8 +37,16 @@ node scripts/reset-default-passwords.mjs
 
 ---
 
-## Step 3: Migration 001 Run Karo (Additive Schema + Performance Indexes)
-`001_schema_and_indexes.sql` sirf safe additive columns/indexes add karta hai aur `orders.table_id` ko nullable banata hai (`ALTER TABLE ... DROP NOT NULL`), bina purana data ya login tode:
+## Step 3: Migrations 001 + 003 -> 004 -> 005 -> 005b -> 006 Run Karo (Additive Only)
+Ye saari migrations purely additive aur idempotent (`IF NOT EXISTS`) hain aur purane logins, tables, ya orders ko nahi todti:
+1. `001_schema_and_indexes.sql`
+2. `003_cafe_users_and_roles.sql` (`cafe_users` banata hai aur existing cafe owners ko username `'owner'` ke saath backfill karta hai)
+3. `004_owner_contact_and_reset_tokens.sql` (`email_verified_at`, `password_reset_tokens`, `email_outbox`)
+4. `005_plans_subscriptions_and_onboarding.sql` (`plans`, `subscriptions` backfill with `'legacy'` active plan, `billing_events`, `tos_acceptances`)
+5. `005b_platform_admins.sql` (`platform_admins`, `platform_audit_logs`)
+6. `006_gst_invoice_counters.sql` (`gst_invoice_counters` aur `orders.gst_invoice_number`)
+
+Pehle Neon Staging branch par test karein, fir Production par:
 
 ```bash
 cd apps/web
@@ -39,34 +54,45 @@ npm run migrate -- --dry-run
 npm run migrate
 ```
 - Target DB host confirm karne ke baad hi migration chalegi.
-- Confirm output mein `Applied 001_schema_and_indexes.sql.` dikhe.
+- Confirm output mein confirm karein ki `003` -> `004` -> `005` -> `005b` -> `006` cleanly apply ho gayi hain.
 
 ---
 
-## Step 4: App Deploy Karo (`main` Branch Merge)
-1. GitHub PR (`hardening/full-fix` -> `main`) review karke merge karein.
+## Step 4: Platform Super-Admin Create Karein (Optional / Recommended)
+Migrations lagne ke baad pehla platform operator CLI se banayein (password print nahi hoga):
+
+```bash
+cd apps/web
+node scripts/create-platform-admin.mjs --email ops@yourdomain.com --name "Platform Lead"
+```
+
+---
+
+## Step 5: App Deploy Karo (`main` Branch Merge)
+1. GitHub PR (`feat/saas-foundation` -> `main`) review karke merge karein.
 2. Vercel Environment Variables check karein (`Production`):
-   - `DATABASE_URL` (Production Neon URL)
-   - `JWT_SECRET` (minimum 16 characters, strong random secret)
-   - `BLOB_READ_WRITE_TOKEN` (Vercel Blob store)
-   - `FRONTEND_URL` (optional — agar custom domain use kar rahe hain toh `https://yourdomain.com`)
-   - `GEMINI_API_KEY` (optional — sirf AI menu upload ke liye)
-   - `REGISTRATION_SECRET` (optional — public registration band rakhne ke liye ya secret-gate karne ke liye)
+   - **Existing Required:** `DATABASE_URL`, `JWT_SECRET` (`>= 16` chars), `BLOB_READ_WRITE_TOKEN`, `FRONTEND_URL` (optional), `GEMINI_API_KEY` (optional), `REGISTRATION_SECRET` (optional)
+   - **New SaaS Variables:**
+     - `PLATFORM_JWT_SECRET` (alag strong random secret `>= 16` chars — `JWT_SECRET` se different)
+     - `SIGNUP_ENABLED=false` (pehle OFF rakhein, testing ke baad `'true'` karein)
+     - `BILLING_ENABLED=false` (pehle OFF rakhein, Razorpay setup ke baad `'true'` karein)
+     - `RESEND_API_KEY`, `MAIL_FROM` (owner verification & password reset emails ke liye)
+     - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (jab billing enable karein)
+     - `TRIAL_DAYS=14`, `BILLING_GRACE_DAYS=7`, optional `CAPTCHA_SECRET_KEY`
 3. Vercel Production deployment **Ready** hone ka wait karein.
 
 ---
 
-## Step 5: Live Production Smoke Test
-Production URL open karke quick verify karein (mobile ~375px aur desktop dono par):
-1. **Login:** Galat password par `"Invalid Cafe ID or password"` (`401`), sahi password par dashboard open ho.
-2. **Menu & Sold Out:** Ek item ko `Sold out` mark karke QR `/scan/...` par check karein ki customer usse add na kar sake.
-3. **QR Ordering + GST Bill:** Counter order place karke `View / Print Bill` check karein (GST settings enable ho toh CGST/SGST dikhe).
-4. **UPI Order + Approval:** Online UPI QR, timer, 12-digit UTR claim aur admin **Order Management -> Payment received** verify karein.
-5. **Settings & Logout:** Display name/logo update aur **Change Password** test karein, fir Logout redirect check karein.
+## Step 6: Live Production Smoke Test
+1. **Existing Login & QR Menu:** Purane Cafe ID + password se login, dashboard, sold out toggle, QR ordering, aur GST/non-GST bill verify karein (flags OFF par 100% unchanged).
+2. **RBAC & Team:** Settings -> Team mein ek staff/manager create karke forced change-password aur restricted routes verify karein.
+3. **Owner Email & Reset:** Settings mein owner email 6-digit OTP verify karein aur Forgot Password flow test karein.
+4. **Super-Admin & Legal:** `/superadmin/login` aur `/privacy`, `/terms`, `/refund-policy`, `/contact` check karein.
+5. **Gradual Flag Activation (Staging pehle):** Razorpay test mode + legal placeholder + lawyer/CA review ke baad hi `SIGNUP_ENABLED` aur `BILLING_ENABLED` ko `'true'` karein.
 
 ---
 
-## Step 6: Foreign Keys Sirf Baad Mein Lagao (`002_foreign_keys.sql`)
+## Step 7: Foreign Keys Sirf Baad Mein Lagao (`002_foreign_keys.sql`)
 Naya code smoothly chalne ke baad hi orphan rows check karein aur Foreign Keys (`002_foreign_keys.sql`) lagayein:
 
 ```bash
@@ -88,8 +114,9 @@ npm run report-orphans
 ---
 
 ## Rollback Steps (Agar Koi Issue Aaye)
-1. **App Rollback (Instant):** Vercel Dashboard -> Deployments -> pichhle stable production deployment par **Instant Rollback** click karein (ya GitHub par merge commit revert karein).
-2. **Foreign Keys Rollback (Sirf agar `002` apply ho gaya ho aur issue de):**
+1. **Feature Flag Instant Off:** `SIGNUP_ENABLED=false` aur `BILLING_ENABLED=false` set karein (bina DB touch kiye turant legacy behavior restore hoga).
+2. **App Rollback (Instant):** Vercel Dashboard -> Deployments -> pichhle stable production deployment par **Instant Rollback** click karein (ya GitHub par merge commit revert karein).
+3. **Foreign Keys Rollback (Sirf agar `002` apply ho gaya ho aur issue de):**
    ```sql
    ALTER TABLE orders DROP CONSTRAINT IF EXISTS fk_orders_table;
    ALTER TABLE orders DROP CONSTRAINT IF EXISTS fk_orders_cafe;
@@ -98,4 +125,4 @@ npm run report-orphans
    ALTER TABLE menu_items DROP CONSTRAINT IF EXISTS fk_menu_items_cafe;
    ALTER TABLE categories DROP CONSTRAINT IF EXISTS fk_categories_cafe;
    ```
-3. **Database Full Rollback:** Agar emergency data restore zaroori ho toh Step 1 mein banaye gaye Neon **Backup Branch** ko primary restore/promote karein.
+4. **Database Full Rollback:** Agar emergency data restore zaroori ho toh Step 1 mein banaye gaye Neon **Backup Branch** ko primary restore/promote karein.

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { neon } from '@neondatabase/serverless';
+import { Pool } from '@neondatabase/serverless';
 import { assertAppEnvLabel, parseTargetDatabaseInfo } from './dbSafetyPrompt.mjs';
 import { runMigrationsWithLock } from './migrate.mjs';
 
@@ -37,6 +37,7 @@ export async function runDeployMigrations({
     env = process.env,
     sqlClient = null,
     migrationsDir = path.join(process.cwd(), 'migrations'),
+    beforeApply = null,
 } = {}) {
     const check = evaluateDeployMigration(env);
     if (!check.shouldRun) {
@@ -47,14 +48,22 @@ export async function runDeployMigrations({
     const { host, database } = parseTargetDatabaseInfo(check.dbUrl);
     console.log(`[DEPLOY MIGRATE] Running production migrations against ${host} (database: ${database})...`);
 
-    const sql = sqlClient || neon(check.dbUrl);
-    const result = await runMigrationsWithLock(sql, migrationsDir, {
-        includeFks: false,
-        includeManual: false,
-    });
+    const ownsPool = !sqlClient;
+    const clientOrPool = sqlClient || new Pool({ connectionString: check.dbUrl });
+    try {
+        const result = await runMigrationsWithLock(clientOrPool, migrationsDir, {
+            includeFks: false,
+            includeManual: false,
+            beforeApply,
+        });
 
-    console.log(`[DEPLOY MIGRATE] Completed. Applied ${result.applied.length} migration(s).`);
-    return { ran: true, applied: result.applied };
+        console.log(`[DEPLOY MIGRATE] Completed. Applied ${result.applied.length} migration(s).`);
+        return { ran: true, applied: result.applied };
+    } finally {
+        if (ownsPool && typeof clientOrPool.end === 'function') {
+            await clientOrPool.end();
+        }
+    }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))) {

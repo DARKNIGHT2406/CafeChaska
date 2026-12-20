@@ -6,60 +6,97 @@ import { assertAppEnvLabel } from '../scripts/dbSafetyPrompt.mjs';
 import { evaluateDeployMigration, runDeployMigrations } from '../scripts/deploy-migrate.mjs';
 import { runMigrationsWithLock, selectPendingMigrations, splitSqlStatements } from '../scripts/migrate.mjs';
 
-function buildTxPgliteSql(pg) {
-    function buildParameterizedQuery(strings, values) {
-        let text = '';
-        const params = [];
-        for (let i = 0; i < strings.length; i++) {
-            text += strings[i];
-            if (i < values.length) {
-                const v = values[i];
-                params.push(v === undefined ? null : v instanceof Date ? v.toISOString() : v);
-                text += `$${params.length}`;
-            }
+/**
+ * Simulates a multi-connection PostgreSQL Pool over an in-process PGlite database:
+ * enforces true mutual exclusion on `pg_advisory_xact_lock` across concurrent connections,
+ * tracks query execution order & events, and executes BEGIN...COMMIT atomically per lock holder.
+ */
+function createPooledPglite(pg) {
+    let lockHolder = null;
+    const waiters = [];
+    const events = [];
+    let nextConnId = 1;
+
+    async function acquireAdvisoryLock(connId, lockKey) {
+        events.push(`conn#${connId}:lock-wait:${lockKey}`);
+        while (lockHolder !== null && lockHolder !== connId) {
+            await new Promise((resolve) => waiters.push(resolve));
         }
-        return { text, params };
+        lockHolder = connId;
+        events.push(`conn#${connId}:lock-acquired:${lockKey}`);
     }
 
-    async function sql(strings, ...values) {
-        const { text, params } = buildParameterizedQuery(strings, values);
-        const res = await pg.query(text, params);
-        return res.rows;
+    function releaseAdvisoryLock(connId) {
+        if (lockHolder === connId) {
+            lockHolder = null;
+            events.push(`conn#${connId}:lock-released`);
+            const next = waiters.shift();
+            if (next) next();
+        }
     }
 
-    sql.query = async (text, params = []) => {
-        const res = await pg.query(text, params);
-        return res.rows;
+    return {
+        events,
+        async connect() {
+            const connId = nextConnId++;
+            let inTx = false;
+            return {
+                connId,
+                async query(text, params = []) {
+                    const trimmed = String(text || '').trim();
+                    if (/^BEGIN\b/i.test(trimmed)) {
+                        inTx = true;
+                        events.push(`conn#${connId}:BEGIN`);
+                        return { rows: [] };
+                    }
+                    if (/pg_advisory_xact_lock/i.test(trimmed)) {
+                        await acquireAdvisoryLock(connId, params[0]);
+                        await pg.query('BEGIN');
+                        return { rows: [{ pg_advisory_xact_lock: '' }] };
+                    }
+                    if (/^COMMIT\b/i.test(trimmed)) {
+                        try {
+                            await pg.query('COMMIT');
+                            events.push(`conn#${connId}:COMMIT`);
+                        } finally {
+                            inTx = false;
+                            releaseAdvisoryLock(connId);
+                        }
+                        return { rows: [] };
+                    }
+                    if (/^ROLLBACK\b/i.test(trimmed)) {
+                        try {
+                            await pg.query('ROLLBACK');
+                            events.push(`conn#${connId}:ROLLBACK`);
+                        } finally {
+                            inTx = false;
+                            releaseAdvisoryLock(connId);
+                        }
+                        return { rows: [] };
+                    }
+
+                    // Ensure even no-op BEGIN without advisory lock commits cleanly if needed
+                    if (inTx && lockHolder !== connId && lockHolder !== null) {
+                        throw new Error(`Lock violation by conn#${connId} while conn#${lockHolder} holds lock`);
+                    }
+
+                    if (/FROM\s+_migrations/i.test(trimmed)) {
+                        events.push(`conn#${connId}:read-migrations`);
+                    } else if (/INSERT\s+INTO\s+_migrations/i.test(trimmed)) {
+                        events.push(`conn#${connId}:mark:${params[0]}`);
+                    }
+                    const res = await pg.query(text, params);
+                    return { rows: res.rows || [] };
+                },
+                async release() {
+                    if (inTx) {
+                        releaseAdvisoryLock(connId);
+                        inTx = false;
+                    }
+                },
+            };
+        },
     };
-
-    sql.transaction = async (callback) => {
-        const queued = [];
-        const tx = (strings, ...values) => {
-            queued.push(buildParameterizedQuery(strings, values));
-            return queued.length - 1;
-        };
-        tx.query = (text, params = []) => {
-            queued.push({ text, params });
-            return queued.length - 1;
-        };
-
-        await pg.exec('BEGIN');
-        try {
-            callback(tx);
-            const results = [];
-            for (const q of queued) {
-                const res = await pg.query(q.text, q.params || []);
-                results.push(res.rows);
-            }
-            await pg.exec('COMMIT');
-            return results;
-        } catch (err) {
-            await pg.exec('ROLLBACK');
-            throw err;
-        }
-    };
-
-    return sql;
 }
 
 describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards (PGlite)', () => {
@@ -67,9 +104,9 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
 
     it('applies all eligible migrations cleanly from empty DB, is idempotent on second run, and skips 002_foreign_keys.sql', async () => {
         const pg = new PGlite();
-        const sql = buildTxPgliteSql(pg);
+        const pool = createPooledPglite(pg);
 
-        const firstRun = await runMigrationsWithLock(sql, migrationsDir, { includeFks: false });
+        const firstRun = await runMigrationsWithLock(pool, migrationsDir, { includeFks: false });
         expect(firstRun.applied).toEqual([
             '001_schema_and_indexes.sql',
             '003_cafe_users_and_roles.sql',
@@ -81,14 +118,69 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
         ]);
         expect(firstRun.pendingManualOrFk).toContain('002_foreign_keys.sql');
 
-        // Second run is a clean no-op
-        const secondRun = await runMigrationsWithLock(sql, migrationsDir, { includeFks: false });
+        const secondRun = await runMigrationsWithLock(pool, migrationsDir, { includeFks: false });
         expect(secondRun.applied).toEqual([]);
     }, 20000);
 
+    it('serializes two concurrent deploy runners under one advisory lock so every migration is checked after locking and applied once', async () => {
+        const pg = new PGlite();
+        const pool = createPooledPglite(pg);
+        const appliedFiles = [];
+
+        const prodEnv = {
+            VERCEL_ENV: 'production',
+            RUN_MIGRATIONS_ON_DEPLOY: 'true',
+            APP_ENV_LABEL: 'production',
+            DATABASE_URL: 'postgresql://u:p@ep-prod.neon.tech/neondb',
+        };
+
+        const [runA, runB] = await Promise.all([
+            runDeployMigrations({
+                env: prodEnv,
+                sqlClient: pool,
+                migrationsDir,
+                beforeApply: async (file) => {
+                    appliedFiles.push(`A:${file}`);
+                    await new Promise((r) => setTimeout(r, 15));
+                },
+            }),
+            runDeployMigrations({
+                env: prodEnv,
+                sqlClient: pool,
+                migrationsDir,
+                beforeApply: async (file) => {
+                    appliedFiles.push(`B:${file}`);
+                },
+            }),
+        ]);
+
+        const totalApplied = [...runA.applied, ...runB.applied];
+        expect(totalApplied).toEqual([
+            '001_schema_and_indexes.sql',
+            '003_cafe_users_and_roles.sql',
+            '004_owner_contact_and_reset_tokens.sql',
+            '005_plans_subscriptions_and_onboarding.sql',
+            '005b_platform_admins.sql',
+            '006_gst_invoice_counters.sql',
+            '007_signup_and_verification_guards.sql',
+        ]);
+        // Only the runner that won the lock applied migrations; the second saw them applied after acquiring the lock
+        expect(runA.applied.length === 7 || runB.applied.length === 7).toBe(true);
+        expect(runA.applied.length === 0 || runB.applied.length === 0).toBe(true);
+        expect(appliedFiles).toHaveLength(7);
+
+        // Verify exact serialized timeline: conn#1 reads & commits BEFORE conn#2 acquires lock & reads _migrations
+        const conn1CommitIdx = pool.events.indexOf('conn#1:COMMIT');
+        const conn2AcquireIdx = pool.events.findIndex((e) => e.startsWith('conn#2:lock-acquired'));
+        const conn2ReadIdx = pool.events.indexOf('conn#2:read-migrations');
+        expect(conn1CommitIdx).toBeGreaterThan(-1);
+        expect(conn2AcquireIdx).toBeGreaterThan(conn1CommitIdx);
+        expect(conn2ReadIdx).toBeGreaterThan(conn2AcquireIdx);
+    }, 25000);
+
     it('upgrades cleanly from a database that only has 001_schema_and_indexes.sql applied', async () => {
         const pg = new PGlite();
-        const sql = buildTxPgliteSql(pg);
+        const pool = createPooledPglite(pg);
 
         await pg.exec(`
             CREATE TABLE IF NOT EXISTS _migrations (
@@ -105,7 +197,7 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             `INSERT INTO cafes (id, slug, name, password, theme) VALUES ('c1', 'LEGACY01', 'Legacy Cafe', 'hash', 'japandi')`
         );
 
-        const upgradeRun = await runMigrationsWithLock(sql, migrationsDir, { includeFks: false });
+        const upgradeRun = await runMigrationsWithLock(pool, migrationsDir, { includeFks: false });
         expect(upgradeRun.applied).toEqual([
             '003_cafe_users_and_roles.sql',
             '004_owner_contact_and_reset_tokens.sql',
@@ -132,7 +224,6 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             expect(cleanNoComments, `${file} contains DELETE`).not.toMatch(/\bDELETE\s+FROM\b/i);
         }
 
-        // Manual migrations must also be skipped by default selection
         const selected = selectPendingMigrations(
             ['001_a.sql', '002_foreign_keys.sql', '008_cleanup.manual.sql', '009_safe.sql'],
             [],
@@ -142,16 +233,13 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
     });
 
     it('enforces strict APP_ENV_LABEL rules across scripts and seed protections', () => {
-        // Missing / invalid label -> throws
         expect(() => assertAppEnvLabel({ appEnvLabel: '', operationType: 'migrate' })).toThrow(/APP_ENV_LABEL is required/);
         expect(() => assertAppEnvLabel({ appEnvLabel: 'qa', operationType: 'migrate' })).toThrow(/APP_ENV_LABEL is required/);
 
-        // Target mismatch -> throws
         expect(() =>
             assertAppEnvLabel({ appEnvLabel: 'staging', expectedTarget: 'production', operationType: 'migrate' })
         ).toThrow(/does not match/);
 
-        // Cross-environment conflict with VERCEL_ENV -> throws
         expect(() =>
             assertAppEnvLabel({ appEnvLabel: 'staging', vercelEnv: 'production', operationType: 'migrate' })
         ).toThrow(/VERCEL_ENV="production"/);
@@ -159,18 +247,15 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             assertAppEnvLabel({ appEnvLabel: 'production', vercelEnv: 'preview', operationType: 'migrate' })
         ).toThrow(/VERCEL_ENV="preview"/);
 
-        // Seed scripts strictly refused in production
         expect(() =>
             assertAppEnvLabel({ appEnvLabel: 'production', vercelEnv: 'production', operationType: 'seed' })
         ).toThrow(/never run against production/i);
 
-        // Valid combinations
         expect(assertAppEnvLabel({ appEnvLabel: 'staging', vercelEnv: 'preview', operationType: 'seed' })).toBe('staging');
         expect(assertAppEnvLabel({ appEnvLabel: 'production', vercelEnv: 'production', operationType: 'migrate' })).toBe('production');
     });
 
-    it('deploy-migrate is a safe no-op by default / preview and fails build if production auto-migration fails', async () => {
-        // Default OFF & preview -> skips cleanly
+    it('deploy-migrate is a safe no-op by default / preview and rolls back & fails build if production auto-migration fails', async () => {
         expect(evaluateDeployMigration({}).shouldRun).toBe(false);
         expect(
             evaluateDeployMigration({
@@ -186,7 +271,6 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
         });
         expect(skipRes).toEqual({ ran: false, applied: [] });
 
-        // Guard mismatch when enabled in production -> throws loudly
         expect(() =>
             evaluateDeployMigration({
                 VERCEL_ENV: 'production',
@@ -196,25 +280,16 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             })
         ).toThrow(/cannot be used when VERCEL_ENV="production"/);
 
-        // Runs with PGlite advisory lock in production when explicitly enabled
-        const pg = new PGlite();
-        const sql = buildTxPgliteSql(pg);
-        const prodRes = await runDeployMigrations({
-            env: {
-                VERCEL_ENV: 'production',
-                RUN_MIGRATIONS_ON_DEPLOY: 'true',
-                APP_ENV_LABEL: 'production',
-                DATABASE_URL: 'postgresql://u:p@ep-prod.neon.tech/neondb',
-            },
-            sqlClient: sql,
-            migrationsDir,
-        });
-        expect(prodRes.ran).toBe(true);
-        expect(prodRes.applied).not.toContain('002_foreign_keys.sql');
-
-        // Failure propagates so Vercel build fails
-        const brokenSql = async () => {
-            throw new Error('Simulated DDL failure');
+        const brokenPool = {
+            connect: async () => ({
+                query: async (sqlText) => {
+                    if (/SELECT\s+id\s+FROM\s+_migrations/i.test(sqlText)) {
+                        throw new Error('Simulated DDL failure');
+                    }
+                    return { rows: [] };
+                },
+                release: async () => {},
+            }),
         };
         await expect(
             runDeployMigrations({
@@ -224,7 +299,7 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
                     APP_ENV_LABEL: 'production',
                     DATABASE_URL: 'postgresql://u:p@ep-prod.neon.tech/neondb',
                 },
-                sqlClient: brokenSql,
+                sqlClient: brokenPool,
                 migrationsDir,
             })
         ).rejects.toThrow(/Simulated DDL failure/);

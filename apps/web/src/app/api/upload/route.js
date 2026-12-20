@@ -10,6 +10,7 @@ import { verifyUploadedBlobMagicBytes } from '@/lib/uploadMagicBytes';
 import { captureServerError, logError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
+export const maxDuration = 30;
 
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const ALLOWED_LOGO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];

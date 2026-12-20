@@ -10,6 +10,7 @@ import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function parseCursor(rawCursor) {
     if (!rawCursor || typeof rawCursor !== 'string') return null;

@@ -19,6 +19,7 @@ vi.mock('@/lib/db', async () => {
 
 const { setEmailProviderForTests } = await import('@/lib/emailProvider');
 const { setRazorpayTransportForTests } = await import('@/lib/razorpay');
+const { deriveDailyOrderCode } = await import('@/lib/orderCode');
 const { POST: loginRoute } = await import('@/app/api/auth/login/route.js');
 const { GET: meRoute } = await import('@/app/api/auth/me/route.js');
 const { POST: signupRoute, GET: signupStatusRoute } = await import('@/app/api/auth/signup/route.js');
@@ -462,6 +463,7 @@ describe('Phase 3: Self-serve onboarding, Razorpay webhooks, and subscription en
                     tableId: 'table-brew-1',
                     customerName: 'Guest 2',
                     paymentMethod: 'counter',
+                    orderCode: deriveDailyOrderCode('BREW-BITES'),
                     items: [{ itemId: 'item-brew-1', quantity: 1 }],
                 },
             })

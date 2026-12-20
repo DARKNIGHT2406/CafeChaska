@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSql } from '@/lib/db';
 import { isBillingEnabled, loadCafeEntitlement } from '@/lib/billing';
 import { getCafeBySlug } from '@/lib/cafeSettings';
+import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { requireAuth } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
@@ -23,6 +24,11 @@ export async function GET(request) {
             entitlement = await loadCafeEntitlement(sql, auth.cafe.slug);
         }
 
+        const dailyOrderCode =
+            cafe.orderCodeEnabled && !auth.user.mustChangePassword && !auth.user.emailVerificationRequired
+                ? deriveDailyOrderCode(cafe.slug)
+                : null;
+
         return NextResponse.json({
             billingEnabled,
             entitlement,
@@ -35,6 +41,7 @@ export async function GET(request) {
                 theme: cafe.theme,
                 upiEnabled: cafe.upiEnabled,
                 orderCodeEnabled: cafe.orderCodeEnabled,
+                dailyOrderCode,
                 gstEnabled: cafe.gstEnabled,
             },
             user: {

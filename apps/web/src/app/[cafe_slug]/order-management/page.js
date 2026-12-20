@@ -238,6 +238,7 @@ export default function OrderManagementPage({ params }) {
             <OrderStatusHeader
                 displayCafeName={displayCafeName}
                 streamConnected={streamConnected}
+                dailyOrderCode={cafe?.orderCodeEnabled ? cafe?.dailyOrderCode : null}
                 soundEnabled={soundEnabled}
                 onToggleSound={() => setSoundEnabled((prev) => !prev)}
                 newOrderBanner={newOrderBanner}

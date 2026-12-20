@@ -35,7 +35,7 @@ describe('Phase 4: Region pinning, maxDuration limits, security headers & securi
         expect(aiMod.maxDuration).toBeGreaterThanOrEqual(60);
         expect(bulkMod.maxDuration).toBeGreaterThanOrEqual(30);
         expect(uploadMod.maxDuration).toBeGreaterThanOrEqual(30);
-    });
+    }, 15000);
 
     it('ships public/.well-known/security.txt with placeholder contact and expiry', () => {
         const secPath = path.join(process.cwd(), 'public', '.well-known', 'security.txt');

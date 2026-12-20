@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { ensureSchema, getSql } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
 
@@ -9,6 +11,11 @@ export async function GET(request, context) {
         const { cafeId } = await context.params;
         const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
+
+        await ensureSchema();
+        const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
 
         const cafe = await getCafeBySlug(cafeId);
         if (!cafe) {
@@ -29,6 +36,11 @@ export async function PATCH(request, context) {
         const { cafeId } = await context.params;
         const auth = await requireCafeAdmin(request, cafeId);
         if (auth.errorResponse) return auth.errorResponse;
+
+        await ensureSchema();
+        const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
 
         const body = await request.json().catch(() => ({}));
         const hasLogoField = Object.prototype.hasOwnProperty.call(body, 'logoUrl')

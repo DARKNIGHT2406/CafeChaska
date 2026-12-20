@@ -8,10 +8,19 @@ import { hasPermission } from '@/lib/permissions';
 
 const CafeContext = createContext(null);
 
-export function CafeProvider({ cafeSlug, initialCafe = null, initialUser = null, children }) {
+export function CafeProvider({
+    cafeSlug,
+    initialCafe = null,
+    initialUser = null,
+    initialBillingEnabled = false,
+    initialEntitlement = null,
+    children,
+}) {
     const pathname = usePathname();
     const [cafe, setCafe] = useState(() => initialCafe || { slug: cafeSlug, name: cafeSlug, theme: 'japandi' });
     const [user, setUser] = useState(() => initialUser);
+    const [billingEnabled, setBillingEnabled] = useState(() => Boolean(initialBillingEnabled));
+    const [entitlement, setEntitlement] = useState(() => initialEntitlement);
     const [loading, setLoading] = useState(!initialCafe);
     const [streamState, setStreamState] = useState({ slug: null, connected: false });
     const [tabVisible, setTabVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
@@ -109,6 +118,12 @@ export function CafeProvider({ cafeSlug, initialCafe = null, initialUser = null,
             if (data?.user) {
                 setUser(data.user);
             }
+            if (typeof data?.billingEnabled === 'boolean') {
+                setBillingEnabled(data.billingEnabled);
+            }
+            if (Object.prototype.hasOwnProperty.call(data || {}, 'entitlement')) {
+                setEntitlement(data.entitlement || null);
+            }
             if (data?.cafe) {
                 setCafe(data.cafe);
                 return data.cafe;
@@ -139,6 +154,12 @@ export function CafeProvider({ cafeSlug, initialCafe = null, initialUser = null,
                 const data = await res.json();
                 if (active && data?.user) {
                     setUser(data.user);
+                }
+                if (active && typeof data?.billingEnabled === 'boolean') {
+                    setBillingEnabled(data.billingEnabled);
+                }
+                if (active && Object.prototype.hasOwnProperty.call(data || {}, 'entitlement')) {
+                    setEntitlement(data.entitlement || null);
                 }
                 if (active && data?.cafe) {
                     setCafe(data.cafe);
@@ -219,6 +240,8 @@ export function CafeProvider({ cafeSlug, initialCafe = null, initialUser = null,
                 isOwner,
                 can,
                 loading,
+                billingEnabled,
+                entitlement,
                 isAuthenticated,
                 streamConnected,
                 subscribeOrderEvents,

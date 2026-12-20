@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { formatVerifiedByActor, PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import { getClientIp } from '@/lib/rateLimit';
@@ -38,6 +39,8 @@ export async function PATCH(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
         await expireStaleUpiOrders(sql, cafeId);
 
         const currentRows = await sql`

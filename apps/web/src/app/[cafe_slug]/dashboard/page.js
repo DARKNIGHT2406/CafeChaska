@@ -2,6 +2,7 @@
 
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import BillingStatusBanner from '@/components/dashboard/BillingStatusBanner';
 import DashboardChartsAndFeed from '@/components/dashboard/DashboardChartsAndFeed';
 import DashboardKpiGrid from '@/components/dashboard/DashboardKpiGrid';
 import OwnerContactBanner from '@/components/dashboard/OwnerContactBanner';
@@ -19,7 +20,7 @@ const DATE_RANGES = [
 export default function Dashboard({ params }) {
     const { cafe_slug } = use(params);
     const router = useRouter();
-    const { cafe, user, isAuthenticated, loading: cafeLoading, streamConnected, subscribeOrderEvents } = useCafe();
+    const { cafe, user, isOwner, billingEnabled, entitlement, isAuthenticated, loading: cafeLoading, streamConnected, subscribeOrderEvents } = useCafe();
     const displayCafeName = cafe?.name || cafe_slug;
 
     const [range, setRange] = useState('today');
@@ -205,6 +206,13 @@ export default function Dashboard({ params }) {
                     {error}
                 </div>
             )}
+
+            <BillingStatusBanner
+                cafeSlug={cafe_slug}
+                entitlement={entitlement}
+                billingEnabled={billingEnabled}
+                isOwner={isOwner}
+            />
 
             <OwnerContactBanner cafeSlug={cafe_slug} user={user} />
 

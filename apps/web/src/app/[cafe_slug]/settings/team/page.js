@@ -3,9 +3,11 @@
 import { use } from 'react';
 import SettingsNavTabs from '@/components/settings/SettingsNavTabs';
 import TeamManagementSection from '@/components/settings/TeamManagementSection';
+import { useCafe } from '@/context/CafeContext';
 
 export default function TeamSettingsPage({ params }) {
     const { cafe_slug } = use(params);
+    const { billingEnabled } = useCafe();
 
     return (
         <div className="max-w-3xl mx-auto space-y-6">
@@ -16,7 +18,7 @@ export default function TeamSettingsPage({ params }) {
                 </p>
             </header>
 
-            <SettingsNavTabs cafeSlug={cafe_slug} activeTab="team" />
+            <SettingsNavTabs cafeSlug={cafe_slug} activeTab="team" billingEnabled={billingEnabled} />
             <TeamManagementSection cafeSlug={cafe_slug} />
         </div>
     );

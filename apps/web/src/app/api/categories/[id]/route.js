@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql, mapCategory } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
@@ -41,6 +42,8 @@ export async function PUT(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
         const rows = await sql`
             UPDATE categories
             SET name = ${name}
@@ -71,6 +74,8 @@ export async function DELETE(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
 
         const catRows = await sql`
             SELECT id FROM categories

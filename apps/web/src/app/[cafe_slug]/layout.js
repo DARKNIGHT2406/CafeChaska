@@ -2,6 +2,7 @@ import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import { CafeProvider } from '@/context/CafeContext';
+import { isBillingEnabled, loadCafeEntitlement } from '@/lib/billing';
 import { getCafeBySlug } from '@/lib/cafeSettings';
 import { ensureSchema, getSql } from '@/lib/db';
 import { getDefaultRouteForRole, hasPermission, normalizeRole, PERMISSIONS } from '@/lib/permissions';
@@ -104,7 +105,16 @@ async function loadAuthenticatedSession(cafeSlug) {
 
         const cafe = await getCafeBySlug(cafeSlug);
         if (!cafe) return null;
-        return { cafe, user };
+        const billingEnabled = isBillingEnabled();
+        let entitlement = null;
+        if (billingEnabled) {
+            try {
+                entitlement = await loadCafeEntitlement(sql, cafeSlug);
+            } catch (billingErr) {
+                if (!isMissingSchemaPart(billingErr)) throw billingErr;
+            }
+        }
+        return { cafe, user, billingEnabled, entitlement };
     } catch {
         return null;
     }
@@ -147,7 +157,13 @@ export default async function CafeLayout({ children, params }) {
     }
 
     return (
-        <CafeProvider cafeSlug={cafe_slug} initialCafe={session.cafe} initialUser={session.user}>
+        <CafeProvider
+            cafeSlug={cafe_slug}
+            initialCafe={session.cafe}
+            initialUser={session.user}
+            initialBillingEnabled={Boolean(session.billingEnabled)}
+            initialEntitlement={session.entitlement || null}
+        >
             <div className="bg-cream min-h-screen font-sans overflow-x-hidden">
                 <Sidebar cafeSlug={cafe_slug} />
                 <main className="min-w-0 md:ml-64 p-4 pt-20 md:p-8 animate-in fade-in duration-500">

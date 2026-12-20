@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { getSql } from '@/lib/db';
+import { isBillingEnabled, loadCafeEntitlement } from '@/lib/billing';
 import { getCafeBySlug } from '@/lib/cafeSettings';
 import { requireAuth } from '@/lib/serverAuth';
 
@@ -14,7 +16,16 @@ export async function GET(request) {
             return NextResponse.json({ message: 'Cafe not found' }, { status: 404 });
         }
 
+        const billingEnabled = isBillingEnabled();
+        let entitlement = null;
+        if (billingEnabled) {
+            const sql = getSql();
+            entitlement = await loadCafeEntitlement(sql, auth.cafe.slug);
+        }
+
         return NextResponse.json({
+            billingEnabled,
+            entitlement,
             cafe: {
                 id: cafe.id,
                 slug: cafe.slug,

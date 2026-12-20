@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
@@ -66,6 +67,8 @@ export async function POST(request) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
 
         const catRows = await sql`
             SELECT id FROM categories

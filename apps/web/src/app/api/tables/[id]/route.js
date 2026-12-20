@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import QRCode from 'qrcode';
 import { ensureSchema, getSql, mapTable } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
@@ -95,6 +96,8 @@ export async function POST(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, targetCafeId);
+        if (billingErr) return billingErr;
 
         const existing = await sql`
             SELECT id FROM cafe_tables
@@ -134,6 +137,8 @@ export async function DELETE(request, context) {
         const { id } = await context.params;
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
         const rows = await sql`
             DELETE FROM cafe_tables
             WHERE id = ${id} AND cafe_id = ${auth.cafe.slug}

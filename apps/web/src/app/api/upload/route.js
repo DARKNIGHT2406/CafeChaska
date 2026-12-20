@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { del } from '@vercel/blob';
 import { handleUpload } from '@vercel/blob/client';
 import { ensureSchema, getSql } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { enforcePersistentRateLimit } from '@/lib/rateLimit';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
@@ -47,6 +48,8 @@ export async function POST(request) {
 
             await ensureSchema();
             const sql = getSql();
+            const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+            if (billingErr) return billingErr;
             const limited = await enforcePersistentRateLimit(sql, request, {
                 keyPrefix: 'upload',
                 identifier: auth.cafe.slug,

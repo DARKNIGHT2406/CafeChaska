@@ -17,6 +17,7 @@ import {
     incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { buildUpiPaymentPayload, makeOrderPaymentReference } from '@/lib/upi';
+import { isCafeAcceptingCustomerOrders } from '@/lib/billing';
 
 export const runtime = 'nodejs';
 
@@ -123,6 +124,12 @@ export async function POST(request) {
         }
 
         const cafeInfo = cafeRows[0];
+        if (!(await isCafeAcceptingCustomerOrders(sql, cafeId))) {
+            return NextResponse.json(
+                { message: 'This cafe is temporarily unable to take online orders' },
+                { status: 403 }
+            );
+        }
 
         if (cleanIdempotencyKey) {
             const existingOrderRows = await sql`

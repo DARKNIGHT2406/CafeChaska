@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql, mapCategory, mapMenuItem } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import {
@@ -36,6 +37,8 @@ export async function POST(request) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
 
         const existingCategoryRows = await sql`
             SELECT id, name, cafe_id, created_at

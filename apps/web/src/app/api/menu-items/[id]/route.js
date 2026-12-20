@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 
@@ -61,6 +62,8 @@ export async function PUT(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
         const existing = await sql`
             SELECT * FROM menu_items
             WHERE id = ${id} AND cafe_id = ${cafeId}
@@ -172,6 +175,8 @@ export async function DELETE(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeId);
+        if (billingErr) return billingErr;
         const rows = await sql`
             DELETE FROM menu_items
             WHERE id = ${id} AND cafe_id = ${cafeId}

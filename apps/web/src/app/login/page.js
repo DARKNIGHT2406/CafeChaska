@@ -11,8 +11,9 @@ export default function LoginPage() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [health, setHealth] = useState('Checking service...');
+    const [signupEnabled, setSignupEnabled] = useState(false);
 
-    // Health Check on Mount
+    // Health Check + Signup availability on Mount
     useEffect(() => {
         fetch(`${API_URL}/api/health`)
             .then(res => {
@@ -20,6 +21,13 @@ export default function LoginPage() {
                 setHealth('Online');
             })
             .catch(() => setHealth('Offline'));
+
+        fetch(`${API_URL}/api/auth/signup`)
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => {
+                if (data?.signupEnabled) setSignupEnabled(true);
+            })
+            .catch(() => {});
     }, []);
 
     const handleLogin = async (e) => {
@@ -152,7 +160,16 @@ export default function LoginPage() {
                 </form>
 
                 <div className="mt-6 text-center text-xs text-dark/45">
-                    Need access? Contact your cafe administrator.
+                    {signupEnabled ? (
+                        <span>
+                            New cafe?{' '}
+                            <Link href="/signup" className="text-wood font-semibold hover:underline">
+                                Start a 14-day free trial
+                            </Link>
+                        </span>
+                    ) : (
+                        'Need access? Contact your cafe administrator.'
+                    )}
                 </div>
             </div>
         </div>

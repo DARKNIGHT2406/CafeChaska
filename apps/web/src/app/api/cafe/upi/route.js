@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { mapCafeProfile } from '@/lib/cafeSettings';
 import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import {
@@ -31,6 +32,8 @@ export async function PATCH(request) {
     try {
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, cafeSlug);
+        if (billingErr) return billingErr;
 
         const body = await request.json().catch(() => ({}));
         if (body.cafeId && body.cafeId !== cafeSlug) {

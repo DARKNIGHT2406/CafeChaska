@@ -1,0 +1,291 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { API_URL } from '@/config';
+
+export default function SignupPage() {
+    const router = useRouter();
+    const [checkingStatus, setCheckingStatus] = useState(true);
+    const [signupEnabled, setSignupEnabled] = useState(false);
+    const [step, setStep] = useState('form'); // 'form' | 'verify'
+    const [createdSlug, setCreatedSlug] = useState('');
+    const [cafeName, setCafeName] = useState('');
+    const [ownerName, setOwnerName] = useState('');
+    const [email, setEmail] = useState('');
+    const [phone, setPhone] = useState('');
+    const [password, setPassword] = useState('');
+    const [acceptTerms, setAcceptTerms] = useState(false);
+    const [code, setCode] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [verifying, setVerifying] = useState(false);
+    const [error, setError] = useState('');
+    const [message, setMessage] = useState('');
+
+    useEffect(() => {
+        let active = true;
+        const check = async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/auth/signup`);
+                const data = await res.json().catch(() => ({}));
+                if (active) {
+                    setSignupEnabled(Boolean(data?.signupEnabled));
+                }
+            } catch {
+                if (active) setSignupEnabled(false);
+            } finally {
+                if (active) setCheckingStatus(false);
+            }
+        };
+        check();
+        return () => { active = false; };
+    }, []);
+
+    const handleSignup = async (e) => {
+        e.preventDefault();
+        setSubmitting(true);
+        setError('');
+        setMessage('');
+        try {
+            const res = await fetch(`${API_URL}/api/auth/signup`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({
+                    cafeName,
+                    ownerName,
+                    email,
+                    phone,
+                    password,
+                    acceptTerms,
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setError(data.message || 'Unable to create cafe account');
+                return;
+            }
+            const slug = data?.cafe?.slug || '';
+            setCreatedSlug(slug);
+            setStep('verify');
+            setMessage(data.message || 'Account created. Enter the 6-digit verification code sent to your email.');
+        } catch {
+            setError('Failed to submit signup');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleVerifyEmail = async (e) => {
+        e.preventDefault();
+        setVerifying(true);
+        setError('');
+        try {
+            const res = await fetch(`${API_URL}/api/cafe/contact/verify-code`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ code: code.trim() }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setError(data.message || 'Invalid verification code');
+                return;
+            }
+            router.push(`/${createdSlug}/dashboard`);
+        } catch {
+            setError('Failed to verify email code');
+        } finally {
+            setVerifying(false);
+        }
+    };
+
+    return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-cream font-sans p-4">
+            <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8 border border-wood/10">
+                <div className="text-center mb-6">
+                    <h1 className="text-3xl font-bold text-wood tracking-tight">Cafe Chaska</h1>
+                    <p className="text-dark/60 mt-2 text-sm">
+                        {step === 'verify'
+                            ? `Verify your email for ${createdSlug}`
+                            : 'Start your 14-day free trial (no card required)'}
+                    </p>
+                </div>
+
+                {checkingStatus ? (
+                    <div className="py-8 text-center text-sm text-dark/60">Checking availability...</div>
+                ) : !signupEnabled ? (
+                    <div className="space-y-4 text-center">
+                        <p className="text-sm text-dark/75 bg-cream/60 border border-wood/15 rounded-xl p-4">
+                            Self-serve onboarding is not open yet on this deployment. Please sign in with your existing Cafe ID or contact support.
+                        </p>
+                        <Link
+                            href="/login"
+                            className="inline-block w-full bg-wood text-cream py-3 rounded-lg font-medium hover:opacity-90"
+                        >
+                            Go to Login
+                        </Link>
+                    </div>
+                ) : step === 'verify' ? (
+                    <form onSubmit={handleVerifyEmail} className="space-y-4">
+                        {message && (
+                            <div className="bg-green-50 border border-green-200 text-green-800 text-xs rounded-lg p-3">
+                                {message}
+                            </div>
+                        )}
+                        <div className="bg-cream/60 border border-wood/15 rounded-lg p-3 text-xs text-dark/80">
+                            Your Cafe ID: <strong className="font-mono text-wood">{createdSlug}</strong> (save this for future logins).
+                        </div>
+                        <div>
+                            <label htmlFor="verify-code" className="block text-sm font-medium text-dark/80 mb-1">
+                                6-Digit Email Code
+                            </label>
+                            <input
+                                id="verify-code"
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={code}
+                                onChange={(e) => setCode(e.target.value)}
+                                className="w-full px-4 py-3 rounded-lg border border-wood/20 focus:border-wood focus:outline-none tracking-[0.35em] text-center font-mono text-lg"
+                                placeholder="000000"
+                                required
+                            />
+                        </div>
+                        {error && (
+                            <div className="text-red-600 text-sm text-center bg-red-50 p-2 rounded">{error}</div>
+                        )}
+                        <button
+                            type="submit"
+                            disabled={verifying}
+                            className="w-full bg-wood text-cream py-3 rounded-lg font-medium hover:opacity-90 disabled:opacity-60"
+                        >
+                            {verifying ? 'Verifying...' : 'Verify Email & Open Dashboard'}
+                        </button>
+                    </form>
+                ) : (
+                    <form onSubmit={handleSignup} className="space-y-4">
+                        <div>
+                            <label htmlFor="cafeName" className="block text-sm font-medium text-dark/80 mb-1">
+                                Cafe Name
+                            </label>
+                            <input
+                                id="cafeName"
+                                type="text"
+                                value={cafeName}
+                                onChange={(e) => setCafeName(e.target.value)}
+                                className="w-full px-4 py-2.5 rounded-lg border border-wood/20 bg-cream/30 focus:border-wood focus:outline-none"
+                                placeholder="e.g. Brew & Bites"
+                                required
+                            />
+                        </div>
+
+                        <div>
+                            <label htmlFor="ownerName" className="block text-sm font-medium text-dark/80 mb-1">
+                                Owner Name
+                            </label>
+                            <input
+                                id="ownerName"
+                                type="text"
+                                value={ownerName}
+                                onChange={(e) => setOwnerName(e.target.value)}
+                                className="w-full px-4 py-2.5 rounded-lg border border-wood/20 bg-cream/30 focus:border-wood focus:outline-none"
+                                placeholder="Your full name"
+                                required
+                            />
+                        </div>
+
+                        <div>
+                            <label htmlFor="email" className="block text-sm font-medium text-dark/80 mb-1">
+                                Owner Email
+                            </label>
+                            <input
+                                id="email"
+                                type="email"
+                                autoComplete="email"
+                                value={email}
+                                onChange={(e) => setEmail(e.target.value)}
+                                className="w-full px-4 py-2.5 rounded-lg border border-wood/20 bg-cream/30 focus:border-wood focus:outline-none"
+                                placeholder="owner@cafe.com"
+                                required
+                            />
+                        </div>
+
+                        <div>
+                            <label htmlFor="phone" className="block text-sm font-medium text-dark/80 mb-1">
+                                Phone Number
+                            </label>
+                            <input
+                                id="phone"
+                                type="tel"
+                                autoComplete="tel"
+                                value={phone}
+                                onChange={(e) => setPhone(e.target.value)}
+                                className="w-full px-4 py-2.5 rounded-lg border border-wood/20 bg-cream/30 focus:border-wood focus:outline-none"
+                                placeholder="+91 9876543210"
+                                required
+                            />
+                        </div>
+
+                        <div>
+                            <label htmlFor="password" className="block text-sm font-medium text-dark/80 mb-1">
+                                Password <span className="text-xs text-dark/50">(min 12 chars)</span>
+                            </label>
+                            <input
+                                id="password"
+                                type="password"
+                                autoComplete="new-password"
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                                className="w-full px-4 py-2.5 rounded-lg border border-wood/20 bg-cream/30 focus:border-wood focus:outline-none"
+                                placeholder="Use a strong passphrase"
+                                required
+                            />
+                        </div>
+
+                        <label className="flex items-start gap-2.5 text-xs text-dark/75 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={acceptTerms}
+                                onChange={(e) => setAcceptTerms(e.target.checked)}
+                                className="mt-0.5 rounded border-wood/30"
+                                required
+                            />
+                            <span>
+                                I accept the{' '}
+                                <Link href="/terms" className="text-wood font-semibold hover:underline">
+                                    Terms of Service
+                                </Link>{' '}
+                                and{' '}
+                                <Link href="/privacy" className="text-wood font-semibold hover:underline">
+                                    Privacy Policy
+                                </Link>
+                                .
+                            </span>
+                        </label>
+
+                        {error && (
+                            <div className="text-red-600 text-sm text-center bg-red-50 p-2 rounded">{error}</div>
+                        )}
+
+                        <button
+                            type="submit"
+                            disabled={submitting}
+                            className="w-full bg-wood text-cream py-3 rounded-lg font-medium hover:opacity-90 disabled:opacity-60"
+                        >
+                            {submitting ? 'Creating Cafe...' : 'Create Cafe Account'}
+                        </button>
+                    </form>
+                )}
+
+                <div className="mt-5 text-center text-xs text-dark/55">
+                    Already registered?{' '}
+                    <Link href="/login" className="text-wood font-semibold hover:underline">
+                        Sign in
+                    </Link>
+                </div>
+            </div>
+        </div>
+    );
+}

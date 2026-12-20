@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { ensureSchema, getSql } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { recordCafeAudit } from '@/lib/auditLog';
 import { validateNewPassword } from '@/lib/passwordPolicy';
 import { PERMISSIONS } from '@/lib/permissions';
@@ -67,6 +68,11 @@ export async function POST(request) {
         const auth = await requireAuth(request, { permission: PERMISSIONS.TEAM_MANAGE });
         if (auth.errorResponse) return auth.errorResponse;
 
+        await ensureSchema();
+        const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
+
         const body = await request.json().catch(() => ({}));
         if (body?.cafeId && body.cafeId !== auth.cafe.slug) {
             return NextResponse.json({ message: 'Forbidden: cross-cafe access denied' }, { status: 403 });
@@ -94,9 +100,6 @@ export async function POST(request) {
         if (!pwCheck.valid) {
             return NextResponse.json({ message: pwCheck.error }, { status: 400 });
         }
-
-        await ensureSchema();
-        const sql = getSql();
 
         const existing = await sql`
             SELECT id FROM cafe_users

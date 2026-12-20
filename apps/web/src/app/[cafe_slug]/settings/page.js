@@ -13,7 +13,7 @@ import { getAuthHeaders } from '@/lib/cafeAuth';
 
 export default function SettingsPage({ params }) {
     const { cafe_slug } = use(params);
-    const { cafe, user, loading, updateCafeProfile, refreshCafe } = useCafe();
+    const { cafe, user, loading, billingEnabled, updateCafeProfile, refreshCafe } = useCafe();
     const [previewUpi, setPreviewUpi] = useState(null);
     const [dailyOrderCode, setDailyOrderCode] = useState(null);
 
@@ -47,7 +47,7 @@ export default function SettingsPage({ params }) {
                 </p>
             </header>
 
-            <SettingsNavTabs cafeSlug={cafe_slug} activeTab="general" />
+            <SettingsNavTabs cafeSlug={cafe_slug} activeTab="general" billingEnabled={billingEnabled} />
 
             <ProfileBrandingSection
                 cafeSlug={cafe_slug}

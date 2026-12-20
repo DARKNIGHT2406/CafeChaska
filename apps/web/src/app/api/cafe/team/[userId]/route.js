@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { ensureSchema, getSql } from '@/lib/db';
+import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { recordCafeAudit } from '@/lib/auditLog';
 import { PERMISSIONS } from '@/lib/permissions';
 import { getClientIp } from '@/lib/rateLimit';
@@ -55,6 +56,8 @@ export async function PATCH(request, context) {
 
         await ensureSchema();
         const sql = getSql();
+        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
+        if (billingErr) return billingErr;
 
         const existingRows = await sql`
             SELECT id, cafe_id, name, username, email, role, is_active, must_change_password, COALESCE(token_version, 1) AS token_version

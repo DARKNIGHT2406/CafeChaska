@@ -78,3 +78,9 @@ This document records security, schema, and product decisions made while impleme
 - **Dedicated `ORDER_CODE_SECRET` (Optional):** `deriveDailyOrderCode` reads `process.env.ORDER_CODE_SECRET` when set; when unset, it falls back identically to `${JWT_SECRET}:daily-order-code` so existing active daily codes do not change unexpectedly. **Note:** Setting or rotating `ORDER_CODE_SECRET` immediately changes that day's active 4-digit codes for cafes using this feature.
 - **Configurable Table Rate Limit (`ORDER_RATE_LIMIT_TABLE_MAX`):** `POST /api/orders` defaults per-table order bursts to `30` per 5 minutes (matching previous behavior) and honors valid integer overrides via `ORDER_RATE_LIMIT_TABLE_MAX`.
 - **Staff Visibility Without New Endpoints:** `GET /api/auth/me` includes `dailyOrderCode` when `orderCodeEnabled` is active and password/email checks are complete, allowing `OrderStatusHeader` to display today's 4-digit code to all order-viewing roles (`owner`, `manager`, `staff`).
+
+---
+
+## 10. Week 4 Quality — Self-Service Log Out of All Devices (Phase 4)
+- **Strict Self-Only Revocation (`POST /api/auth/logout-all`):** Authenticated via `requireAuth` (including users on `mustChangePassword` or `emailVerificationRequired`) + `verifySameOrigin`. Explicitly rejects any mismatched `cafeId`/`userId` with `403`, increments `token_version` **only** for the caller's own row (`cafe_users.id = auth.user.id`, or `cafes.slug` only for an un-backfilled legacy owner), records `logout_all_devices` in `cafe_audit_logs` (no secrets), and clears the session cookie.
+- **Role-Universal UI (`Sidebar.js`):** Placed "Log out of all devices" directly above "Logout" in the sidebar footer so `owner`, `manager`, and `staff` can all revoke their sessions even without access to owner-only Settings pages. Token lifetimes, cookie flags, and login flow remain unchanged.

@@ -146,7 +146,8 @@ export async function POST(request) {
             }
         }
 
-        if (paymentMethod === 'upi' && !cafeInfo.upi_id) {
+        const trimmedCafeUpi = String(cafeInfo.upi_id || '').trim();
+        if (paymentMethod === 'upi' && !trimmedCafeUpi) {
             return NextResponse.json({ message: 'Online UPI payment is not available for this cafe' }, { status: 400 });
         }
 

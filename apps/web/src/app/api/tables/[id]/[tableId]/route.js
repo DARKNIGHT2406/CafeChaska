@@ -30,8 +30,8 @@ export async function GET(_request, context) {
         }
 
         const cafeLogoUrl = cafeRows[0]?.logo_url || null;
-        const upiId = cafeRows[0]?.upi_id || '';
-        const upiPayeeName = upiId ? (cafeRows[0]?.upi_payee_name || cafeRows[0]?.name || cafeId) : '';
+        const upiId = String(cafeRows[0]?.upi_id || '').trim();
+        const upiPayeeName = upiId ? (String(cafeRows[0]?.upi_payee_name || '').trim() || cafeRows[0]?.name || cafeId) : '';
         return NextResponse.json({
             id: tableRows[0].id,
             tableNumber: tableRows[0].table_number,

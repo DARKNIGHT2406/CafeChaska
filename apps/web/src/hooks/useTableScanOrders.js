@@ -229,9 +229,15 @@ export function useTableScanOrders(cafeSlug, tableId) {
             if (!document.hidden) fetchPublicOrder(placedOrder.id, paymentToken);
         };
         document.addEventListener('visibilitychange', handleVisibility);
+        if (typeof window !== 'undefined') {
+            window.addEventListener('pageshow', handleVisibility);
+        }
         return () => {
             clearInterval(interval);
             document.removeEventListener('visibilitychange', handleVisibility);
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('pageshow', handleVisibility);
+            }
         };
     }, [orderStatus, placedOrder, paymentToken, fetchPublicOrder]);
 
@@ -359,6 +365,17 @@ export function useTableScanOrders(cafeSlug, tableId) {
             if (data?.order) {
                 setPlacedOrder(data.order);
                 setUpiPayload(null);
+                if (typeof window !== 'undefined' && cafeSlug && tableId) {
+                    const updated = upsertTrackedOrder(window.localStorage, cafeSlug, tableId, {
+                        orderId: data.order.id,
+                        paymentToken,
+                        createdAt: data.order.createdAt,
+                        status: data.order.status,
+                        paymentStatus: data.order.paymentStatus,
+                        totalAmount: data.order.totalAmount,
+                    });
+                    setTrackedOrders(updated);
+                }
             }
         } catch (err) {
             setUtrError(err.message || 'Failed to submit UTR');

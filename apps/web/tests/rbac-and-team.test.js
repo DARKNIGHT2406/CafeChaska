@@ -126,7 +126,37 @@ describe('Phase 1: Multi-user accounts, RBAC permissions, deactivation & migrati
             },
         }));
         expect(createMgrRes.status).toBe(201);
-        managerUser = (await createMgrRes.json()).user;
+        const createMgrJson = await createMgrRes.json();
+        expect(createMgrJson.temporaryPassword).toBe('TempManagerPass99!');
+        managerUser = createMgrJson.user;
+
+        // Duplicate username is rejected cleanly with 409
+        const dupUserRes = await createTeamMember(makeAuthReq('http://localhost:3000/api/cafe/team', {
+            method: 'POST',
+            token: ownerToken,
+            body: {
+                cafeId: 'CAFE001',
+                name: 'Maya Duplicate',
+                username: 'maya',
+                role: 'staff',
+                temporaryPassword: 'TempManagerPass99!',
+            },
+        }));
+        expect(dupUserRes.status).toBe(409);
+
+        // Cross-cafe payload in body is rejected with 403
+        const crossBodyRes = await createTeamMember(makeAuthReq('http://localhost:3000/api/cafe/team', {
+            method: 'POST',
+            token: ownerToken,
+            body: {
+                cafeId: 'CAFE002',
+                name: 'Cross Cafe User',
+                username: 'hacker1',
+                role: 'staff',
+                temporaryPassword: 'TempHackerPass99!',
+            },
+        }));
+        expect(crossBodyRes.status).toBe(403);
 
         const createStaffRes = await createTeamMember(makeAuthReq('http://localhost:3000/api/cafe/team', {
             method: 'POST',
@@ -333,5 +363,55 @@ describe('Phase 1: Multi-user accounts, RBAC permissions, deactivation & migrati
         `;
         expect(ownerBackfill).toHaveLength(1);
         expect(ownerBackfill[0].role).toBe('owner');
+    });
+
+    it('auto-backfills a legacy cafe owner missing from cafe_users so they can add staff and staff can log in', async () => {
+        const legacyHash = bcrypt.hashSync('LegacyCafeThreePass123!', 4);
+        await activeSql`
+            INSERT INTO cafes (id, slug, name, password, token_version)
+            VALUES ('cafe-3', 'CAFE003', 'Legacy Three', ${legacyHash}, 1)
+        `;
+
+        const legacyLogin = await loginRoute(makeAuthReq('http://localhost:3000/api/auth/login', {
+            method: 'POST',
+            body: { cafeId: 'CAFE003', password: 'LegacyCafeThreePass123!' },
+        }));
+        expect(legacyLogin.status).toBe(200);
+        const legacyToken = extractCookieToken(legacyLogin);
+
+        const addStaffRes = await createTeamMember(makeAuthReq('http://localhost:3000/api/cafe/team', {
+            method: 'POST',
+            token: legacyToken,
+            body: {
+                cafeId: 'CAFE003',
+                name: 'Rohan Counter',
+                username: 'rohan',
+                role: 'staff',
+                temporaryPassword: 'RohanTempPassword123!',
+            },
+        }));
+        expect(addStaffRes.status).toBe(201);
+        const addJson = await addStaffRes.json();
+        expect(addJson.temporaryPassword).toBe('RohanTempPassword123!');
+
+        // GET /api/cafe/team returns backfilled owner + rohan without leaking temporaryPassword
+        const listAfterRes = await listTeam(makeAuthReq('http://localhost:3000/api/cafe/team', {
+            method: 'GET',
+            token: legacyToken,
+        }));
+        expect(listAfterRes.status).toBe(200);
+        const listJson = await listAfterRes.json();
+        expect(listJson.users.map((u) => u.username)).toEqual(['owner', 'rohan']);
+        expect(JSON.stringify(listJson)).not.toContain('RohanTempPassword123!');
+
+        // Newly added staff logs in and is prompted to change password
+        const rohanLogin = await loginRoute(makeAuthReq('http://localhost:3000/api/auth/login', {
+            method: 'POST',
+            body: { cafeId: 'CAFE003', username: 'rohan', password: 'RohanTempPassword123!' },
+        }));
+        expect(rohanLogin.status).toBe(200);
+        const rohanData = await rohanLogin.json();
+        expect(rohanData.user.role).toBe('staff');
+        expect(rohanData.user.mustChangePassword).toBe(true);
     });
 });

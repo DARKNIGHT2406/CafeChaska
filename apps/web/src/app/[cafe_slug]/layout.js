@@ -81,7 +81,20 @@ async function loadAuthenticatedSession(cafeSlug) {
                 mustChangePassword: Boolean(userRow.must_change_password),
                 tokenVersion: Number(userRow.token_version),
             };
-        } else if ((cafeUsersMissing || !decoded?.userId) && tokenRole === 'owner') {
+        } else if (
+            tokenRole === 'owner' &&
+            (cafeUsersMissing || !decoded?.userId || userId === `owner-${cafeSlug}`)
+        ) {
+            if (!cafeUsersMissing) {
+                const existingOwner = await sql`
+                    SELECT id FROM cafe_users
+                    WHERE cafe_id = ${cafeSlug} AND username = 'owner'
+                    LIMIT 1
+                `;
+                if (existingOwner.length > 0) {
+                    return null;
+                }
+            }
             const rows = await sql`
                 SELECT COALESCE(token_version, 1) AS token_version
                 FROM cafes

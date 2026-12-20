@@ -169,6 +169,7 @@ export async function POST(request) {
                     isActive: true,
                     mustChangePassword: false,
                     tokenVersion: Number(c.token_version),
+                    fromLegacyFallback: true,
                 };
             }
         }
@@ -179,7 +180,21 @@ export async function POST(request) {
             : await bcrypt.compare(String(password), DUMMY_BCRYPT_HASH).then(() => false);
 
         if (!matchedUser || !matchedUser.isActive || !isMatch) {
-            await Promise.all([
+            if (matchedUser.fromLegacyFallback && cafeUsersAvailable) {
+            await sql`
+                INSERT INTO cafe_users (
+                    id, cafe_id, name, username, email, password_hash, role,
+                    is_active, must_change_password, token_version
+                )
+                VALUES (
+                    ${matchedUser.id}, ${matchedCafe.slug}, ${matchedUser.name}, 'owner', NULL,
+                    ${matchedUser.passwordHash}, 'owner', true, false, ${matchedUser.tokenVersion}
+                )
+                ON CONFLICT (cafe_id, username) DO NOTHING
+            `.catch(() => {});
+        }
+
+        await Promise.all([
                 incrementPersistentRateLimit(sql, request, cafeIpOpts),
                 incrementPersistentRateLimit(sql, request, ipOpts),
                 incrementPersistentRateLimit(sql, request, cafeDistOpts),
@@ -204,6 +219,20 @@ export async function POST(request) {
                     : []),
             ]);
             return NextResponse.json({ message: 'Invalid Cafe ID or password' }, { status: 401 });
+        }
+
+        if (matchedUser.fromLegacyFallback && cafeUsersAvailable) {
+            await sql`
+                INSERT INTO cafe_users (
+                    id, cafe_id, name, username, email, password_hash, role,
+                    is_active, must_change_password, token_version
+                )
+                VALUES (
+                    ${matchedUser.id}, ${matchedCafe.slug}, ${matchedUser.name}, 'owner', NULL,
+                    ${matchedUser.passwordHash}, 'owner', true, false, ${matchedUser.tokenVersion}
+                )
+                ON CONFLICT (cafe_id, username) DO NOTHING
+            `.catch(() => {});
         }
 
         await Promise.all([

@@ -276,8 +276,21 @@ export async function requireAuth(request, { cafeId, permission, role, allowMust
                 mustChangePassword: Boolean(userRow.must_change_password),
                 tokenVersion: Number(userRow.token_version),
             };
-        } else if ((cafeUsersMissing || !decoded?.userId) && tokenRole === 'owner') {
-            // Backward-compatible owner fallback if migration 003 hasn't backfilled yet or mock/legacy token is used
+        } else if (
+            tokenRole === 'owner' &&
+            (cafeUsersMissing || !decoded?.userId || userId === `owner-${cafeSlug}`)
+        ) {
+            if (!cafeUsersMissing) {
+                const existingOwner = await sql`
+                    SELECT id FROM cafe_users
+                    WHERE cafe_id = ${cafeSlug} AND username = 'owner'
+                    LIMIT 1
+                `;
+                if (existingOwner.length > 0) {
+                    return { errorResponse: NextResponse.json({ message: 'Invalid auth token' }, { status: 401 }) };
+                }
+            }
+            // Backward-compatible owner fallback if migration 003 hasn't backfilled this cafe yet
             const rows = await sql`
                 SELECT COALESCE(token_version, 1) AS token_version
                 FROM cafes

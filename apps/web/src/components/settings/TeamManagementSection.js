@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Copy, KeyRound, ShieldCheck, UserPlus, Users } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Copy, Eye, EyeOff, KeyRound, ShieldCheck, UserPlus, Users } from 'lucide-react';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
+import { validateNewPassword } from '@/lib/passwordPolicy';
 
 export default function TeamManagementSection({ cafeSlug }) {
     const [users, setUsers] = useState([]);
@@ -17,6 +18,7 @@ export default function TeamManagementSection({ cafeSlug }) {
     const [username, setUsername] = useState('');
     const [role, setRole] = useState('staff');
     const [temporaryPassword, setTemporaryPassword] = useState('');
+    const [showTempPassword, setShowTempPassword] = useState(false);
     const [creating, setCreating] = useState(false);
 
     useEffect(() => {
@@ -53,6 +55,30 @@ export default function TeamManagementSection({ cafeSlug }) {
         e.preventDefault();
         setToast(null);
         setRevealedReset(null);
+
+        const cleanName = name.replace(/[<>]/g, '').trim();
+        const cleanUsername = username.trim().toLowerCase();
+        if (!cleanName) {
+            setToast({ type: 'error', message: 'Display name is required.' });
+            return;
+        }
+        if (!/^[a-z0-9._-]{3,32}$/.test(cleanUsername)) {
+            setToast({ type: 'error', message: 'Username must be 3-32 characters (letters, numbers, ., _, -).' });
+            return;
+        }
+        if (cleanUsername === 'owner') {
+            setToast({ type: 'error', message: 'Username "owner" is reserved.' });
+            return;
+        }
+        const pwCheck = validateNewPassword(temporaryPassword, {
+            cafeSlug,
+            cafeName: cleanName,
+        });
+        if (!pwCheck.valid) {
+            setToast({ type: 'error', message: pwCheck.error });
+            return;
+        }
+
         setCreating(true);
         try {
             const res = await fetch(`${API_URL}/api/cafe/team`, {
@@ -61,8 +87,8 @@ export default function TeamManagementSection({ cafeSlug }) {
                 credentials: 'include',
                 body: JSON.stringify({
                     cafeId: cafeSlug,
-                    name,
-                    username,
+                    name: cleanName,
+                    username: cleanUsername,
                     role,
                     temporaryPassword,
                 }),
@@ -72,6 +98,13 @@ export default function TeamManagementSection({ cafeSlug }) {
                 throw new Error(data.message || 'Failed to add team member');
             }
             setUsers((prev) => [...prev, data.user]);
+            if (data.temporaryPassword) {
+                setRevealedReset({
+                    username: data.user.username,
+                    name: data.user.name,
+                    temporaryPassword: data.temporaryPassword,
+                });
+            }
             setName('');
             setUsername('');
             setRole('staff');
@@ -235,17 +268,27 @@ export default function TeamManagementSection({ cafeSlug }) {
                         <label htmlFor="team-temp-pw" className="block text-sm font-semibold text-dark/80 mb-1">
                             Temporary Password (min 12 chars)
                         </label>
-                        <input
-                            id="team-temp-pw"
-                            type="password"
-                            value={temporaryPassword}
-                            onChange={(e) => setTemporaryPassword(e.target.value)}
-                            minLength={12}
-                            maxLength={72}
-                            placeholder="At least 12 characters"
-                            required
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-wood/20 bg-cream/25 text-dark text-sm focus:border-wood focus:outline-none"
-                        />
+                        <div className="relative">
+                            <input
+                                id="team-temp-pw"
+                                type={showTempPassword ? 'text' : 'password'}
+                                value={temporaryPassword}
+                                onChange={(e) => setTemporaryPassword(e.target.value)}
+                                minLength={12}
+                                maxLength={72}
+                                placeholder="At least 12 characters"
+                                required
+                                className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-wood/20 bg-cream/25 text-dark text-sm focus:border-wood focus:outline-none"
+                            />
+                            <button
+                                type="button"
+                                aria-label={showTempPassword ? 'Hide temporary password' : 'Show temporary password'}
+                                onClick={() => setShowTempPassword((v) => !v)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-dark/50 hover:text-wood"
+                            >
+                                {showTempPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                            </button>
+                        </div>
                     </div>
                     <div className="md:col-span-2 flex justify-end pt-1">
                         <button

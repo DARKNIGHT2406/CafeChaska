@@ -1,20 +1,26 @@
 import { NextResponse } from 'next/server';
-import { ensureSchema, getSql } from '@/lib/db';
-import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
-    try {
-        await ensureSchema();
-        const sql = getSql();
-        await sql`SELECT 1`;
-        return new NextResponse('Cafe Chaska API is running...', {
+    const rawVersion =
+        process.env.VERCEL_GIT_COMMIT_SHA ||
+        process.env.NEXT_PUBLIC_APP_VERSION ||
+        '0.1.0';
+    const version = rawVersion.length > 12 ? rawVersion.slice(0, 7) : rawVersion;
+
+    return NextResponse.json(
+        {
+            status: 'ok',
+            time: new Date().toISOString(),
+            version,
+        },
+        {
             status: 200,
-            headers: { 'Content-Type': 'text/plain' },
-        });
-    } catch (err) {
-        captureServerError({ err, route: '/api/health', message: 'Health check failed' });
-        return NextResponse.json({ message: 'Database unavailable' }, { status: 500 });
-    }
+            headers: {
+                'Cache-Control': 'no-store',
+            },
+        }
+    );
 }

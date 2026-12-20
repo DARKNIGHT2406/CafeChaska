@@ -2,6 +2,9 @@ import { withSentryConfig } from '@sentry/nextjs/config';
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+    outputFileTracingIncludes: {
+        '/api/health/deep': ['./migrations/*.sql'],
+    },
     images: {
         remotePatterns: [
             {

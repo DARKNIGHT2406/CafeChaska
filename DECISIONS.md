@@ -63,3 +63,9 @@ This document records security, schema, and product decisions made while impleme
 - **Sentry v11 Privacy Configuration:** `@sentry/nextjs` v11 replaced the top-level `sendDefaultPii` flag with `dataCollection`. Server, edge, and client SDK initializations explicitly disable `userInfo: false`, `cookies: false`, `httpHeaders: false`, `httpBodies: []`, and `urlQueryParams: false`, plus run our recursive `beforeSend` and `beforeBreadcrumb` scrubber (`src/lib/sentryScrubber.ts`).
 - **No-Op When Unset:** Sentry is initialized only when `SENTRY_DSN` (server/edge) or `NEXT_PUBLIC_SENTRY_DSN` (browser) is set, and `withSentryConfig` in `next.config.mjs` runs only when `SENTRY_AUTH_TOKEN` is set. Zero Replay integrations are enabled, and `tracesSampleRate` defaults to `0.05` (`SENTRY_TRACES_SAMPLE_RATE`).
 - **Logger Severity Boundary:** `captureServerError` (`src/lib/logger.ts`) logs 4xx client/business outcomes as `warn` without sending them to Sentry, and emits single-line redacted JSON for unexpected 5xx failures.
+
+---
+
+## 8. Week 3 Production Readiness — Health Probes & Daily Cleanup Cron (Phase 2)
+- **Fast Liveness vs Deep Health (`404` Hidden When Unset):** `GET /api/health` is completely DB-free (`{ status, time, version }`). `GET /api/health/deep` requires `x-health-token` matching `HEALTH_CHECK_TOKEN` via SHA-256 + `crypto.timingSafeEqual`, returning `404` when `HEALTH_CHECK_TOKEN` is unset so unconfigured endpoints are not advertised, and `401` on mismatch when configured.
+- **Cleanup Cron Fail-Closed & Strictly Scoped:** `GET /api/cron/cleanup` fails closed (`401`) whenever `CRON_SECRET` is unset or `Authorization: Bearer ...` mismatches, is scheduled daily at `03:00 UTC` (`0 3 * * *`) in `apps/web/vercel.json`, and deletes in batches of `500` ONLY expired `rate_limits`, used or >7-day-expired `password_reset_tokens`, and >90-day-old `email_outbox` rows. Business tables are never touched.

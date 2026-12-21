@@ -175,4 +175,27 @@ test.describe('CafeChaska critical E2E flows (local PGlite)', () => {
             page.getByText('This cafe is temporarily unable to take online orders')
         ).toBeVisible();
     });
+
+    test('7. Public SEO routes (robots.txt, sitemap.xml, manifest) and private noindex tags serve cleanly', async ({ page }) => {
+        const robotsRes = await page.request.get('/robots.txt');
+        expect(robotsRes.status()).toBe(200);
+        const robotsText = await robotsRes.text();
+        expect(robotsText).toContain('Disallow: /superadmin/');
+        expect(robotsText).toContain('Disallow: /scan/');
+
+        const sitemapRes = await page.request.get('/sitemap.xml');
+        expect(sitemapRes.status()).toBe(200);
+        const sitemapXml = await sitemapRes.text();
+        expect(sitemapXml).toContain('/login');
+        expect(sitemapXml).not.toContain('/superadmin');
+
+        const manifestRes = await page.request.get('/manifest.webmanifest');
+        expect(manifestRes.status()).toBe(200);
+
+        await page.goto('/superadmin/login');
+        await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/i);
+
+        await page.goto(`/scan/${E2E_FIXTURES.cafeSlug}/${E2E_FIXTURES.tableId}`);
+        await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/i);
+    });
 });

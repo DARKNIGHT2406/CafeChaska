@@ -20,6 +20,10 @@ export async function generateMetadata({ params }) {
             default: `${displayName} | Dashboard`,
             template: `${displayName} | %s`,
         },
+        robots: {
+            index: false,
+            follow: false,
+        },
     };
 }
 

@@ -9,6 +9,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "node e2e/run-e2e.mjs",
     "migrate": "node scripts/migrate.mjs",
     "report-orphans": "node scripts/report-orphans.mjs"
   },
@@ -30,6 +31,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
+    "@playwright/test": "1.52.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",

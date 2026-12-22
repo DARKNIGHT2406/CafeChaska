@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
-import { requireActiveSubscriptionWrite } from '@/lib/billing';
+import { isBillingEnabled, loadCafeEntitlement, requireActiveSubscriptionWrite } from '@/lib/billing';
 import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
 import { deriveDailyOrderCode } from '@/lib/orderCode';
@@ -15,12 +15,17 @@ export async function GET(request) {
 
         await ensureSchema();
         const sql = getSql();
-        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
-        if (billingErr) return billingErr;
 
         const cafe = await getCafeBySlug(auth.cafe.slug);
         if (!cafe) {
             return NextResponse.json({ message: 'Cafe not found' }, { status: 404 });
+        }
+
+        const billingEnabled = isBillingEnabled();
+        let entitlement = null;
+        if (billingEnabled) {
+            const loaded = await loadCafeEntitlement(sql, auth.cafe.slug);
+            entitlement = loaded?.entitlement || null;
         }
 
         const previewUpi = cafe.upiId
@@ -38,6 +43,8 @@ export async function GET(request) {
             cafe,
             previewUpi,
             dailyOrderCode,
+            billingEnabled,
+            entitlement,
             user: {
                 id: auth.user.id,
                 name: auth.user.name,

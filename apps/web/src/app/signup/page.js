@@ -21,6 +21,8 @@ export default function SignupPage() {
     const [code, setCode] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [verifying, setVerifying] = useState(false);
+    const [resending, setResending] = useState(false);
+    const [emailWarning, setEmailWarning] = useState('');
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
 
@@ -70,7 +72,13 @@ export default function SignupPage() {
             const slug = data?.cafe?.slug || '';
             setCreatedSlug(slug);
             setStep('verify');
-            setMessage(data.message || 'Account created. Enter the 6-digit verification code sent to your email.');
+            if (data?.emailDelivered === false) {
+                setEmailWarning('Verification email could not be sent right now. Click Resend Code below or open Verify Email in Settings.');
+                setMessage('');
+            } else {
+                setEmailWarning('');
+                setMessage(data.message || 'Account created. Enter the 6-digit verification code sent to your email.');
+            }
         } catch {
             setError('Failed to submit signup');
         } finally {
@@ -99,6 +107,35 @@ export default function SignupPage() {
             setError('Failed to verify email code');
         } finally {
             setVerifying(false);
+        }
+    };
+
+    const handleResendCode = async () => {
+        setResending(true);
+        setError('');
+        setMessage('');
+        setEmailWarning('');
+        try {
+            const res = await fetch(`${API_URL}/api/cafe/contact/request-code`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ email, phone }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setError(data.message || 'Could not resend verification code');
+                return;
+            }
+            if (data?.delivered === false) {
+                setEmailWarning(data.message || 'Email provider unavailable.');
+                return;
+            }
+            setMessage(data.message || 'A fresh verification code was sent to your email.');
+        } catch {
+            setError('Failed to resend verification code');
+        } finally {
+            setResending(false);
         }
     };
 
@@ -135,6 +172,11 @@ export default function SignupPage() {
                                 {message}
                             </div>
                         )}
+                        {emailWarning && (
+                            <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg p-3">
+                                {emailWarning}
+                            </div>
+                        )}
                         <div className="bg-cream/60 border border-wood/15 rounded-lg p-3 text-xs text-dark/80">
                             Your Cafe ID: <strong className="font-mono text-wood">{createdSlug}</strong> (save this for future logins).
                         </div>
@@ -164,6 +206,19 @@ export default function SignupPage() {
                         >
                             {verifying ? 'Verifying...' : 'Verify Email & Open Dashboard'}
                         </button>
+                        <div className="flex items-center justify-between text-xs pt-1">
+                            <button
+                                type="button"
+                                disabled={resending}
+                                onClick={handleResendCode}
+                                className="text-wood font-semibold hover:underline disabled:opacity-50"
+                            >
+                                {resending ? 'Sending code...' : 'Resend verification code'}
+                            </button>
+                            <Link href={`/${createdSlug}/verify-email`} className="text-dark/65 hover:text-wood hover:underline">
+                                Open verify page
+                            </Link>
+                        </div>
                     </form>
                 ) : (
                     <form onSubmit={handleSignup} className="space-y-4">

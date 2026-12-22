@@ -103,11 +103,12 @@ export default function LoginPage() {
                 <form onSubmit={handleLogin} className="space-y-6">
                     <div>
                         <label className="block text-sm font-medium text-dark/80 mb-1" htmlFor="email">
-                            Cafe ID / Email
+                            Cafe ID
                         </label>
                         <input
                             type="text"
                             id="email"
+                            autoComplete="organization"
                             className="w-full px-4 py-3 rounded-lg border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/30"
                             placeholder="e.g. CAFE001"
                             required
@@ -123,7 +124,7 @@ export default function LoginPage() {
                             id="username"
                             autoComplete="username"
                             className="w-full px-4 py-3 rounded-lg border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/30"
-                            placeholder="Leave blank for Owner, or enter staff username"
+                            placeholder="Optional (blank for Owner)"
                         />
                     </div>
 

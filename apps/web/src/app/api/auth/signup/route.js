@@ -264,7 +264,7 @@ export async function POST(request) {
             `,
         ]);
 
-        await sendAndLogEmail(sql, {
+        const mailRes = await sendAndLogEmail(sql, {
             to: cleanEmail,
             cafeSlug,
             template: 'welcome_and_verify',
@@ -290,6 +290,7 @@ export async function POST(request) {
                     role: 'owner',
                 },
                 verificationRequired: true,
+                emailDelivered: Boolean(mailRes?.ok),
             },
             { status: 201 }
         );

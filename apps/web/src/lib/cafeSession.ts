@@ -1,6 +1,7 @@
 import { isBillingEnabled, loadCafeEntitlement } from '@/lib/billing';
 import { getCafeBySlug } from '@/lib/cafeSettings';
 import { ensureSchema, getSql } from '@/lib/db';
+import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { normalizeRole } from '@/lib/permissions';
 import { getTokenVersionFromPayload, verifyJwtToken } from '@/lib/serverAuth';
 
@@ -131,13 +132,20 @@ export async function loadAuthenticatedCafeSession(cafeSlug: string, token: stri
             return null;
         }
 
-        const cafe = await getCafeBySlug(cafeSlug);
-        if (!cafe) return null;
+        const cafeData = await getCafeBySlug(cafeSlug);
+        if (!cafeData) return null;
+        const dailyOrderCode =
+            cafeData.orderCodeEnabled && !user.mustChangePassword && !user.emailVerificationRequired
+                ? deriveDailyOrderCode(cafeData.slug)
+                : null;
+        const cafe = { ...cafeData, dailyOrderCode };
+
         const billingEnabled = isBillingEnabled();
-        let entitlement = null;
+        let entitlement: Record<string, any> | null = null;
         if (billingEnabled) {
             try {
-                entitlement = await loadCafeEntitlement(sql as never, cafeSlug);
+                const loaded = await loadCafeEntitlement(sql as never, cafeSlug);
+                entitlement = loaded?.entitlement || null;
             } catch (billingErr) {
                 if (!isMissingSchemaPart(billingErr)) throw billingErr;
             }

@@ -163,7 +163,7 @@ export async function POST(request, context) {
             const cleanOrigin = origin.replace(/\/+$/, '');
             const resetUrl = `${cleanOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
-            await sendAndLogEmail(sql, {
+            const mailRes = await sendAndLogEmail(sql, {
                 to: String(owner.email),
                 cafeSlug: slug,
                 template: 'superadmin_owner_password_reset',
@@ -171,6 +171,15 @@ export async function POST(request, context) {
                 text: `A platform administrator initiated a password reset for ${cafeRows[0].name || slug} (${slug}). Open this one-time link within 30 minutes to set a new password: ${resetUrl}`,
                 html: `<p>A platform administrator initiated a password reset for <strong>${cafeRows[0].name || slug}</strong> (${slug}).</p><p><a href="${resetUrl}">Reset your password</a> (single-use, expires in 30 minutes).</p>`,
             });
+            if (!mailRes?.ok) {
+                return NextResponse.json(
+                    {
+                        message: 'Could not deliver password reset email. Check RESEND_API_KEY and MAIL_FROM configuration.',
+                        sentToVerifiedEmail: false,
+                    },
+                    { status: 502 }
+                );
+            }
 
             auditDetails = `ownerUserId=${owner.id};sentToVerifiedEmail=true`;
             resultPayload = {

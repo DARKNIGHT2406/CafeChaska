@@ -211,7 +211,10 @@ export default function BillingSettingsPage({ params }) {
                             <div>
                                 <p className="text-xs font-bold uppercase tracking-wider text-dark/50">Current Plan</p>
                                 <h2 className="text-2xl font-bold text-dark mt-0.5">
-                                    {subscription?.planName || entitlement?.planCode || 'Legacy Plan'}
+                                    {plans.find((p) => p.code === subscription?.planCode)?.name ||
+                                        (subscription?.planCode === 'legacy' || entitlement?.grandfathered
+                                            ? 'Legacy Plan'
+                                            : subscription?.planCode || 'Legacy Plan')}
                                 </h2>
                             </div>
                             <span
@@ -258,9 +261,10 @@ export default function BillingSettingsPage({ params }) {
                                 <Download size={14} /> Export Cafe Data (JSON)
                             </a>
 
-                            {subscription?.razorpaySubscriptionId &&
+                            {subscription?.hasRazorpaySubscription &&
                                 !subscription?.cancelAtPeriodEnd &&
-                                entitlement?.planCode !== 'legacy' && (
+                                !entitlement?.grandfathered &&
+                                subscription?.planCode !== 'legacy' && (
                                     <button
                                         type="button"
                                         disabled={canceling}
@@ -280,7 +284,7 @@ export default function BillingSettingsPage({ params }) {
                             <h2 className="text-lg font-bold text-dark">Available Plans</h2>
                         </div>
 
-                        {entitlement?.planCode === 'legacy' ? (
+                        {entitlement?.grandfathered || subscription?.planCode === 'legacy' ? (
                             <p className="text-sm text-dark/70">
                                 Your cafe is on the grandfathered <strong>Legacy Plan</strong> and will never be locked out. Contact support if you ever wish to switch plans.
                             </p>
@@ -291,8 +295,12 @@ export default function BillingSettingsPage({ params }) {
                                 {plans
                                     .filter((p) => p.code !== 'legacy')
                                     .map((plan) => {
-                                        const isCurrent = entitlement?.planCode === plan.code && entitlement?.effectiveStatus === 'active';
+                                        const isCurrent =
+                                            subscription?.planCode === plan.code &&
+                                            entitlement?.effectiveStatus === 'active';
                                         const limits = plan.limits || {};
+                                        const maxTables = limits.tables ?? limits.maxTables;
+                                        const maxTeam = limits.team ?? limits.maxMenuItems;
                                         return (
                                             <div
                                                 key={plan.code}
@@ -306,8 +314,12 @@ export default function BillingSettingsPage({ params }) {
                                                         </span>
                                                     </div>
                                                     <p className="text-xs text-dark/60 mt-2">
-                                                        {limits.maxTables ? `Up to ${limits.maxTables} tables` : 'Unlimited tables'} •{' '}
-                                                        {limits.maxMenuItems ? `Up to ${limits.maxMenuItems} menu items` : 'Unlimited menu items'}
+                                                        {maxTables ? `Up to ${maxTables} tables` : 'Unlimited tables'} •{' '}
+                                                        {limits.team
+                                                            ? `Up to ${limits.team} team members`
+                                                            : maxTeam
+                                                                ? `Up to ${maxTeam} menu items`
+                                                                : 'Unlimited menu items'}
                                                     </p>
                                                 </div>
 

@@ -21,7 +21,8 @@ export async function GET(request) {
         let entitlement = null;
         if (billingEnabled) {
             const sql = getSql();
-            entitlement = await loadCafeEntitlement(sql, auth.cafe.slug);
+            const loaded = await loadCafeEntitlement(sql, auth.cafe.slug);
+            entitlement = loaded?.entitlement || null;
         }
 
         const dailyOrderCode =

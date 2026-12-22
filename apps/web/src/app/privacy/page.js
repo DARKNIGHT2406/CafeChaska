@@ -1,5 +1,6 @@
 // DRAFT - must be reviewed by a lawyer before launch
 import LegalLayout from '@/components/LegalLayout';
+import { LEGAL_CONFIG } from '@/lib/legalConfig';
 
 export const metadata = {
     title: 'Privacy Policy | Cafe Chaska',
@@ -9,7 +10,7 @@ export default function PrivacyPolicyPage() {
     return (
         <LegalLayout title="Privacy Policy">
             <p>
-                This Privacy Policy explains how <strong>{'{{COMPANY_NAME}}'}</strong> (&ldquo;Cafe Chaska&rdquo;,
+                This Privacy Policy explains how <strong>{LEGAL_CONFIG.companyName}</strong> (&ldquo;Cafe Chaska&rdquo;,
                 &ldquo;we&rdquo;, &ldquo;us&rdquo;) collects, uses, shares, and protects information when customers scan a
                 table QR code to order or when cafe owners and staff use our platform.
             </p>
@@ -21,7 +22,7 @@ export default function PrivacyPolicyPage() {
                         <strong>Customers (QR Table Ordering):</strong> Your optional display name, table number, ordered
                         menu items, special instructions, payment method choice (pay at counter or UPI), and any UTR
                         reference number you submit for verification. We also store active order identifiers in your
-                        device&apos;s browser storage (`localStorage`) so you can track order status after refreshing.
+                        device&apos;s browser storage (<code>localStorage</code>) so you can track order status after refreshing.
                     </li>
                     <li>
                         <strong>Cafe Owners &amp; Staff:</strong> Cafe name, business slug, owner/staff names, usernames,
@@ -70,8 +71,11 @@ export default function PrivacyPolicyPage() {
                 </p>
                 <p>
                     To request access, export, correction, or deletion of personal data, email{' '}
-                    <strong>{'{{SUPPORT_EMAIL}}'}</strong> or contact our Grievance Officer{' '}
-                    <strong>{'{{GRIEVANCE_OFFICER}}'}</strong> at <strong>{'{{ADDRESS}}'}</strong>.
+                    <a href={`mailto:${LEGAL_CONFIG.supportEmail}`} className="font-semibold text-wood hover:underline">
+                        {LEGAL_CONFIG.supportEmail}
+                    </a>{' '}
+                    or contact our Grievance Officer <strong>{LEGAL_CONFIG.grievanceOfficer}</strong> at{' '}
+                    <strong>{LEGAL_CONFIG.address}</strong>.
                 </p>
             </section>
         </LegalLayout>

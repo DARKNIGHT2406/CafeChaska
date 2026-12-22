@@ -18,6 +18,15 @@ export default function Sidebar({ cafeSlug }) {
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [pendingCount, setPendingCount] = useState(0);
 
+    useEffect(() => {
+        if (!isMobileMenuOpen) return;
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') setIsMobileMenuOpen(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isMobileMenuOpen]);
+
     const isOnboardingLocked = Boolean(user?.emailVerificationRequired || user?.mustChangePassword);
     const isAuthorizedAdmin = isAuthenticated && cafe?.slug === cafeSlug && !isOnboardingLocked;
     const canViewOrders = isAuthorizedAdmin && can(PERMISSIONS.ORDERS_VIEW);

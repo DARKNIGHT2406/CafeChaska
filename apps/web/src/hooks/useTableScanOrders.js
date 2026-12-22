@@ -82,37 +82,55 @@ export function useTableScanOrders(cafeSlug, tableId) {
     const fetchPublicOrder = useCallback(
         async (orderId, token, { clearOnUnauthorized = false, openView = true } = {}) => {
             if (!orderId || !token) return null;
-            const res = await fetch(`${API_URL}/api/orders/public/${orderId}`, {
-                headers: { 'x-order-token': token },
-            });
-            if (res.status === 401 || res.status === 403 || res.status === 404) {
-                if (clearOnUnauthorized) {
-                    dismissTrackedOrder(orderId);
+            try {
+                const res = await fetch(`${API_URL}/api/orders/public/${orderId}`, {
+                    headers: { 'x-order-token': token },
+                });
+                if (res.status === 401 || res.status === 403 || res.status === 404) {
+                    if (clearOnUnauthorized) {
+                        dismissTrackedOrder(orderId);
+                    }
+                    return null;
+                }
+                if (!res.ok) {
+                    if (openView) {
+                        setUtrError('Could not refresh order status. Please try again.');
+                    }
+                    return null;
+                }
+                const data = await res.json().catch(() => null);
+                if (data?.order) {
+                    if (typeof window !== 'undefined' && cafeSlug && tableId) {
+                        const nextList = upsertTrackedOrder(window.localStorage, cafeSlug, tableId, {
+                            orderId: data.order.id,
+                            paymentToken: token,
+                            createdAt: data.order.createdAt,
+                            status: data.order.status,
+                            paymentStatus: data.order.paymentStatus,
+                            totalAmount: data.order.totalAmount,
+                        });
+                        setTrackedOrders(nextList);
+                    }
+                    if (openView) {
+                        setPaymentToken(token);
+                        setPlacedOrder((prev) => {
+                            if (prev?.id && prev.id !== data.order.id) {
+                                setUtrInput('');
+                                setUtrError('');
+                            }
+                            return data.order;
+                        });
+                        setUpiPayload(data.upi || null);
+                        setOrderStatus('success');
+                    }
+                }
+                return data;
+            } catch {
+                if (openView) {
+                    setUtrError('Network error while checking order status. Please try again.');
                 }
                 return null;
             }
-            if (!res.ok) return null;
-            const data = await res.json().catch(() => null);
-            if (data?.order) {
-                if (typeof window !== 'undefined' && cafeSlug && tableId) {
-                    const nextList = upsertTrackedOrder(window.localStorage, cafeSlug, tableId, {
-                        orderId: data.order.id,
-                        paymentToken: token,
-                        createdAt: data.order.createdAt,
-                        status: data.order.status,
-                        paymentStatus: data.order.paymentStatus,
-                        totalAmount: data.order.totalAmount,
-                    });
-                    setTrackedOrders(nextList);
-                }
-                if (openView) {
-                    setPaymentToken(token);
-                    setPlacedOrder(data.order);
-                    setUpiPayload(data.upi || null);
-                    setOrderStatus('success');
-                }
-            }
-            return data;
         },
         [cafeSlug, tableId, dismissTrackedOrder]
     );
@@ -128,10 +146,13 @@ export function useTableScanOrders(cafeSlug, tableId) {
                 ]);
 
                 if (!active) return;
-                if (!tableRes.ok) {
+                if (tableRes.status === 404 || tableRes.status === 400) {
                     setTableInvalid(true);
                     setLoading(false);
                     return;
+                }
+                if (!tableRes.ok) {
+                    throw new Error('Unable to verify table right now. Please tap Retry.');
                 }
                 if (!catRes.ok || !itemRes.ok) {
                     throw new Error('Could not load menu items. Please try again.');
@@ -329,9 +350,14 @@ export function useTableScanOrders(cafeSlug, tableId) {
                 setOrderStatus('idle');
                 if (Array.isArray(data.unavailableItemIds) && data.unavailableItemIds.length > 0) {
                     const soldOutSet = new Set(data.unavailableItemIds);
-                    setCart((prev) => prev.filter((item) => !soldOutSet.has(item.itemId)));
+                    const remaining = cart.filter((item) => !soldOutSet.has(item.itemId));
+                    setCart(remaining);
                     refreshSubmissionKey();
                     setReloadTick((t) => t + 1);
+                    if (remaining.length === 0) {
+                        setIsCartOpen(false);
+                        setMenuError(data.message || 'Selected items just sold out. Menu refreshed.');
+                    }
                 }
                 setOrderError(data.message || 'Order failed. Try again.');
             }

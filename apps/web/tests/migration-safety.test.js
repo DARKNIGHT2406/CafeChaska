@@ -115,6 +115,7 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             '005b_platform_admins.sql',
             '006_gst_invoice_counters.sql',
             '007_signup_and_verification_guards.sql',
+            '008_orders_stream_index.sql',
         ]);
         expect(firstRun.pendingManualOrFk).toContain('002_foreign_keys.sql');
 
@@ -163,11 +164,12 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             '005b_platform_admins.sql',
             '006_gst_invoice_counters.sql',
             '007_signup_and_verification_guards.sql',
+            '008_orders_stream_index.sql',
         ]);
         // Only the runner that won the lock applied migrations; the second saw them applied after acquiring the lock
-        expect(runA.applied.length === 7 || runB.applied.length === 7).toBe(true);
+        expect(runA.applied.length === 8 || runB.applied.length === 8).toBe(true);
         expect(runA.applied.length === 0 || runB.applied.length === 0).toBe(true);
-        expect(appliedFiles).toHaveLength(7);
+        expect(appliedFiles).toHaveLength(8);
 
         // Verify exact serialized timeline: conn#1 reads & commits BEFORE conn#2 acquires lock & reads _migrations
         const conn1CommitIdx = pool.events.indexOf('conn#1:COMMIT');
@@ -205,6 +207,7 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             '005b_platform_admins.sql',
             '006_gst_invoice_counters.sql',
             '007_signup_and_verification_guards.sql',
+            '008_orders_stream_index.sql',
         ]);
 
         const owners = await pg.query(`SELECT username, role FROM cafe_users WHERE cafe_id = 'LEGACY01'`);

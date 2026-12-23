@@ -185,11 +185,19 @@ export default function MenuItemCard({ item, quantity, onAdd, onRemove, onUpdate
             {/* Lightbox */}
             {showLightbox && activeSrc && (
                 <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`${item.name} image preview`}
+                    tabIndex={-1}
                     onClick={() => setShowLightbox(false)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Escape') setShowLightbox(false);
+                    }}
                     className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
                 >
                     <button
                         type="button"
+                        onClick={() => setShowLightbox(false)}
                         aria-label="Close image preview"
                         className="absolute top-4 right-4 text-white/70 hover:text-white"
                     >

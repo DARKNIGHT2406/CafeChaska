@@ -430,14 +430,16 @@ export default function OrderStatusView({
                     )}
                 </div>
 
-                <button
-                    type="button"
-                    onClick={() => setShowBillModal(true)}
-                    className="w-full inline-flex items-center justify-center gap-2 bg-cream text-wood border border-wood/25 py-2.5 px-4 rounded-xl font-bold text-xs hover:bg-cream/80 transition-colors"
-                >
-                    <Printer size={15} />
-                    View / Print Bill
-                </button>
+                {!isRejectedOrCancelled && !isExpired && (!isUpi || isPaid) && (
+                    <button
+                        type="button"
+                        onClick={() => setShowBillModal(true)}
+                        className="w-full inline-flex items-center justify-center gap-2 bg-cream text-wood border border-wood/25 py-2.5 px-4 rounded-xl font-bold text-xs hover:bg-cream/80 transition-colors"
+                    >
+                        <Printer size={15} />
+                        View / Print Bill
+                    </button>
+                )}
 
                 <div className="space-y-2">
                     {isExpired ? (

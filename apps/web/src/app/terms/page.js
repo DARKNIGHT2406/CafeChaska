@@ -1,5 +1,6 @@
 // DRAFT - must be reviewed by a lawyer before launch
 import LegalLayout from '@/components/LegalLayout';
+import { LEGAL_CONFIG } from '@/lib/legalConfig';
 
 export const metadata = {
     title: 'Terms of Service | Cafe Chaska',
@@ -10,8 +11,8 @@ export default function TermsOfServicePage() {
         <LegalLayout title="Terms of Service">
             <p>
                 These Terms of Service govern use of the Cafe Chaska platform operated by{' '}
-                <strong>{'{{COMPANY_NAME}}'}</strong> (&ldquo;we&rdquo;, &ldquo;us&rdquo;) at{' '}
-                <strong>{'{{ADDRESS}}'}</strong>.
+                <strong>{LEGAL_CONFIG.companyName}</strong> (&ldquo;we&rdquo;, &ldquo;us&rdquo;) at{' '}
+                <strong>{LEGAL_CONFIG.address}</strong>.
             </p>
 
             <section className="space-y-2">
@@ -57,7 +58,11 @@ export default function TermsOfServicePage() {
             <section className="space-y-2">
                 <h2 className="text-base font-bold text-dark">5. Contact</h2>
                 <p>
-                    Questions about these Terms may be sent to <strong>{'{{SUPPORT_EMAIL}}'}</strong>.
+                    Questions about these Terms may be sent to{' '}
+                    <a href={`mailto:${LEGAL_CONFIG.supportEmail}`} className="font-semibold text-wood hover:underline">
+                        {LEGAL_CONFIG.supportEmail}
+                    </a>
+                    .
                 </p>
             </section>
         </LegalLayout>

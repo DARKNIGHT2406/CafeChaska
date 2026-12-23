@@ -18,7 +18,6 @@ export async function GET(request: Request) {
     }
 
     const expectedFiles = getMigrationFilenames({ includeFks: false, includeManual: false });
-    const latestExpectedMigration = expectedFiles.length > 0 ? expectedFiles[expectedFiles.length - 1] : null;
 
     const startMs = Date.now();
     try {
@@ -26,7 +25,6 @@ export async function GET(request: Request) {
         await sql`SELECT 1`;
         const dbLatencyMs = Date.now() - startMs;
 
-        let latestAppliedMigration: string | null = null;
         let migrationCheck: 'pass' | 'fail' = 'fail';
 
         try {
@@ -35,13 +33,12 @@ export async function GET(request: Request) {
                 FROM _migrations
                 WHERE id NOT LIKE '%foreign_keys%'
                   AND id NOT LIKE '%.manual.%'
-                ORDER BY id DESC
-                LIMIT 1
             `;
-            latestAppliedMigration = migRows[0]?.id ? String(migRows[0].id) : null;
-            migrationCheck = Boolean(latestExpectedMigration && latestAppliedMigration === latestExpectedMigration)
-                ? 'pass'
-                : 'fail';
+            const appliedSet = new Set(migRows.map((row: { id?: unknown }) => String(row.id)));
+            migrationCheck =
+                expectedFiles.length > 0 && expectedFiles.every((filename) => appliedSet.has(filename))
+                    ? 'pass'
+                    : 'fail';
         } catch {
             migrationCheck = 'fail';
         }

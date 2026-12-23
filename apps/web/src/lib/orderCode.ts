@@ -5,6 +5,14 @@ export function getIstDateKey(date: Date = new Date()): string {
     return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
 
+function getOrderCodeSecretKey(): string {
+    const dedicated = process.env.ORDER_CODE_SECRET?.trim();
+    if (dedicated) {
+        return `${dedicated}:daily-order-code`;
+    }
+    return `${getJwtSecret()}:daily-order-code`;
+}
+
 export function deriveDailyOrderCode(cafeSlug: string, date: Date = new Date()): string {
     const cleanSlug = String(cafeSlug || '').trim();
     if (!cleanSlug) {
@@ -12,7 +20,7 @@ export function deriveDailyOrderCode(cafeSlug: string, date: Date = new Date()):
     }
     const dateKey = getIstDateKey(date);
     const hmac = crypto
-        .createHmac('sha256', `${getJwtSecret()}:daily-order-code`)
+        .createHmac('sha256', getOrderCodeSecretKey())
         .update(`${cleanSlug}:${dateKey}`, 'utf8')
         .digest();
     const numeric = hmac.readUInt32BE(0) % 10000;

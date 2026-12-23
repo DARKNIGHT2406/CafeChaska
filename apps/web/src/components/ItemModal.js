@@ -8,8 +8,16 @@ import { getAuthHeaders } from '@/lib/cafeAuth';
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
+const ALLOWED_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+const ALLOWED_VIDEO_EXTS = new Set(['mp4', 'webm']);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
+
+function getFileExt(name) {
+    const clean = String(name || '').trim().toLowerCase();
+    const idx = clean.lastIndexOf('.');
+    return idx >= 0 ? clean.slice(idx + 1) : '';
+}
 
 const EXT_BY_MIME = {
     'image/jpeg': '.jpg',
@@ -42,6 +50,7 @@ function buildInitialFormData(item, fallbackCategoryId) {
             images: Array.isArray(item.images) ? item.images : [],
             videoUrl: item.videoUrl || '',
             categoryId: item.categoryId || fallbackCategoryId || '',
+            isVeg: typeof item.isVeg === 'boolean' ? item.isVeg : null,
         };
     }
     return {
@@ -53,13 +62,16 @@ function buildInitialFormData(item, fallbackCategoryId) {
         images: [],
         videoUrl: '',
         categoryId: fallbackCategoryId || '',
+        isVeg: true,
     };
 }
 
 export default function ItemModal({ isOpen, onClose, item, categoryId, categories = [], cafeSlug, onSave }) {
     const [formData, setFormData] = useState(() => buildInitialFormData(item, categoryId));
     const [uploading, setUploading] = useState(false);
+    const [saving, setSaving] = useState(false);
     const [uploadError, setUploadError] = useState('');
+    const [saveError, setSaveError] = useState('');
 
     if (!isOpen) return null;
 
@@ -72,14 +84,16 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
 
         const isVideo = type === 'video';
         const allowed = isVideo ? ALLOWED_VIDEO_TYPES : ALLOWED_IMAGE_TYPES;
+        const allowedExts = isVideo ? ALLOWED_VIDEO_EXTS : ALLOWED_IMAGE_EXTS;
         const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
         const mimeType = String(file.type || '').toLowerCase();
+        const ext = getFileExt(file.name);
 
-        if (!allowed.has(mimeType)) {
+        if (!allowed.has(mimeType) || (ext && !allowedExts.has(ext))) {
             setUploadError(
                 isVideo
-                    ? 'Unsupported video type. Allowed: MP4, WebM.'
-                    : 'Unsupported image type. Allowed: JPEG, PNG, WebP, GIF.'
+                    ? 'Unsupported video format. Allowed: .mp4, .webm.'
+                    : 'Unsupported image format. Allowed: .jpg, .jpeg, .png, .webp, .gif.'
             );
             return;
         }
@@ -130,20 +144,30 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
         }));
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
+        if (saving || uploading) return;
+        setSaveError('');
+        setSaving(true);
         const payload = {
             ...formData,
             price: Number(formData.price),
             ingredients: formData.ingredients.split(',').map(i => i.trim()).filter(i => i),
             categoryId: formData.categoryId || categoryId,
-            cafeId: cafeSlug
+            cafeId: cafeSlug,
+            ...(typeof formData.isVeg === 'boolean' ? { isVeg: formData.isVeg } : {}),
         };
-        onSave(payload, item?.id);
+        try {
+            await onSave(payload, item?.id);
+        } catch (err) {
+            setSaveError(err?.message || 'Failed to save item');
+        } finally {
+            setSaving(false);
+        }
     };
 
     return (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-in fade-in duration-200">
+        <div role="dialog" aria-modal="true" aria-label={item ? 'Edit Item' : 'Add New Item'} className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-in fade-in duration-200">
             <div className="bg-white rounded-2xl w-full max-w-2xl p-6 shadow-2xl m-4 max-h-[90vh] overflow-y-auto">
                 <div className="flex justify-between items-center mb-6">
                     <h2 className="text-2xl font-bold text-wood">{item ? 'Edit Item' : 'Add New Item'}</h2>
@@ -239,7 +263,16 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
                                 )}
                                 <label className="cursor-pointer bg-cream border border-wood/30 text-wood px-4 py-2 rounded-lg hover:bg-wood hover:text-cream transition-colors text-sm">
                                     {uploading ? 'Processing...' : 'Change Cover'}
-                                    <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e.target.files[0], 'cover')} />
+                                    <input
+                                        type="file"
+                                        className="hidden"
+                                        accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif"
+                                        onChange={(e) => {
+                                            const picked = e.target.files?.[0];
+                                            e.target.value = '';
+                                            handleFileUpload(picked, 'cover');
+                                        }}
+                                    />
                                 </label>
                             </div>
                         </div>
@@ -264,7 +297,16 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
 
                                 <label className="cursor-pointer w-20 h-20 flex items-center justify-center bg-cream border border-dashed border-wood/30 text-wood rounded-lg hover:bg-wood/5 transition-colors">
                                     <span className="text-2xl">+</span>
-                                    <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e.target.files[0], 'gallery')} />
+                                    <input
+                                        type="file"
+                                        className="hidden"
+                                        accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif"
+                                        onChange={(e) => {
+                                            const picked = e.target.files?.[0];
+                                            e.target.value = '';
+                                            handleFileUpload(picked, 'gallery');
+                                        }}
+                                    />
                                 </label>
                             </div>
                         </div>
@@ -286,16 +328,56 @@ export default function ItemModal({ isOpen, onClose, item, categoryId, categorie
                             ) : (
                                 <label className="cursor-pointer bg-cream border border-wood/30 text-wood px-4 py-2 rounded-lg hover:bg-wood hover:text-cream transition-colors text-sm inline-block">
                                     {uploading ? 'Uploading Video...' : 'Upload Video (MP4)'}
-                                    <input type="file" className="hidden" accept="video/mp4,video/webm" onChange={(e) => handleFileUpload(e.target.files[0], 'video')} />
+                                    <input
+                                        type="file"
+                                        className="hidden"
+                                        accept=".mp4,.webm,video/mp4,video/webm"
+                                        onChange={(e) => {
+                                            const picked = e.target.files?.[0];
+                                            e.target.value = '';
+                                            handleFileUpload(picked, 'video');
+                                        }}
+                                    />
                                 </label>
                             )}
                         </div>
                     </div>
 
+                    <div className="border-t border-wood/10 pt-4 mt-4">
+                        <label className="block text-sm font-medium text-dark/70 mb-2">Dietary Tag</label>
+                        <div className="flex flex-wrap gap-2 mb-4">
+                            {[
+                                { label: 'Veg', val: true },
+                                { label: 'Non-Veg', val: false },
+                                { label: 'Unspecified', val: null },
+                            ].map((opt) => (
+                                <button
+                                    key={opt.label}
+                                    type="button"
+                                    aria-pressed={formData.isVeg === opt.val}
+                                    onClick={() => setFormData((prev) => ({ ...prev, isVeg: opt.val }))}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                        formData.isVeg === opt.val
+                                            ? 'bg-wood text-cream border-wood'
+                                            : 'bg-cream/40 text-dark/70 border-wood/20 hover:bg-cream'
+                                    }`}
+                                >
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {saveError && (
+                        <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
+                            {saveError}
+                        </div>
+                    )}
+
                     <div className="flex gap-3 mt-8 pt-4 border-t border-wood/10">
-                        <button type="button" onClick={onClose} className="flex-1 py-3 text-dark/60 hover:bg-gray-100 rounded-lg font-medium">Cancel</button>
-                        <button type="submit" disabled={uploading} className="flex-1 py-3 bg-wood text-cream rounded-lg hover:opacity-90 disabled:opacity-50 font-medium shadow-md">
-                            {item ? 'Save Item' : 'Create Item'}
+                        <button type="button" onClick={onClose} disabled={saving} className="flex-1 py-3 text-dark/60 hover:bg-gray-100 rounded-lg font-medium disabled:opacity-50">Cancel</button>
+                        <button type="submit" disabled={uploading || saving} className="flex-1 py-3 bg-wood text-cream rounded-lg hover:opacity-90 disabled:opacity-50 font-medium shadow-md">
+                            {saving ? 'Saving...' : item ? 'Save Item' : 'Create Item'}
                         </button>
                     </div>
                 </form>

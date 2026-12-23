@@ -14,9 +14,7 @@ export async function GET(request, context) {
         if (auth.errorResponse) return auth.errorResponse;
 
         await ensureSchema();
-        const sql = getSql();
-        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
-        if (billingErr) return billingErr;
+        getSql();
 
         const cafe = await getCafeBySlug(cafeId);
         if (!cafe) {

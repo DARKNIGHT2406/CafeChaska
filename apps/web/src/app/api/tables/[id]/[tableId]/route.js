@@ -27,26 +27,35 @@ export async function GET(_request, context) {
         ]);
 
         if (tableRows.length === 0) {
-            return NextResponse.json({ message: 'Invalid table for this cafe' }, { status: 404 });
+            return NextResponse.json(
+                { message: 'Invalid table for this cafe' },
+                { status: 404, headers: { 'Cache-Control': 'no-store' } }
+            );
         }
 
         const cafeLogoUrl = cafeRows[0]?.logo_url || null;
         const upiId = String(cafeRows[0]?.upi_id || '').trim();
         const upiPayeeName = upiId ? (String(cafeRows[0]?.upi_payee_name || '').trim() || cafeRows[0]?.name || cafeId) : '';
-        return NextResponse.json({
-            id: tableRows[0].id,
-            tableNumber: tableRows[0].table_number,
-            cafeId: tableRows[0].cafe_id,
-            cafeName: cafeRows[0]?.name || cafeId,
-            cafeLogoUrl,
-            logo_url: cafeLogoUrl,
-            upiEnabled: Boolean(upiId),
-            upiId,
-            upiPayeeName,
-            orderCodeRequired: Boolean(cafeRows[0]?.order_code_enabled),
-        });
+        return NextResponse.json(
+            {
+                id: tableRows[0].id,
+                tableNumber: tableRows[0].table_number,
+                cafeId: tableRows[0].cafe_id,
+                cafeName: cafeRows[0]?.name || cafeId,
+                cafeLogoUrl,
+                logo_url: cafeLogoUrl,
+                upiEnabled: Boolean(upiId),
+                upiId,
+                upiPayeeName,
+                orderCodeRequired: Boolean(cafeRows[0]?.order_code_enabled),
+            },
+            { headers: { 'Cache-Control': 'no-store' } }
+        );
     } catch (err) {
         captureServerError({ err, route: '/api/tables/[id]/[tableId]', message: 'Public table lookup error' });
-        return NextResponse.json({ message: 'Failed to verify table' }, { status: 500 });
+        return NextResponse.json(
+            { message: 'Failed to verify table' },
+            { status: 500, headers: { 'Cache-Control': 'no-store' } }
+        );
     }
 }

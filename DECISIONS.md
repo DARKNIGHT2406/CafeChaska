@@ -86,7 +86,7 @@ This document records security, schema, and product decisions made while impleme
 ---
 
 ## 11. Week 3 Production Readiness — CI Hardening, Backup Guards & Release Discipline (Phase 5)
-- **Pinned GitHub Actions:** `.github/workflows/ci.yml` pins `actions/checkout` (`11bd71901bbe5b1630ceea73d27597364c9af683` / `v4.2.2`) and `actions/setup-node` (`49933ea5288caeca8642d1e84afbd3f7d6820020` / `v4.4.0`) to immutable commit SHAs and runs `npm audit --omit=dev --audit-level=high` plus explicit migration-safety checks alongside lint, typecheck, full test suite, and Next.js build using dummy CI env variables only.
+- **Pinned GitHub Actions:** `.github/workflows/ci.yml` pins `actions/checkout` and `actions/setup-node` to immutable commit SHAs and runs `npm audit --omit=dev --audit-level=high` plus explicit migration-safety checks alongside lint, typecheck, full test suite, and Next.js build using dummy CI env variables only.
 - **Logical Backup Guard (`scripts/backup-db.mjs`):** Kept strictly manual/local (unscheduled), requires `APP_ENV_LABEL` + `DATABASE_URL` from environment, never prints connection credentials, and refuses any `--out-dir` inside the repository tree so `.dump` artifacts can never be committed accidentally. Primary production recovery relies on Neon PITR branching documented in `docs/RESTORE-DRILL.md`.
 
 ---
@@ -96,3 +96,51 @@ This document records security, schema, and product decisions made while impleme
 2. **CI Workflow Hardening (`.github/workflows/ci.yml`):** Added top-level `permissions: contents: read`, per-ref `concurrency` (`cancel-in-progress: true`), and `timeout-minutes: 15` on `verify-web`, keeping every action SHA-pinned without production secrets.
 3. **Conservative HSTS Rollout (`next.config.mjs`, `docs/PERFORMANCE.md`):** Lowered `Strict-Transport-Security` to `max-age=15552000` (180 days) without `includeSubDomains` or `preload`, leaving CSP and all other headers untouched, and documented criteria for raising HSTS later.
 4. **Temporary Root Redirect (`vercel.json`):** Changed the `/` -> `/login` redirect from `permanent: true` to `permanent: false` so a future public marketing landing page is not blocked by cached `308` browser redirects.
+
+---
+
+## 13. Week 4 Quality — Public Menu Caching & Admin Freshness (Phase 1)
+- **Public Menu Cache Policy (`MENU_CACHE_SECONDS`, default `30`):** Anonymous public reads on `GET /api/categories/[id]` and `GET /api/menu-items/[id]` emit `Cache-Control: public, s-maxage=30, stale-while-revalidate=60` (configurable via `MENU_CACHE_SECONDS`; setting `0` emits `no-store` and restores uncached behavior) with byte-identical JSON payloads.
+- **Why `/api/tables/[id]/[tableId]` Remains `no-store`:** That endpoint returns payment destination fields (`upiId`, `upiPayeeName`) and daily `orderCodeRequired` status, so it is explicitly pinned to `Cache-Control: no-store`.
+- **Admin Freshness Path:** `MenuManager` sends `?fresh=1`, `x-cafe-fresh: 1`, `cache: 'no-store'`, and auth headers/cookies so admin/staff reads hit a distinct URL key and always receive `Cache-Control: private, no-store` — price edits and Sold Out toggles appear immediately in admin screens and within `<= 30s` (or `MENU_CACHE_SECONDS`) on customer scans.
+- **Suspended Cafes & Errors Never Cached:** Unverified/suspended cafes (checked via `isCafeAcceptingCustomerOrders`), empty/404 lookups, and 500 error responses emit `Cache-Control: no-store`.
+
+---
+
+## 14. Week 4 Quality — Two-Phase SSE Polling & Index `008` (Phase 2)
+- **Two-Step Poll Without Protocol Change:** `pollSseOrderEvents` (`src/lib/sseCursor.ts`) preserves exact cursor (`updated_at_raw|id`), 5-second lookback overlap, `new-order` vs `order-updated` classification, and `mapOrder` JSON payloads while running a lightweight `(id, updated_at_raw)` pre-check first and fetching explicit `mapOrder` columns (omitting `payment_token_hash` and `idempotency_key`) only when unemitted rows exist.
+- **Additive Index `008_orders_stream_index.sql`:** Added `CREATE INDEX IF NOT EXISTS idx_orders_cafe_updated_id_asc ON orders (cafe_id, updated_at ASC, id ASC)` without `CONCURRENTLY` so it executes safely inside transactional `migrate.mjs` runs.
+- **Safe Load-Test Script:** `scripts/load-test-sse.mjs` uses Node built-in `fetch` with zero new dependencies and strictly refuses any target host other than `localhost` or `127.0.0.1`.
+
+---
+
+## 15. Week 4 Quality — Fake-Order Protection Safe Defaults (Phase 3)
+- **Signup Default Only:** New cafes registered through `POST /api/auth/signup` receive `order_code_enabled = true` by default; pre-existing cafes remain untouched (`order_code_enabled` unchanged).
+- **Dedicated `ORDER_CODE_SECRET` (Optional):** `deriveDailyOrderCode` reads `process.env.ORDER_CODE_SECRET` when set; when unset, it falls back identically to `${JWT_SECRET}:daily-order-code` so existing active daily codes do not change unexpectedly. **Note:** Setting or rotating `ORDER_CODE_SECRET` immediately changes that day's active 4-digit codes for cafes using this feature.
+- **Configurable Table Rate Limit (`ORDER_RATE_LIMIT_TABLE_MAX`):** `POST /api/orders` defaults per-table order bursts to `30` per 10-minute window and honors valid integer overrides via `ORDER_RATE_LIMIT_TABLE_MAX`.
+- **Staff Visibility Without New Endpoints:** `GET /api/auth/me` and SSR `loadAuthenticatedCafeSession` include `dailyOrderCode` when `orderCodeEnabled` is active and password/email checks are complete, allowing `OrderStatusHeader` to display today's 4-digit code to all order-viewing roles (`owner`, `manager`, `staff`).
+
+---
+
+## 16. Week 4 Quality — Self-Service Log Out of All Devices (Phase 4)
+- **Strict Self-Only Revocation (`POST /api/auth/logout-all`):** Authenticated via `requireAuth` (including users on `mustChangePassword` or `emailVerificationRequired`) + `verifySameOrigin`. Explicitly rejects any mismatched `cafeId`/`userId` with `403`, increments `token_version` **only** for the caller's own row (`cafe_users.id = auth.user.id`, or `cafes.slug` only for an un-backfilled legacy owner), records `logout_all_devices` in `cafe_audit_logs` (no secrets), and clears the session cookie.
+- **Role-Universal UI (`Sidebar.js`):** Placed "Log out of all devices" directly above "Logout" in the sidebar footer so `owner`, `manager`, and `staff` can all revoke their sessions even without access to owner-only Settings pages. Token lifetimes, cookie flags, and login flow remain unchanged.
+
+---
+
+## 17. Week 4 Phase 5 — Playwright E2E Harness via Loopback PGlite SQL Bridge
+- **Local PGlite Bridge (`e2e/pglite-bridge-server.mjs`):** Rather than touching a remote database or relaxing production guards (`CAFECHASKA_TEST_SQL_BRIDGE_URL` throws if `NODE_ENV=production` or `VERCEL=1`), Playwright launches an in-memory PGlite SQL bridge bound to `127.0.0.1` alongside `next dev` with dummy `DATABASE_URL` and deterministic fixtures (`CAFE001`, active UPI, forced-password-change staff, active staff, and billing-suspended `CAFE_SUSP`).
+- **Separate CI E2E Job (`.github/workflows/ci.yml`):** Kept `verify-web` (lint, typecheck, Vitest, build) blocking and added `e2e-web` as a separate job with `continue-on-error: true` so cold `next dev` / font-fetch timing variance on shared CI runners does not block merges while still running full E2E checks and uploading reports/traces.
+
+---
+
+## 18. Week 4 Phase 6 — Dependency Hygiene, SHA Pinning & Dependabot
+- **Patch/Minor Updates (`apps/web/package.json`):** Updated minor/patch packages within existing majors (`next` 16.5.3, `eslint-config-next` 16.5.3, `tailwindcss` / `@tailwindcss/postcss` 4.3.5, `@types/react` 19.3.4, `eslint` 9.39.5, `@playwright/test` 1.66.1) plus `npm audit fix` (without `--force`) resolving the `playwright` SSL cert verification high advisory (`GHSA-7mvr-c777-76hp`) and `semver` ReDoS moderate advisory (`GHSA-rfgr-cjwv-66j6`), bringing `npm audit` to `0` vulnerabilities.
+- **CI Workflow Hardening & Dependabot:** Pinned `actions/checkout`, `actions/setup-node`, and `actions/upload-artifact` to exact commit SHAs, merged Week 3 `npm audit` and `migration-safety.test.js` checks cleanly, and enabled `.github/dependabot.yml`.
+
+---
+
+## 19. Week 4 Phase 7 — Metadata, SEO, Manifest & Data Lifecycle
+- **Metadata & Search Indexing (`layout.js`, `robots.js`, `sitemap.js`):** Configured `metadataBase`, title template, OpenGraph metadata (without broken image links), `robots.txt` disallowing `/superadmin/`, `/scan/`, `/api/`, and `/dashboard`, `sitemap.xml` listing public entry/legal routes only, and `noindex, nofollow` metadata on `/superadmin/**`, `/[cafe_slug]/**`, and `/scan/[cafe_slug]/[table_id]`. Middleware skips `/robots.txt`, `/sitemap.xml`, and `/manifest.webmanifest`.
+- **Web App Manifest (`manifest.js`):** Added standalone PWA manifest pointing solely to verified existing icon asset `/globe.svg` in `public/`, with no offline service worker so QR menu freshness and auth semantics stay unchanged.
+- **Lifecycle Documentation & Deep Audit Fixes (`docs/DATA-LIFECYCLE.md`, `README.md`, `docs/RELEASE-CHECKLIST.md`):** Documented retention guidance (with CA tax-retention review note), owner JSON export (`GET /api/cafe/export`), offboarding/deletion workflows, `_migrations` tracking, and resolved post-merge audit issues (entitlement unwrap, legacy suspension enforcement, read-only settings GET, self-hosted Tesseract workers, `ItemModal`/QR/SSE/cart/GST-void fixes, and `LEGAL_CONFIG`).

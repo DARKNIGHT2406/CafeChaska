@@ -157,7 +157,12 @@ export default function OrderManagementPage({ params }) {
                     triggerChimeOnce(payload.id);
                 }
             } else if (eventType === 'order-updated') {
-                setOrders((prev) => prev.map((o) => (o.id === payload.id ? payload : o)));
+                setOrders((prev) => {
+                    if (!prev.some((o) => o.id === payload.id)) {
+                        return [payload, ...prev];
+                    }
+                    return prev.map((o) => (o.id === payload.id ? payload : o));
+                });
                 if (
                     payload.paymentMethod === 'upi' &&
                     payload.paymentStatus === 'claimed' &&
@@ -238,6 +243,7 @@ export default function OrderManagementPage({ params }) {
             <OrderStatusHeader
                 displayCafeName={displayCafeName}
                 streamConnected={streamConnected}
+                dailyOrderCode={cafe?.orderCodeEnabled ? cafe?.dailyOrderCode : null}
                 soundEnabled={soundEnabled}
                 onToggleSound={() => setSoundEnabled((prev) => !prev)}
                 newOrderBanner={newOrderBanner}

@@ -552,10 +552,11 @@ export default function AiMenuUploadModal({
                                             {/* Category, Name, Price */}
                                             <div className="md:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                                 <div>
-                                                    <label className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
+                                                    <label htmlFor={`ai-cat-${row.tempId}`} className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
                                                         Category
                                                     </label>
                                                     <input
+                                                        id={`ai-cat-${row.tempId}`}
                                                         type="text"
                                                         list="ai-menu-category-list"
                                                         maxLength={60}
@@ -565,10 +566,11 @@ export default function AiMenuUploadModal({
                                                     />
                                                 </div>
                                                 <div>
-                                                    <label className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
+                                                    <label htmlFor={`ai-price-${row.tempId}`} className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
                                                         Price (₹)
                                                     </label>
                                                     <input
+                                                        id={`ai-price-${row.tempId}`}
                                                         type="number"
                                                         min={0}
                                                         max={99999}
@@ -579,10 +581,11 @@ export default function AiMenuUploadModal({
                                                     />
                                                 </div>
                                                 <div className="sm:col-span-2">
-                                                    <label className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
+                                                    <label htmlFor={`ai-name-${row.tempId}`} className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
                                                         Item Name
                                                     </label>
                                                     <input
+                                                        id={`ai-name-${row.tempId}`}
                                                         type="text"
                                                         maxLength={100}
                                                         value={row.name}
@@ -596,10 +599,11 @@ export default function AiMenuUploadModal({
                                             {/* Description + Delete */}
                                             <div className="md:col-span-5 flex items-end gap-2">
                                                 <div className="flex-1">
-                                                    <label className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
+                                                    <label htmlFor={`ai-desc-${row.tempId}`} className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
                                                         Short Description
                                                     </label>
                                                     <textarea
+                                                        id={`ai-desc-${row.tempId}`}
                                                         rows={2}
                                                         maxLength={250}
                                                         value={row.description}

@@ -1,90 +1,117 @@
-# Cafe Chaska — QR Table Ordering & Cafe Admin Platform
+# Cafe Chaska — QR Table Ordering & Multi-Tenant Cafe SaaS Platform
 
-Cafe Chaska is a multi-tenant QR table ordering and cafe management application built with **Next.js 16 App Router** (`apps/web`), **Neon Postgres** (`@neondatabase/serverless`), and **Vercel Blob** (`@vercel/blob`).
-
-## Architecture
-
-- **Frontend & API (`apps/web`)**: Next.js 16 App Router serving the customer QR menu (`/scan/[cafe_slug]/[table_id]`), protected cafe admin panel (`/[cafe_slug]/dashboard`, `order-management`, `menu-management`, `table-management`, `settings`), and unified `/api/*` route handlers.
-- **Database**: Serverless Postgres on **Neon** (`cafes`, `categories`, `menu_items`, `cafe_tables`, `orders`, `rate_limits`, audit tables, and `schema_migrations`), managed via versioned SQL migrations in `apps/web/migrations/`.
-- **Media Storage**: **Vercel Blob** client uploads for menu images, videos, and cafe logos with server-side magic-byte verification (`onUploadCompleted`). Legacy `data:` base64 URLs remain supported.
+Cafe Chaska is a multi-tenant QR table ordering, UPI payment verification, and cafe operations SaaS platform built with **Next.js 16 App Router** (`apps/web`), **Neon Postgres** (`@neondatabase/serverless`), and **Vercel Blob** (`@vercel/blob`).
 
 ---
 
-## Required Environment Variables
+## Architecture Overview
 
-Configure these in **Vercel Project Settings → Environment Variables** and locally in `apps/web/.env.local`:
+- **Public Customer Flow (`apps/web/src/app/scan/[cafe_slug]/[table_id]`):**
+  - QR menu & category reads cached safely at CDN edge (`MENU_CACHE_SECONDS`, default `30s`) while invalidating/bypassing via `?fresh=1` for admins and keeping suspended/empty/table endpoints `no-store`.
+  - Server-derived menu pricing, idempotent checkout (`idempotency_key`), optional daily 4-digit counter order codes, Pay-at-Counter, and Pay-via-UPI with 12-digit UTR claim + verification workflow (with late-UTR grace period).
+  - GST-inclusive itemized bill & print/PDF view with per-cafe sequential GST invoice numbers.
+- **Protected Cafe Admin & Staff RBAC (`apps/web/src/app/[cafe_slug]/*`):**
+  - Roles (`owner`, `manager`, `staff`), forced password change on temporary passwords, OWASP/NIST passphrase policy, per-user `"Log out of all devices"` (`token_version` revocation), and persistent Postgres rate limiting.
+  - Real-time Order Management via SSE (`/api/orders/[cafeId]/stream`) using two-phase `(id, updated_at)` change detection + composite DB index (`008_orders_stream_index.sql`).
+  - Owner Dashboard KPIs (Asia/Kolkata buckets), Menu Management (Vercel Blob uploads + client-side OCR import + optional Gemini AI extraction), Table QR Management, UPI/GST Settings, Team Management, Email Verification & JSON Data Export.
+- **SaaS Onboarding & Platform Operations:**
+  - Feature-flagged self-serve signup (`SIGNUP_ENABLED`), Razorpay subscriptions & transactional webhook processing (`BILLING_ENABLED`), transactional emails (`RESEND_API_KEY`), and isolated `/superadmin` console.
+- **Database & Migrations (`apps/web/migrations/`):**
+  - Migrations are tracked in the **`_migrations`** table (`001` through `008`) and executed strictly via `npm run migrate` (zero runtime schema DDL in HTTP handlers).
 
-| Variable | Required | Description |
-| --- | --- | --- |
-| `DATABASE_URL` | **Yes** | Neon Postgres connection string (also falls back to `POSTGRES_URL`). |
-| `JWT_SECRET` | **Yes** | Strong random signing secret (minimum 16 characters) for cafe admin JWT sessions, HMAC order retry tokens, and daily order codes. |
-| `BLOB_READ_WRITE_TOKEN` | **Yes** | Vercel Blob read/write token for `/api/upload` image/video/logo uploads. |
-| `GEMINI_API_KEY` | Optional | Server-only Google Gemini API key used by `POST /api/menu/ai-extract` for AI menu parsing. Never expose via `NEXT_PUBLIC_*`. |
-| `REGISTRATION_SECRET` | Optional | Server-only secret required by `POST /api/auth/register` via `x-registration-secret` header (or `registrationSecret` body field). Leave unset to keep registration disabled. |
-| `FRONTEND_URL` | Optional | Allowlisted base origin encoded into generated table QR codes and `Origin` checks. |
-| `EXTERNAL_API_URL` | Optional | External API origin to proxy `/api/*` and `/uploads/*` to, if running an external backend. |
-| `NEXT_PUBLIC_API_URL` | Optional | Client-side API base URL override (leave unset or empty for same-origin `/api/*`). |
-| `NEXT_PUBLIC_BASE_URL` | Optional | Client-side frontend origin override. |
+---
+
+## Environment Variables (`apps/web`)
+
+Configure these in **Vercel Project Settings → Environment Variables** and locally in `apps/web/.env.local`. Never commit `.env*` files.
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | **Yes** | — | Neon Postgres connection string (falls back to `POSTGRES_URL`). |
+| `POSTGRES_URL` | Fallback | — | Alternative Postgres connection string checked if `DATABASE_URL` is unset. |
+| `JWT_SECRET` | **Yes** | — | Random secret (>=16 chars, recommend 32+) signing cafe admin JWTs, retry tokens, and fallback daily order codes. |
+| `PLATFORM_JWT_SECRET` | Optional | — | Dedicated signing secret for `/superadmin` operator sessions. |
+| `BLOB_READ_WRITE_TOKEN` | **Yes** (uploads) | — | Vercel Blob read/write token for `/api/upload` magic-byte-verified uploads. |
+| `MENU_CACHE_SECONDS` | Optional | `30` | `s-maxage` CDN cache TTL for active public cafe menu/category GETs (`0` disables edge caching). |
+| `ORDER_RATE_LIMIT_TABLE_MAX` | Optional | `30` | Maximum public orders allowed per table per 10-minute window. |
+| `ORDER_CODE_SECRET` | Optional | Derived from `JWT_SECRET` | Dedicated HMAC secret for daily 4-digit counter order codes. |
+| `SIGNUP_ENABLED` | Optional | `false` | Enables self-serve cafe signup (`/signup`, `POST /api/auth/signup`). |
+| `BILLING_ENABLED` | Optional | `false` | Enforces subscription/trial entitlements & Razorpay checkout. |
+| `TRIAL_DAYS` | Optional | `14` | Free trial length in days for new signups. |
+| `BILLING_GRACE_DAYS` | Optional | `7` | Grace window after `past_due` billing before suspension. |
+| `RESEND_API_KEY` | Optional | — | Resend API key for owner email OTPs, password resets, and notifications. |
+| `MAIL_FROM` | Optional | — | Verified sender address (e.g., `"Cafe Chaska <no-reply@yourdomain.com>"`). |
+| `RAZORPAY_KEY_ID` | Optional | — | Razorpay API key ID for SaaS subscriptions. |
+| `RAZORPAY_KEY_SECRET` | Optional | — | Razorpay API key secret. |
+| `RAZORPAY_WEBHOOK_SECRET` | Optional | — | Secret verifying incoming `POST /api/billing/webhook` signatures. |
+| `CAPTCHA_SECRET_KEY` | Optional | — | Server-side CAPTCHA verification secret (fails closed if set without valid `CAPTCHA_VERIFY_URL`). |
+| `CAPTCHA_VERIFY_URL` | Optional | — | CAPTCHA verification endpoint URL paired with `CAPTCHA_SECRET_KEY`. |
+| `GEMINI_API_KEY` | Optional | — | Server-only Google Gemini API key for `POST /api/menu/ai-extract`. Never expose via `NEXT_PUBLIC_*`. |
+| `REGISTRATION_SECRET` | Optional | — | Server-only secret for legacy `POST /api/auth/register`. Leave unset in production. |
+| `FRONTEND_URL` | Recommended | `https://cafechaska.vercel.app` | Primary canonical origin for QR generation, `Origin` checks, `robots.txt`, and `sitemap.xml`. |
+| `NEXT_PUBLIC_SITE_URL` | Optional | Falls back to `FRONTEND_URL` | Canonical public URL for Next.js metadata (`metadataBase`, `sitemap.xml`, `robots.txt`). |
+| `NEXT_PUBLIC_API_URL` | Optional | `""` (same-origin) | Optional API base URL override for client components. |
+| `NEXT_PUBLIC_BASE_URL` | Optional | `""` | Optional client-side origin override. |
+| `CAFECHASKA_TEST_SQL_BRIDGE_URL` | **Test-only** | — | Loopback HTTP bridge URL for local PGlite E2E runs (`127.0.0.1`). Throws if `NODE_ENV=production` or `VERCEL=1`. |
+| `CAFECHASKA_TEST_SQL_BRIDGE_TOKEN` | **Test-only** | — | Shared token for the loopback PGlite E2E bridge. |
 
 ---
 
 ## Database Migrations & Safe Deploy Order
 
-Schema DDL is **never** executed during HTTP requests (`ensureSchema()` is a no-op). Always run migrations in order before promoting a new release:
+All migrations live in `apps/web/migrations/` (`001` through `008`) and record applied versions in `_migrations`:
 
-1. **Dry-run migrations first** (`apps/web`):
-   ```bash
-   npm run migrate -- --dry-run
-   ```
-2. **Apply additive baseline schema & performance indexes (`001_schema_and_indexes.sql`):**
-   ```bash
-   npm run migrate
-   ```
-3. **Check for orphan rows before enforcing Foreign Keys:**
-   ```bash
-   npm run report-orphans
-   ```
-4. **Apply Foreign Key constraints (`002_foreign_keys.sql`) ONLY after confirming zero orphans:**
-   ```bash
-   npm run migrate -- --include-fks
-   ```
-5. **Rotate any legacy default passwords** (preview first with `--dry-run`):
-   ```bash
-   node scripts/reset-default-passwords.mjs --dry-run
-   node scripts/reset-default-passwords.mjs
-   ```
+```bash
+cd apps/web
+
+# 1. Dry-run pending migrations safely
+npm run migrate -- --dry-run
+
+# 2. Apply additive migrations (001, 003..008 — requires host confirmation)
+npm run migrate
+
+# 3. Check for orphan rows before enforcing foreign keys
+npm run report-orphans
+
+# 4. Apply 002_foreign_keys.sql ONLY after zero orphans are confirmed
+npm run migrate -- --include-fks
+```
 
 ---
 
-## Local Development & Verification
+## Local Development, Unit/SQL Tests & Playwright E2E
 
-1. Install dependencies:
+1. **Install dependencies:**
    ```bash
    cd apps/web
    npm ci
    ```
-2. Run verification checks (Vitest runs with isolated in-memory Postgres mocks; never point test runs at production `DATABASE_URL`):
+2. **Run lint, typecheck, and Vitest (PGlite real-SQL + unit tests using dummy `DATABASE_URL`):**
    ```bash
    npm run lint
    npm run typecheck
    npm test
    npm run build
    ```
-3. Start the development server against a **Neon development branch**:
+3. **Run Playwright End-to-End Tests (local PGlite SQL bridge, zero external DB needed):**
    ```bash
-   npm run dev
+   npx playwright install chromium   # one-time browser install
+   npm run test:e2e
    ```
-   Open `http://localhost:3000/login` to sign in.
-
-### Testing Vercel Blob `onUploadCompleted` Magic-Byte Checks
-Vercel Blob invokes `/api/upload`'s `onUploadCompleted` webhook from Vercel's servers after a direct client upload finishes. Because Vercel cannot reach `http://localhost:3000`, test end-to-end callback verification on a **Vercel Preview Deployment** or via a temporary public HTTPS tunnel (`FRONTEND_URL`) pointing at your local server.
+   `npm run test:e2e` launches `apps/web/e2e/run-e2e.mjs`, which starts an isolated in-memory PGlite SQL bridge on `127.0.0.1:4399`, seeds fixtures, boots `next dev` on `127.0.0.1:3100`, runs all 6 critical E2E user journeys, and shuts down cleanly.
+4. **Local SSE Load Test (loopback only):**
+   ```bash
+   node scripts/load-test-sse.mjs --url=http://127.0.0.1:3100 --cafe=CAFE001 --clients=10 --duration=10 --token=<JWT>
+   ```
+   (`scripts/load-test-sse.mjs` refuses any non-`localhost`/`127.0.0.1` target.)
 
 ---
 
-## Deploying to Vercel
+## Operations & Architecture Documentation
 
-1. Connect the GitHub repository in Vercel and set **Root Directory** to `apps/web`.
-2. Connect **Neon Postgres** and **Vercel Blob** (`BLOB_READ_WRITE_TOKEN`).
-3. Add `JWT_SECRET` (and optional `GEMINI_API_KEY` / `REGISTRATION_SECRET`) in Vercel Environment Variables.
-4. Run `npm run migrate` against your target Neon branch **before** routing production traffic to the new build.
-5. Deploy from `main`.
+- [`DECISIONS.md`](./DECISIONS.md) — Architectural decisions across Week 3 & Week 4.
+- [`DEPLOY.md`](./DEPLOY.md) — Pre-launch Neon backup, password rotation, and migration walkthrough (Hinglish).
+- [`docs/RELEASE-CHECKLIST.md`](./docs/RELEASE-CHECKLIST.md) — Week 4 release ordering (run migration `008` first) and rollback steps.
+- [`docs/PERFORMANCE.md`](./docs/PERFORMANCE.md) — Measured local PGlite SSE benchmarks and production scaling estimates.
+- [`docs/DATA-LIFECYCLE.md`](./docs/DATA-LIFECYCLE.md) — Retention policy, CA tax-record review guidance, JSON export, and deletion SOPs.
+- [`docs/RUNBOOK-saas.md`](./docs/RUNBOOK-saas.md) — SaaS onboarding, Razorpay webhooks, CAPTCHA, and platform admin runbook.

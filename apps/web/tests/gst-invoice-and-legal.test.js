@@ -186,22 +186,20 @@ describe('Phase 5: Sequential GST invoice counters & legal compliance (PGlite)',
         expect(nums[1]).toMatch(/^INV-\d{4}-00003$/);
     });
 
-    it('contains placeholders in legal pages without exposing internal DRAFT notice in rendered JSX', () => {
+    it('uses LEGAL_CONFIG on legal pages without exposing raw template placeholders or DRAFT notice in rendered JSX', () => {
         const privacy = fs.readFileSync(path.join(process.cwd(), 'src/app/privacy/page.js'), 'utf8');
         const terms = fs.readFileSync(path.join(process.cwd(), 'src/app/terms/page.js'), 'utf8');
         const refund = fs.readFileSync(path.join(process.cwd(), 'src/app/refund-policy/page.js'), 'utf8');
         const contact = fs.readFileSync(path.join(process.cwd(), 'src/app/contact/page.js'), 'utf8');
 
-        expect(privacy).toContain('{{COMPANY_NAME}}');
-        expect(privacy).toContain('{{GRIEVANCE_OFFICER}}');
-        expect(terms).toContain('{{SUPPORT_EMAIL}}');
-        expect(contact).toContain('{{ADDRESS}}');
-        expect(refund).toContain('not a party to transactions between customers and cafes');
-
         for (const content of [privacy, terms, refund, contact]) {
+            expect(content).toContain('LEGAL_CONFIG');
+            expect(content).not.toContain('{{');
             const firstLine = content.split('\n')[0];
             expect(firstLine).toContain('DRAFT - must be reviewed by a lawyer before launch');
             expect(content.slice(firstLine.length)).not.toContain('DRAFT');
         }
+        expect(privacy).toContain('<code>localStorage</code>');
+        expect(refund).toContain('not a party to transactions between customers and cafes');
     });
 });

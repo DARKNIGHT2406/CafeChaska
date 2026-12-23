@@ -90,25 +90,6 @@ export async function POST(request) {
                 ON CONFLICT (cafe_id, username) DO NOTHING
             `;
         }
-        const prevEmail = String(existingRows[0]?.email || '').toLowerCase();
-        const emailChanged = prevEmail !== cleanEmail;
-
-        await sql`
-            UPDATE cafe_users
-            SET
-                email = ${cleanEmail},
-                phone = ${cleanPhone},
-                email_verified_at = CASE WHEN ${emailChanged} THEN NULL ELSE email_verified_at END
-            WHERE id = ${auth.user.id} AND cafe_id = ${auth.cafe.slug}
-        `;
-        await sql`
-            UPDATE cafes
-            SET
-                owner_email = ${cleanEmail},
-                owner_phone = ${cleanPhone},
-                owner_email_verified_at = CASE WHEN ${emailChanged} THEN NULL ELSE owner_email_verified_at END
-            WHERE slug = ${auth.cafe.slug}
-        `;
 
         const code = String(crypto.randomInt(100000, 1000000));
         const codeHash = hashSecretToken(`${auth.user.id}:${cleanEmail}:${code}`);
@@ -183,6 +164,19 @@ export async function POST(request) {
                 },
                 { status: 502 }
             );
+        }
+
+        if (cleanPhone) {
+            await sql`
+                UPDATE cafe_users
+                SET phone = ${cleanPhone}
+                WHERE id = ${auth.user.id} AND cafe_id = ${auth.cafe.slug}
+            `;
+            await sql`
+                UPDATE cafes
+                SET owner_phone = ${cleanPhone}
+                WHERE slug = ${auth.cafe.slug}
+            `;
         }
 
         return NextResponse.json({

@@ -202,10 +202,10 @@ export async function POST(request) {
         await sql.transaction((tx) => [
             tx`
                 INSERT INTO cafes (
-                    id, slug, name, password, theme, token_version, owner_email, owner_phone, owner_email_verified_at
+                    id, slug, name, password, theme, token_version, owner_email, owner_phone, owner_email_verified_at, order_code_enabled
                 )
                 VALUES (
-                    ${cafeId}, ${cafeSlug}, ${cleanCafeName}, ${passwordHash}, 'japandi', 1, ${cleanEmail}, ${cleanPhone}, NULL
+                    ${cafeId}, ${cafeSlug}, ${cleanCafeName}, ${passwordHash}, 'japandi', 1, ${cleanEmail}, ${cleanPhone}, NULL, true
                 )
             `,
             tx`
@@ -265,7 +265,7 @@ export async function POST(request) {
             `,
         ]);
 
-        await sendAndLogEmail(sql, {
+        const mailRes = await sendAndLogEmail(sql, {
             to: cleanEmail,
             cafeSlug,
             template: 'welcome_and_verify',
@@ -280,7 +280,7 @@ export async function POST(request) {
         );
         const response = NextResponse.json(
             {
-                cafe: { id: cafeId, slug: cafeSlug, name: cleanCafeName, theme: 'japandi' },
+                cafe: { id: cafeId, slug: cafeSlug, name: cleanCafeName, theme: 'japandi', orderCodeEnabled: true },
                 user: {
                     id: ownerUserId,
                     name: cleanOwnerName,
@@ -291,6 +291,7 @@ export async function POST(request) {
                     role: 'owner',
                 },
                 verificationRequired: true,
+                emailDelivered: Boolean(mailRes?.ok),
             },
             { status: 201 }
         );

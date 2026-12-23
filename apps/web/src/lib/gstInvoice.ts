@@ -59,6 +59,8 @@ export async function assignGstInvoiceNumberIfEnabled(
             COALESCE(o.gst_invoice_number, '') AS gst_invoice_number,
             o.gst_invoice_issued_at,
             o.gst_breakdown,
+            o.status AS order_status,
+            o.payment_status,
             COALESCE(c.gst_enabled, false) AS cafe_gst_enabled
         FROM orders o
         JOIN cafes c ON c.slug = o.cafe_id
@@ -79,6 +81,9 @@ export async function assignGstInvoiceNumberIfEnabled(
     const existingNum = String(row.gst_invoice_number || '').trim();
     const orderGstOn = Boolean(row.gst_breakdown && typeof row.gst_breakdown === 'object' && row.gst_breakdown.enabled);
     const gstEnabled = Boolean(row.cafe_gst_enabled) || orderGstOn;
+    const isVoidOrder =
+        String(row.order_status || '').toLowerCase() === 'cancelled' ||
+        ['rejected', 'expired'].includes(String(row.payment_status || '').toLowerCase());
 
     if (existingNum) {
         return {
@@ -89,11 +94,11 @@ export async function assignGstInvoiceNumberIfEnabled(
         };
     }
 
-    if (!gstEnabled) {
+    if (!gstEnabled || isVoidOrder) {
         return {
             gstInvoiceNumber: '',
             gstInvoiceIssuedAt: null,
-            gstEnabled: false,
+            gstEnabled,
             alreadyIssued: false,
         };
     }

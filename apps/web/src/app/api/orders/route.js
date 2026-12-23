@@ -25,6 +25,19 @@ export const runtime = 'nodejs';
 const MAX_ORDER_ITEMS = 50;
 const MAX_ITEM_QUANTITY = 99;
 const UPI_ORDER_EXPIRY_MINUTES = 20;
+const DEFAULT_ORDER_RATE_LIMIT_TABLE_MAX = 30;
+
+export function getOrderTableRateLimitMax() {
+    const raw = process.env.ORDER_RATE_LIMIT_TABLE_MAX;
+    if (raw === undefined || raw === null || String(raw).trim() === '') {
+        return DEFAULT_ORDER_RATE_LIMIT_TABLE_MAX;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+        return DEFAULT_ORDER_RATE_LIMIT_TABLE_MAX;
+    }
+    return Math.min(Math.floor(parsed), 500);
+}
 
 function roundCurrency(value) {
     return Math.round((Number(value) || 0) * 100) / 100;
@@ -90,7 +103,7 @@ export async function POST(request) {
             (await enforcePersistentRateLimit(sql, request, {
                 keyPrefix: 'order-create-table',
                 identifier: `${cafeId}:${tableId}`,
-                maxRequests: 30,
+                maxRequests: getOrderTableRateLimitMax(),
                 windowMs: 5 * 60_000,
             })) ||
             (await enforcePersistentRateLimit(sql, request, {

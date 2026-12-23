@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useCallback } from 'react';
-import { ClipboardList, Menu, X } from 'lucide-react';
+import { ClipboardList, LogOut, Menu, ShieldAlert, X } from 'lucide-react';
 import CafeBrandLogo from '@/components/CafeBrandLogo';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
@@ -17,6 +17,15 @@ export default function Sidebar({ cafeSlug }) {
     const displayName = cafe?.name || cafeSlug;
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [pendingCount, setPendingCount] = useState(0);
+
+    useEffect(() => {
+        if (!isMobileMenuOpen) return;
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') setIsMobileMenuOpen(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isMobileMenuOpen]);
 
     const isOnboardingLocked = Boolean(user?.emailVerificationRequired || user?.mustChangePassword);
     const isAuthorizedAdmin = isAuthenticated && cafe?.slug === cafeSlug && !isOnboardingLocked;
@@ -116,6 +125,8 @@ export default function Sidebar({ cafeSlug }) {
 
     const toggleMenu = () => setIsMobileMenuOpen(!isMobileMenuOpen);
 
+    const [revokingAll, setRevokingAll] = useState(false);
+
     const handleLogout = async () => {
         try {
             await fetch(`${API_URL}/api/auth/logout`, {
@@ -127,6 +138,27 @@ export default function Sidebar({ cafeSlug }) {
         }
         setIsMobileMenuOpen(false);
         router.push('/login');
+    };
+
+    const handleLogoutAllDevices = async () => {
+        if (revokingAll) return;
+        setRevokingAll(true);
+        try {
+            const res = await fetch(`${API_URL}/api/auth/logout-all`, {
+                method: 'POST',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
+                body: JSON.stringify({}),
+            });
+            if (res.ok) {
+                setIsMobileMenuOpen(false);
+                router.push('/login');
+            }
+        } catch {
+            // Keep UI interactive if transient failure occurs
+        } finally {
+            setRevokingAll(false);
+        }
     };
 
     return (
@@ -258,10 +290,21 @@ export default function Sidebar({ cafeSlug }) {
                         </div>
                     )}
                     <button
-                        onClick={handleLogout}
-                        className="flex items-center gap-3 px-4 py-3 w-full text-left text-red-500 hover:bg-red-50 rounded-xl transition-colors"
+                        type="button"
+                        onClick={handleLogoutAllDevices}
+                        disabled={revokingAll}
+                        aria-label="Log out of all devices"
+                        className="flex items-center gap-2.5 px-4 py-2.5 mb-1 w-full text-left text-xs font-semibold text-amber-800 hover:bg-amber-50 rounded-xl transition-colors disabled:opacity-50"
                     >
-                        <span>🚪</span>
+                        <ShieldAlert size={15} className="shrink-0" />
+                        <span>{revokingAll ? 'Signing out all devices...' : 'Log out of all devices'}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="flex items-center gap-2.5 px-4 py-2.5 w-full text-left text-red-500 hover:bg-red-50 rounded-xl transition-colors"
+                    >
+                        <LogOut size={16} className="shrink-0" />
                         <span className="font-medium">Logout</span>
                     </button>
                     <p className="text-[10px] text-dark/35 text-center mt-2">Powered by Cafe Chaska</p>

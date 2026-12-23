@@ -38,8 +38,9 @@ export default function MenuManager({ cafeSlug }) {
 
     const reloadMenuData = useCallback(async (preferredCategoryId = null) => {
         try {
-            const catRes = await fetch(`${API_URL}/api/categories/${cafeSlug}`, {
-                headers: getAuthHeaders(),
+            const catRes = await fetch(`${API_URL}/api/categories/${cafeSlug}?fresh=1`, {
+                cache: 'no-store',
+                headers: { ...getAuthHeaders(), 'x-cafe-fresh': '1' },
                 credentials: 'include',
             });
             const catData = await catRes.json().catch(() => []);
@@ -57,8 +58,9 @@ export default function MenuManager({ cafeSlug }) {
             setSelectedCategory(nextCat);
 
             if (nextCat) {
-                const itemRes = await fetch(`${API_URL}/api/menu-items/${cafeSlug}?categoryId=${nextCat}`, {
-                    headers: getAuthHeaders(),
+                const itemRes = await fetch(`${API_URL}/api/menu-items/${cafeSlug}?categoryId=${nextCat}&fresh=1`, {
+                    cache: 'no-store',
+                    headers: { ...getAuthHeaders(), 'x-cafe-fresh': '1' },
                     credentials: 'include',
                 });
                 const itemData = await itemRes.json().catch(() => []);
@@ -92,8 +94,9 @@ export default function MenuManager({ cafeSlug }) {
         let active = true;
         const loadCategories = async () => {
             try {
-                const res = await fetch(`${API_URL}/api/categories/${cafeSlug}`, {
-                    headers: getAuthHeaders(),
+                const res = await fetch(`${API_URL}/api/categories/${cafeSlug}?fresh=1`, {
+                    cache: 'no-store',
+                    headers: { ...getAuthHeaders(), 'x-cafe-fresh': '1' },
                     credentials: 'include',
                 });
                 const data = await res.json().catch(() => []);
@@ -129,8 +132,9 @@ export default function MenuManager({ cafeSlug }) {
         const loadItems = async () => {
             setLoading(true);
             try {
-                const res = await fetch(`${API_URL}/api/menu-items/${cafeSlug}?categoryId=${selectedCategory}`, {
-                    headers: getAuthHeaders(),
+                const res = await fetch(`${API_URL}/api/menu-items/${cafeSlug}?categoryId=${selectedCategory}&fresh=1`, {
+                    cache: 'no-store',
+                    headers: { ...getAuthHeaders(), 'x-cafe-fresh': '1' },
                     credentials: 'include',
                 });
                 const data = await res.json().catch(() => []);
@@ -187,6 +191,7 @@ export default function MenuManager({ cafeSlug }) {
         } catch (err) {
             console.error('Save failed', err);
             setErrorMessage(err.message || 'Failed to save item');
+            throw err;
         }
     };
 

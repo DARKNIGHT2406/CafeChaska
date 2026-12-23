@@ -151,6 +151,9 @@ export default function ScanMenuOcrModal({
 
             let currentSourceIndex = 0;
             worker = await createWorker('eng', 1, {
+                workerBlobURL: false,
+                workerPath: '/workers/tesseract-worker.min.js',
+                corePath: '/workers/tesseract-core-lstm.wasm.js',
                 logger: (m) => {
                     if (m?.status === 'recognizing text' && typeof m.progress === 'number') {
                         const basePct = isPdf ? 25 : 10;

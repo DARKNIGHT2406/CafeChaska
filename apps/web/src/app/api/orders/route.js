@@ -18,6 +18,7 @@ import {
 } from '@/lib/rateLimit';
 import { buildUpiPaymentPayload, makeOrderPaymentReference } from '@/lib/upi';
 import { isCafeAcceptingCustomerOrders } from '@/lib/billing';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -359,7 +360,7 @@ export async function POST(request) {
         };
         return NextResponse.json(responsePayload, { status: 201 });
     } catch (err) {
-        console.error('Order Error:', err);
+        captureServerError({ err, route: '/api/orders', message: 'Order Error' });
         return NextResponse.json({ message: 'Failed to place order' }, { status: 500 });
     }
 }

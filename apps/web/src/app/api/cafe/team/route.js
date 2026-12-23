@@ -9,6 +9,7 @@ import { validateNewPassword } from '@/lib/passwordPolicy';
 import { PERMISSIONS } from '@/lib/permissions';
 import { getClientIp } from '@/lib/rateLimit';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -99,7 +100,7 @@ export async function GET(request) {
                 { status: 503 }
             );
         }
-        console.error('List team users error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/cafe/team', message: 'List team users error' });
         return NextResponse.json({ message: 'Failed to load team members' }, { status: 500 });
     }
 }
@@ -198,7 +199,7 @@ export async function POST(request) {
         if (err?.code === '23505') {
             return NextResponse.json({ message: 'Username already exists for this cafe' }, { status: 409 });
         }
-        console.error('Create team user error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/cafe/team', message: 'Create team user error' });
         return NextResponse.json({ message: 'Failed to create team member' }, { status: 500 });
     }
 }

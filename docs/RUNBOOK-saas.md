@@ -26,6 +26,14 @@ Operational guide for configuring environment variables, migrations, super-admin
 | `CAPTCHA_VERIFY_URL` | Required when `CAPTCHA_SECRET_KEY` is set | Fails closed (`503`) if `CAPTCHA_SECRET_KEY` is set without a valid HTTPS URL | Provider verification endpoint URL (e.g., Cloudflare Turnstile `siteverify`, hCaptcha, or reCAPTCHA) |
 | `GEMINI_API_KEY` | Optional | AI extraction returns `503` | Google Gemini API key for menu digitization |
 | `FRONTEND_URL` | Optional | Falls back to allowed request host | Canonical custom domain origin for generated table QR URLs |
+| `APP_ENV_LABEL` | Required for DB CLI scripts | Unset (scripts abort cleanly) | Explicit environment safety label (`production`, `staging`, `development`) |
+| `RUN_MIGRATIONS_ON_DEPLOY` | Optional | `'false'` (build skips auto-migrate) | Set `'true'` (with `VERCEL_ENV=production` & `APP_ENV_LABEL=production`) to migrate during build |
+| `SENTRY_DSN` | Optional | Server/Edge Sentry disabled | Sentry DSN for unexpected 5xx server/edge errors |
+| `NEXT_PUBLIC_SENTRY_DSN` | Optional | Browser Sentry disabled | Sentry public DSN for React error boundaries & client errors |
+| `SENTRY_AUTH_TOKEN` | Optional | Source maps skipped during build | Enables Sentry source-map upload in Next.js build |
+| `SENTRY_TRACES_SAMPLE_RATE` | Optional | `'0.05'` (`5%`) | Sampling rate (`0`–`1`) when Sentry tracing is enabled |
+| `HEALTH_CHECK_TOKEN` | Optional | `/api/health/deep` returns `404` | Secret sent as `x-health-token` for deep DB + migration checks |
+| `CRON_SECRET` | Optional | `/api/cron/cleanup` fails closed (`401`) | Vercel Cron Bearer secret protecting daily table cleanup |
 
 ---
 

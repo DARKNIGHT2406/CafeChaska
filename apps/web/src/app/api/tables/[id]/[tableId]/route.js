@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -51,7 +52,7 @@ export async function GET(_request, context) {
             { headers: { 'Cache-Control': 'no-store' } }
         );
     } catch (err) {
-        console.error('Public table lookup error:', err);
+        captureServerError({ err, route: '/api/tables/[id]/[tableId]', message: 'Public table lookup error' });
         return NextResponse.json(
             { message: 'Failed to verify table' },
             { status: 500, headers: { 'Cache-Control': 'no-store' } }

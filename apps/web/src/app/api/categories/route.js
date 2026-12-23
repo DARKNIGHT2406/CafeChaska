@@ -4,6 +4,7 @@ import { ensureSchema, getSql, mapCategory } from '@/lib/db';
 import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -34,7 +35,7 @@ export async function POST(request) {
         `;
         return NextResponse.json(mapCategory(rows[0]), { status: 201 });
     } catch (err) {
-        console.error('Create category error:', err);
+        captureServerError({ err, route: '/api/categories', message: 'Create category error' });
         return NextResponse.json({ message: 'Failed to create category' }, { status: 500 });
     }
 }

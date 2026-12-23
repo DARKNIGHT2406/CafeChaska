@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { neon } from '@neondatabase/serverless';
+import { assertAppEnvLabel } from './dbSafetyPrompt.mjs';
 
 function loadEnvLocal() {
     const envPath = path.join(process.cwd(), '.env.local');
@@ -99,6 +100,7 @@ export async function collectOrphanReport(sql) {
 
 async function main() {
     loadEnvLocal();
+    assertAppEnvLabel({ operationType: 'report-orphans' });
     const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
     if (!dbUrl) {
         console.error('DATABASE_URL or POSTGRES_URL is missing');

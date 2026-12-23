@@ -7,8 +7,10 @@ import { enforcePersistentRateLimit } from '@/lib/rateLimit';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import { verifyUploadedBlobMagicBytes } from '@/lib/uploadMagicBytes';
+import { captureServerError, logError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
+export const maxDuration = 30;
 
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const ALLOWED_LOGO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -60,7 +62,7 @@ export async function POST(request) {
         }
 
         if (!process.env.BLOB_READ_WRITE_TOKEN) {
-            console.error('CRITICAL: BLOB_READ_WRITE_TOKEN is not configured');
+            logError({ route: '/api/upload', code: 'BLOB_KEY_MISSING', message: 'BLOB_READ_WRITE_TOKEN is not configured' });
             return NextResponse.json({ message: 'Media upload storage is not configured' }, { status: 503 });
         }
 
@@ -137,7 +139,7 @@ export async function POST(request) {
         if (err instanceof UploadValidationError) {
             return NextResponse.json({ message: err.message }, { status: 400 });
         }
-        console.error('Client upload error:', err);
+        captureServerError({ err, route: '/api/upload', statusCode: 400, message: 'Client upload error' });
         return NextResponse.json({ message: 'Upload failed' }, { status: 400 });
     }
 }

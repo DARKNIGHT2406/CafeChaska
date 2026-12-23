@@ -9,6 +9,7 @@ import {
 } from '@/lib/menuCache';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -35,7 +36,7 @@ export async function GET(request, context) {
             headers: buildMenuCacheHeaders({ isFreshOrAuth, canCache, cacheSeconds }),
         });
     } catch (err) {
-        console.error('List categories error:', err);
+        captureServerError({ err, route: '/api/categories/[id]', message: 'List categories error' });
         return NextResponse.json(
             { message: 'Failed to load categories' },
             { status: 500, headers: { 'Cache-Control': 'no-store' } }
@@ -74,7 +75,7 @@ export async function PUT(request, context) {
         }
         return NextResponse.json(mapCategory(rows[0]));
     } catch (err) {
-        console.error('Update category error:', err);
+        captureServerError({ err, route: '/api/categories/[id]', message: 'Update category error' });
         return NextResponse.json({ message: 'Failed to update category' }, { status: 500 });
     }
 }
@@ -122,7 +123,7 @@ export async function DELETE(request, context) {
         `;
         return NextResponse.json({ message: 'Category deleted' });
     } catch (err) {
-        console.error('Delete category error:', err);
+        captureServerError({ err, route: '/api/categories/[id]', message: 'Delete category error' });
         return NextResponse.json({ message: 'Failed to delete category' }, { status: 500 });
     }
 }

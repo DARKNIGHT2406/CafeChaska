@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/deploy-migrate.mjs && next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
     "@neondatabase/serverless": "^1.2.2",
+    "@sentry/nextjs": "11.28.0",
     "@vercel/blob": "^2.9.0",
     "bcryptjs": "^3.0.3",
     "jsonwebtoken": "^9.0.3",

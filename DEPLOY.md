@@ -29,8 +29,8 @@ Agar kisi cafe ka password abhi bhi uske `cafe_id` (slug) ke barabar hai, toh de
 
 ```bash
 cd apps/web
-node scripts/reset-default-passwords.mjs --dry-run
-node scripts/reset-default-passwords.mjs
+APP_ENV_LABEL=production node scripts/reset-default-passwords.mjs --dry-run
+APP_ENV_LABEL=production node scripts/reset-default-passwords.mjs
 ```
 - Script chalte hi terminal par **Target database host** aur **database name** print hoga aur confirmation mangega (`YES` ya exact host type karein, ya CI/non-interactive run ke liye `--confirm-host=<host>` pass karein).
 - Har cafe ka naya password SQL UPDATE se **pehle** console par print hota hai — in passwords ko securely store karein aur cafe owners ko share karein.
@@ -51,8 +51,8 @@ Pehle Neon Staging branch par test karein, fir Production par:
 
 ```bash
 cd apps/web
-npm run migrate -- --dry-run
-npm run migrate
+APP_ENV_LABEL=production npm run migrate -- --dry-run
+APP_ENV_LABEL=production npm run migrate
 ```
 - Target DB host confirm karne ke baad hi migration chalegi.
 - Confirm output mein confirm karein ki `003` -> `004` -> `005` -> `005b` -> `006` -> `007` cleanly apply ho gayi hain.
@@ -80,6 +80,14 @@ node scripts/create-platform-admin.mjs --email ops@yourdomain.com --name "Platfo
      - `RESEND_API_KEY`, `MAIL_FROM` (owner verification & password reset emails ke liye)
      - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (jab billing enable karein)
      - `TRIAL_DAYS=14`, `BILLING_GRACE_DAYS=7`, optional `CAPTCHA_SECRET_KEY` + `CAPTCHA_VERIFY_URL`
+   - **Week 3 Production Readiness Variables (Optional / Safe Defaults):**
+     - `APP_ENV_LABEL=production` (default: unset; CLI scripts require explicit label matching `VERCEL_ENV`)
+     - `RUN_MIGRATIONS_ON_DEPLOY=false` (default: `'false'`; sirf deliberate deploy auto-migration ke liye `'true'` karein)
+     - `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN` (default: unset; Sentry monitoring disabled)
+     - `SENTRY_AUTH_TOKEN` (default: unset; source-map upload disabled)
+     - `SENTRY_TRACES_SAMPLE_RATE=0.05` (default: `0.05`)
+     - `HEALTH_CHECK_TOKEN` (default: unset; `/api/health/deep` returns `404`)
+     - `CRON_SECRET` (default: unset; `/api/cron/cleanup` returns `401`)
 3. Vercel Production deployment **Ready** hone ka wait karein.
 
 ---

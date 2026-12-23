@@ -5,9 +5,11 @@ import {
     pollSseOrderEvents,
     SSE_POLL_INTERVAL_MS,
 } from '@/lib/sseCursor';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function parseCursor(rawCursor) {
     if (!rawCursor || typeof rawCursor !== 'string') return null;
@@ -96,7 +98,7 @@ export async function GET(request, context) {
                         send(': ping\n\n');
                     }
                 } catch (err) {
-                    console.error('SSE poll error:', err);
+                    captureServerError({ err, route: '/api/orders/[cafeId]/stream', message: 'SSE poll error' });
                     send(': ping\n\n');
                 }
             }

@@ -6,6 +6,7 @@ import { recordCafeAudit } from '@/lib/auditLog';
 import { constantTimeHexEqual, hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { validateNewPassword } from '@/lib/passwordPolicy';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -140,7 +141,7 @@ export async function POST(request) {
 
         return NextResponse.json({ message: 'Password reset successful. Please sign in with your new password.' });
     } catch (err) {
-        console.error('Reset password error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/auth/reset-password', message: 'Reset password error' });
         return NextResponse.json({ message: 'Failed to reset password' }, { status: 500 });
     }
 }

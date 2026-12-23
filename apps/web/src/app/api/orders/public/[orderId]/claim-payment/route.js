@@ -3,6 +3,7 @@ import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
 import { recordPaymentAudit, verifyOrderToken } from '@/lib/paymentAudit';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
 import { isValidUtr, LATE_UTR_GRACE_MINUTES, normalizeUtr } from '@/lib/upi';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -169,7 +170,7 @@ export async function POST(request, context) {
                 { status: 409 }
             );
         }
-        console.error('Claim payment error:', err);
+        captureServerError({ err, route: '/api/orders/public/[orderId]/claim-payment', message: 'Claim payment error' });
         return NextResponse.json({ message: 'Failed to submit payment UTR' }, { status: 500 });
     }
 }

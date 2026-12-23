@@ -5,6 +5,7 @@ import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
 import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { buildUpiPaymentPayload } from '@/lib/upi';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -58,7 +59,7 @@ export async function GET(request) {
             },
         });
     } catch (err) {
-        console.error('Get cafe settings error:', err);
+        captureServerError({ err, route: '/api/cafe/settings', message: 'Get cafe settings error' });
         return NextResponse.json({ message: 'Failed to load cafe settings' }, { status: 500 });
     }
 }
@@ -105,7 +106,7 @@ export async function PATCH(request) {
         const dailyOrderCode = result.cafe.orderCodeEnabled ? deriveDailyOrderCode(result.cafe.slug) : null;
         return NextResponse.json({ cafe: result.cafe, dailyOrderCode });
     } catch (err) {
-        console.error('Update cafe settings error:', err);
+        captureServerError({ err, route: '/api/cafe/settings', message: 'Update cafe settings error' });
         return NextResponse.json({ message: 'Failed to update cafe settings' }, { status: 500 });
     }
 }

@@ -9,11 +9,11 @@ function resolveSiteOrigin() {
 
 export default function sitemap() {
     const origin = resolveSiteOrigin();
-    const publicPaths = ['/login', '/signup', '/contact', '/privacy', '/terms', '/refund-policy'];
+    const publicPaths = ['/', '/login', '/signup', '/contact', '/privacy', '/terms', '/refund-policy'];
 
     return publicPaths.map((routePath) => ({
         url: `${origin}${routePath}`,
         changeFrequency: 'monthly',
-        priority: routePath === '/login' || routePath === '/signup' ? 0.8 : 0.4,
+        priority: routePath === '/' ? 1.0 : routePath === '/login' || routePath === '/signup' ? 0.8 : 0.4,
     }));
 }

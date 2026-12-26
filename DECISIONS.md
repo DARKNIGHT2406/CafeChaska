@@ -202,3 +202,33 @@ This document records security, schema, and product decisions made while impleme
 - **Additive Schema (`011_daily_inventory.sql`):** Added `daily_inventory` scoped strictly per `cafe_id` and `entry_date` (`NUMERIC(12, 3)` quantities with `CHECK >= 0`, `used_stock`, `closing_over_available` anomaly boolean, and unique index `(cafe_id, entry_date, item_key)`).
 - **Server RBAC (`PERMISSIONS.INVENTORY_MANAGE`):** Restricted strictly to **`owner`** and **`manager`** roles across `GET/POST /api/inventory/[cafeId]`, `GET /api/inventory/[cafeId]/export`, `Sidebar.js`, and `[cafe_slug]/layout.js` (`staff` receives HTTP `403` and route redirect).
 - **Carry-Forward & Anomaly Rules (`src/lib/inventory.ts`):** Next day's `openingStock` automatically defaults to the latest prior `closingStock` per item, `purchasedStock` defaults to `0`, negative numbers are rejected (`400`), `used = opening + purchased - closing`, `closing > opening + purchased` flags cleanly for review, and CSV exports sanitize formula prefixes (`=`, `+`, `-`, `@`). Customer orders never auto-deduct inventory in this version.
+
+
+---
+
+## 26. Recipe-Based Auto-Inventory Deduction — Phase 1 Schema & Unit Helpers
+- **Optional Feature Flag (`cafes.recipe_inventory_enabled`, default `false`):** Small cafes using only manual daily stock registers (`011`) are unaffected unless their owner explicitly enables recipe auto-deduction.
+- **Additive Schema (`012_recipe_inventory.sql`):**
+  - `ingredients`: per-cafe raw material master with strict base units (`'g' | 'ml' | 'pcs'`), `current_stock`, and `low_stock_threshold`. Allowing negative `current_stock` balances (while blocking negative inputs in purchases/wastage/counts) prevents live customer orders from failing if physical audits drift.
+  - `menu_item_recipes`: unique `(cafe_id, menu_item_id, ingredient_id)` mapping with `quantity_per_unit > 0` in the ingredient's `base_unit`.
+  - `stock_ledger`: append-only ledger (`purchase`, `order_deduct`, `order_cancel_reversal`, `wastage`, `physical_adjustment`) with a partial unique index on `(cafe_id, reason, ref_id)` for order deductions/reversals (`ref_id = <orderId>:<ingredientId>`) so duplicate order events can never double-deduct.
+- **Unit Normalization (`src/lib/recipeInventory.ts`):** Converts `kg -> g` (×1000), `l`/`litre -> ml` (×1000), and `dozen -> pcs` (×12), rejecting incompatible dimensions or non-positive quantities.
+
+
+---
+
+## 27. Recipe-Based Auto-Inventory Deduction — Phase 2 Admin UI, SOP Mapping & Stock Ledger
+- **Strict Owner/Manager RBAC:** All routes (`/api/inventory/[cafeId]/ingredients`, `/ingredients/[ingredientId]`, `/recipes`) enforce `verifySameOrigin` + `requireAuth(..., PERMISSIONS.INVENTORY_MANAGE)` (`staff` gets HTTP `403`, cross-cafe IDs blocked).
+- **Ledger-Backed Stock Changes:** Every ingredient opening balance (`> 0`), purchase bill (`kg/g`, `l/ml`, `dozen/pcs` normalized via `convertToBaseUnit`), wastage entry, and physical stock count writes an append-only row to `stock_ledger` with signed `change_qty` and `balance_after` in the same database transaction.
+- **Physical Count Variance:** Reconciling actual count computes `variance = actual - theoretical` (`shortage` | `excess` | `matched`) and records a `physical_adjustment` ledger row cleanly.
+- **SOP Deletion Integrity:** Ingredients referenced by `menu_item_recipes` cannot be deleted (`409`) until removed from all SOP mappings.
+
+
+---
+
+## 28. Recipe-Based Auto-Inventory Deduction — Phase 3 Order Hooks & Idempotency
+- **Single Deduction Trigger (`completed` OR `paid`, guarded by DB index):** Wired `syncRecipeInventoryOnOrderUpdate` (`src/lib/recipeOrderDeduction.ts`) into all order state transitions (`approve_payment`, `reject_payment`, and general `PATCH` status/payment updates in `src/app/api/orders/[cafeId]/[orderId]/status/route.js`). Deduction activates strictly when `cafes.recipe_inventory_enabled = true`.
+- **Two-Layer Idempotency:** Every deduction writes `stock_ledger` with `reason = 'order_deduct'` and `ref_id = <orderId>:<ingredientId>`, protected by the partial unique index `idx_stock_ledger_order_idempotency` (`ON CONFLICT DO NOTHING`), and updates `ingredients.current_stock` only if the corresponding `stock_ledger` row was newly inserted in the same transaction. Transitioning an order from `paid` -> `preparing` -> `ready` -> `completed` never double-deducts.
+- **Cancel Reversal:** Cancelling an order that already triggered `order_deduct` automatically restores the deducted quantities via `order_cancel_reversal` rows keyed on the same `<orderId>:<ingredientId>` uniqueness index, so repeated cancel calls remain idempotent.
+- **Graceful Degradation:** Missing migration (`42703` / `42P01`) skips recipe deduction safely so order processing never fails during staggered rollouts.
+

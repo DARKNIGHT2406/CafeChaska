@@ -46,6 +46,7 @@ export async function GET(request) {
                 orderCodeEnabled: cafe.orderCodeEnabled,
                 dailyOrderCode,
                 gstEnabled: cafe.gstEnabled,
+                recipeInventoryEnabled: Boolean(cafe.recipeInventoryEnabled),
             },
             user: {
                 id: auth.user.id,

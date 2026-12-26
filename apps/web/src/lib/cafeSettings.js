@@ -20,6 +20,7 @@ export function mapCafeProfile(row) {
         gstEnabled: Boolean(row.gst_enabled),
         gstin: row.gstin || '',
         gstRate: row.gst_rate !== undefined && row.gst_rate !== null ? Number(row.gst_rate) : 5,
+        recipeInventoryEnabled: Boolean(row.recipe_inventory_enabled),
         createdAt: row.created_at,
     };
 }
@@ -36,6 +37,7 @@ export async function getCafeBySlug(slug) {
                    COALESCE(gst_enabled, false) AS gst_enabled,
                    COALESCE(gstin, '') AS gstin,
                    COALESCE(gst_rate, 5) AS gst_rate,
+                   COALESCE(recipe_inventory_enabled, false) AS recipe_inventory_enabled,
                    created_at
             FROM cafes
             WHERE slug = ${slug}
@@ -43,22 +45,53 @@ export async function getCafeBySlug(slug) {
         `;
     } catch (err) {
         if (err?.code !== '42703') throw err;
-        rows = await sql`
-            SELECT id, slug, name, logo_url, theme, upi_id, upi_payee_name,
-                   COALESCE(order_code_enabled, false) AS order_code_enabled,
-                   COALESCE(gst_enabled, false) AS gst_enabled,
-                   COALESCE(gstin, '') AS gstin,
-                   COALESCE(gst_rate, 5) AS gst_rate,
-                   created_at
-            FROM cafes
-            WHERE slug = ${slug}
-            LIMIT 1
-        `;
+        try {
+            rows = await sql`
+                SELECT id, slug, name, logo_url, theme, upi_id, upi_payee_name,
+                       COALESCE(order_code_enabled, false) AS order_code_enabled,
+                       COALESCE(gst_enabled, false) AS gst_enabled,
+                       COALESCE(gstin, '') AS gstin,
+                       COALESCE(gst_rate, 5) AS gst_rate,
+                       COALESCE(recipe_inventory_enabled, false) AS recipe_inventory_enabled,
+                       created_at
+                FROM cafes
+                WHERE slug = ${slug}
+                LIMIT 1
+            `;
+        } catch (err2) {
+            if (err2?.code !== '42703') throw err2;
+            try {
+                rows = await sql`
+                    SELECT id, slug, name, COALESCE(address, '') AS address, logo_url, theme, upi_id, upi_payee_name,
+                           COALESCE(order_code_enabled, false) AS order_code_enabled,
+                           COALESCE(gst_enabled, false) AS gst_enabled,
+                           COALESCE(gstin, '') AS gstin,
+                           COALESCE(gst_rate, 5) AS gst_rate,
+                           created_at
+                    FROM cafes
+                    WHERE slug = ${slug}
+                    LIMIT 1
+                `;
+            } catch (err3) {
+                if (err3?.code !== '42703') throw err3;
+                rows = await sql`
+                    SELECT id, slug, name, logo_url, theme, upi_id, upi_payee_name,
+                           COALESCE(order_code_enabled, false) AS order_code_enabled,
+                           COALESCE(gst_enabled, false) AS gst_enabled,
+                           COALESCE(gstin, '') AS gstin,
+                           COALESCE(gst_rate, 5) AS gst_rate,
+                           created_at
+                    FROM cafes
+                    WHERE slug = ${slug}
+                    LIMIT 1
+                `;
+            }
+        }
     }
     return mapCafeProfile(rows[0]);
 }
 
-export async function updateCafeProfile(slug, { name, address, logoUrl, orderCodeEnabled, gstEnabled, gstin, gstRate }) {
+export async function updateCafeProfile(slug, { name, address, logoUrl, orderCodeEnabled, gstEnabled, gstin, gstRate, recipeInventoryEnabled }) {
     let nextName = null;
     if (name !== undefined) {
         const nameCheck = validateCafeName(name);
@@ -94,6 +127,12 @@ export async function updateCafeProfile(slug, { name, address, logoUrl, orderCod
     }
     const nextOrderCodeEnabled = Boolean(orderCodeEnabled);
 
+    const hasRecipeInventoryUpdate = recipeInventoryEnabled !== undefined;
+    if (hasRecipeInventoryUpdate && typeof recipeInventoryEnabled !== 'boolean') {
+        return { error: 'recipeInventoryEnabled must be a boolean', status: 400 };
+    }
+    const nextRecipeInventoryEnabled = Boolean(recipeInventoryEnabled);
+
     const hasGstUpdate = gstEnabled !== undefined || gstin !== undefined || gstRate !== undefined;
     let nextGstEnabled = false;
     let nextGstin = '';
@@ -117,14 +156,53 @@ export async function updateCafeProfile(slug, { name, address, logoUrl, orderCod
         nextGstRate = gstCheck.gstRate;
     }
 
-    if (nextName === null && !hasAddressUpdate && !hasLogoUpdate && !hasOrderCodeUpdate && !hasGstUpdate) {
+    if (nextName === null && !hasAddressUpdate && !hasLogoUpdate && !hasOrderCodeUpdate && !hasGstUpdate && !hasRecipeInventoryUpdate) {
         return { error: 'Nothing to update', status: 400 };
     }
 
     await ensureSchema();
     const sql = getSql();
     let rows;
-    if (hasAddressUpdate) {
+    if (hasRecipeInventoryUpdate) {
+        try {
+            rows = await sql`
+                UPDATE cafes
+                SET
+                    name = COALESCE(${nextName}, name),
+                    logo_url = CASE WHEN ${hasLogoUpdate} THEN ${nextLogoUrl} ELSE logo_url END,
+                    order_code_enabled = CASE WHEN ${hasOrderCodeUpdate} THEN ${nextOrderCodeEnabled} ELSE order_code_enabled END,
+                    gst_enabled = CASE WHEN ${hasGstUpdate} THEN ${nextGstEnabled} ELSE gst_enabled END,
+                    gstin = CASE WHEN ${hasGstUpdate} THEN ${nextGstin} ELSE gstin END,
+                    gst_rate = CASE WHEN ${hasGstUpdate} THEN ${nextGstRate} ELSE gst_rate END,
+                    recipe_inventory_enabled = ${nextRecipeInventoryEnabled}
+                WHERE slug = ${slug}
+                RETURNING id, slug, name, logo_url, theme, upi_id, upi_payee_name,
+                          COALESCE(order_code_enabled, false) AS order_code_enabled,
+                          COALESCE(gst_enabled, false) AS gst_enabled,
+                          COALESCE(gstin, '') AS gstin,
+                          COALESCE(gst_rate, 5) AS gst_rate,
+                          COALESCE(recipe_inventory_enabled, false) AS recipe_inventory_enabled,
+                          created_at
+            `;
+        } catch (err) {
+            if (err?.code === '42703') {
+                return { error: 'Recipe auto-deduction requires database migration 012. Please run npm run migrate first.', status: 503 };
+            }
+            throw err;
+        }
+        if (hasAddressUpdate) {
+            try {
+                await sql`UPDATE cafes SET address = ${nextAddress} WHERE slug = ${slug}`;
+            } catch (addrErr) {
+                if (addrErr?.code === '42703') {
+                    return { error: 'Cafe address column requires database migration 009. Please run npm run migrate first.', status: 503 };
+                }
+                throw addrErr;
+            }
+        }
+        const refreshed = await getCafeBySlug(slug);
+        return refreshed ? { cafe: refreshed } : { error: 'Cafe not found', status: 404 };
+    } else if (hasAddressUpdate) {
         try {
             rows = await sql`
                 UPDATE cafes

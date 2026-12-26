@@ -91,6 +91,7 @@ export async function PATCH(request) {
         const hasGstEnabledField = Object.prototype.hasOwnProperty.call(body, 'gstEnabled');
         const hasGstinField = Object.prototype.hasOwnProperty.call(body, 'gstin');
         const hasGstRateField = Object.prototype.hasOwnProperty.call(body, 'gstRate');
+        const hasRecipeInventoryField = Object.prototype.hasOwnProperty.call(body, 'recipeInventoryEnabled');
 
         const result = await updateCafeProfile(auth.cafe.slug, {
             name: body.name,
@@ -100,6 +101,7 @@ export async function PATCH(request) {
             ...(hasGstEnabledField ? { gstEnabled: body.gstEnabled } : {}),
             ...(hasGstinField ? { gstin: body.gstin } : {}),
             ...(hasGstRateField ? { gstRate: body.gstRate } : {}),
+            ...(hasRecipeInventoryField ? { recipeInventoryEnabled: body.recipeInventoryEnabled } : {}),
         });
         if (result.error) {
             return NextResponse.json({ message: result.error }, { status: result.status });

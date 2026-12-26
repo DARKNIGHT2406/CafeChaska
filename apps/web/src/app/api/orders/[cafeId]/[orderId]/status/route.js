@@ -5,6 +5,7 @@ import { formatVerifiedByActor, PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import { getClientIp } from '@/lib/rateLimit';
 import { recordPaymentAudit } from '@/lib/paymentAudit';
+import { syncRecipeInventoryOnOrderUpdate } from '@/lib/recipeOrderDeduction';
 import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
@@ -100,7 +101,15 @@ export async function PATCH(request, context) {
                 details: current.payment_utr ? `utr:${current.payment_utr}` : `method:${current.payment_method || 'counter'}`,
             });
 
-            return NextResponse.json(mapOrder(approvedRows[0]));
+            const approvedOrder = mapOrder(approvedRows[0]);
+            await syncRecipeInventoryOnOrderUpdate({
+                sql,
+                cafeSlug: cafeId,
+                order: approvedOrder,
+                actor: verifiedActor,
+            });
+
+            return NextResponse.json(approvedOrder);
         }
 
         if (action === 'reject_payment') {
@@ -150,7 +159,15 @@ export async function PATCH(request, context) {
                 details: current.payment_utr ? `utr:${current.payment_utr}` : 'no-utr',
             });
 
-            return NextResponse.json(mapOrder(rejectedRows[0]));
+            const rejectedOrder = mapOrder(rejectedRows[0]);
+            await syncRecipeInventoryOnOrderUpdate({
+                sql,
+                cafeSlug: cafeId,
+                order: rejectedOrder,
+                actor: verifiedActor,
+            });
+
+            return NextResponse.json(rejectedOrder);
         }
 
         if (action) {
@@ -237,7 +254,15 @@ export async function PATCH(request, context) {
             });
         }
 
-        return NextResponse.json(mapOrder(rows[0]));
+        const updatedOrder = mapOrder(rows[0]);
+        await syncRecipeInventoryOnOrderUpdate({
+            sql,
+            cafeSlug: cafeId,
+            order: updatedOrder,
+            actor: verifiedActor,
+        });
+
+        return NextResponse.json(updatedOrder);
     } catch (err) {
         captureServerError({ err, route: '/api/orders/[cafeId]/[orderId]/status', message: 'Update order status error' });
         return NextResponse.json({ message: 'Failed to update order status' }, { status: 500 });

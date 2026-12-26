@@ -188,3 +188,9 @@ This document records security, schema, and product decisions made while impleme
 - **Code Audit Findings:** Confirmed **no hardcoded 1,000-user cap exists** anywhere in `apps/web/src`. Confirmed public menu caching (`src/lib/menuCache.ts` on `GET /api/categories/[id]` and `GET /api/menu-items/[id]`), two-phase SSE polling (`src/lib/sseCursor.ts`), and `008_orders_stream_index.sql` (`idx_orders_cafe_updated_id_asc`) were already present on `origin/main` and did not need rebuilding.
 - **Real Scaling Constraints Identified:** Practical concurrency bounds come from (a) `POST /api/orders` `order-create-ip` (`40` orders / `5 min` per shared Wi-Fi NAT IP) and `order-create-table` (`30` / `5 min`), (b) Vercel plan function concurrency (especially long-lived SSE tabs with `maxDuration = 60`), and (c) Neon Compute Unit concurrency/CPU limits during uncached checkout & table bursts.
 - **Local Load Benchmark (`scripts/load-test-local.mjs`, `docs/PERFORMANCE.md`):** Added a local `127.0.0.1` + PGlite HTTP benchmark covering menu reads, table lookups, two-phase SSE checks, and order writes; measured `270` requests at concurrency `25` (`193.13 req/s`, `0` errors) and recorded measured local metrics strictly separated from Vercel + Neon production estimates.
+
+
+---
+
+## 24. Launch Fixes Phase 5 — Unwanted / Removable Features Catalog
+- **Zero Files Deleted:** Audited `apps/web/src`, `apps/web/public`, and `apps/web/scripts` and documented 8 candidate cleanup items in [REMOVABLE-FEATURES.md](file:///C:/Users/shivanshu.purohit/.gemini/antigravity/scratch/CafeChaska/docs/REMOVABLE-FEATURES.md) with verified call-site checks and removal risk ratings (`Low` to `High`) for founder sign-off prior to any deletion.

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
 import { isBillingEnabled, loadCafeEntitlement } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
+import { isRazorpayConfigured, resolveRazorpayPlanId } from '@/lib/razorpay';
 import { requireAuth } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
 
@@ -30,12 +31,13 @@ export async function GET(request) {
             code: p.code,
             name: p.name,
             priceInrMonthly: Number(p.price_inr_monthly) || 0,
-            hasRazorpayPlan: Boolean(p.razorpay_plan_id),
+            hasRazorpayPlan: Boolean(resolveRazorpayPlanId(p.code, p.razorpay_plan_id)),
             limits: p.limits || {},
         }));
 
         return NextResponse.json({
             billingEnabled,
+            razorpayConfigured: isRazorpayConfigured(),
             subscription: subscription
                 ? {
                     planCode: subscription.plan_code,

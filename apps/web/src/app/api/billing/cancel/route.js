@@ -4,7 +4,7 @@ import { recordCafeAudit } from '@/lib/auditLog';
 import { isBillingEnabled } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { getClientIp } from '@/lib/rateLimit';
-import { getRazorpayTransport } from '@/lib/razorpay';
+import { getRazorpayTransport, RazorpayGatewayError } from '@/lib/razorpay';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
 
@@ -63,6 +63,10 @@ export async function POST(request) {
             cancelAtPeriodEnd: true,
         });
     } catch (err) {
+        if (err instanceof RazorpayGatewayError) {
+            captureServerError({ err, route: '/api/billing/cancel', message: 'Razorpay cancel gateway error' });
+            return NextResponse.json({ message: err.message, code: err.code }, { status: err.status });
+        }
         captureServerError({ err, route: '/api/billing/cancel', message: 'Cancel subscription error' });
         return NextResponse.json({ message: 'Failed to cancel subscription' }, { status: 500 });
     }

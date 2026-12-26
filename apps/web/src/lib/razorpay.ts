@@ -44,11 +44,40 @@ export function verifyRazorpayWebhookSignature(
     return crypto.timingSafeEqual(Buffer.from(provided, 'utf8'), Buffer.from(expectedHex, 'utf8'));
 }
 
+export class RazorpayGatewayError extends Error {
+    status: number;
+    code: string;
+
+    constructor(message: string, { status = 502, code = 'RAZORPAY_ERROR' }: { status?: number; code?: string } = {}) {
+        super(message);
+        this.name = 'RazorpayGatewayError';
+        this.status = status;
+        this.code = code;
+    }
+}
+
+export function isRazorpayConfigured(): boolean {
+    const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    return Boolean(keyId && keySecret);
+}
+
+export function resolveRazorpayPlanId(planCode: string, dbPlanId?: string | null): string {
+    const trimmedDb = String(dbPlanId || '').trim();
+    if (trimmedDb) return trimmedDb;
+    const cleanCode = String(planCode || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+    if (!cleanCode) return '';
+    return String(process.env[`RAZORPAY_PLAN_ID_${cleanCode}`] || '').trim();
+}
+
 function getRazorpayAuthHeader(): string {
     const keyId = process.env.RAZORPAY_KEY_ID?.trim();
     const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
     if (!keyId || !keySecret) {
-        throw new Error('RAZORPAY_KEY_ID or RAZORPAY_KEY_SECRET is not configured');
+        throw new RazorpayGatewayError(
+            'Razorpay gateway credentials are not configured on the server',
+            { status: 503, code: 'RAZORPAY_NOT_CONFIGURED' }
+        );
     }
     return `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`;
 }
@@ -80,7 +109,10 @@ const defaultRazorpayTransport: RazorpayTransport = {
             error?: { description?: string };
         };
         if (!res.ok || !data?.id) {
-            throw new Error(data?.error?.description || `Razorpay subscription failed (${res.status})`);
+            throw new RazorpayGatewayError(
+                data?.error?.description || `Razorpay subscription failed (${res.status})`,
+                { status: 502, code: 'RAZORPAY_UPSTREAM_ERROR' }
+            );
         }
         return {
             id: data.id,
@@ -100,7 +132,10 @@ const defaultRazorpayTransport: RazorpayTransport = {
         });
         const data = (await res.json().catch(() => ({}))) as { status?: string; error?: { description?: string } };
         if (!res.ok) {
-            throw new Error(data?.error?.description || `Razorpay cancel failed (${res.status})`);
+            throw new RazorpayGatewayError(
+                data?.error?.description || `Razorpay cancel failed (${res.status})`,
+                { status: 502, code: 'RAZORPAY_UPSTREAM_ERROR' }
+            );
         }
         return { status: data.status || 'cancelled' };
     },

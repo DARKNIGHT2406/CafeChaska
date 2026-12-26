@@ -79,5 +79,22 @@ describe('3.2 Migrations, FK gating & zero runtime DDL', () => {
                 askFn: async () => 'YES',
             })
         ).resolves.toMatchObject({ confirmed: true, host: 'ep-dev.neon.tech' });
+
+        // PowerShell-stripped npm flag fallback via npm_config_confirm_host
+        const prevNpmHost = process.env.npm_config_confirm_host;
+        process.env.npm_config_confirm_host = 'ep-dev.neon.tech';
+        try {
+            await expect(
+                confirmDatabaseWrite({
+                    dbUrl: 'postgresql://u:p@ep-dev.neon.tech/db',
+                    actionLabel: 'schema migration',
+                    argv: ['node', 'migrate.mjs'],
+                    isInteractive: false,
+                })
+            ).resolves.toMatchObject({ confirmed: true, host: 'ep-dev.neon.tech' });
+        } finally {
+            if (prevNpmHost === undefined) delete process.env.npm_config_confirm_host;
+            else process.env.npm_config_confirm_host = prevNpmHost;
+        }
     });
 });

@@ -27,6 +27,10 @@ export function getCliFlagValue(argv, flagName) {
             return String(argv[i + 1]).trim();
         }
     }
+    const npmConfigKey = `npm_config_${String(flagName || '').replace(/^--/, '').replace(/-/g, '_')}`;
+    if (process.env[npmConfigKey] && String(process.env[npmConfigKey]).trim() !== 'true') {
+        return String(process.env[npmConfigKey]).trim();
+    }
     return '';
 }
 

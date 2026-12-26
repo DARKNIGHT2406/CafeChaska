@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Pool } from '@neondatabase/serverless';
 import { assertAppEnvLabel, confirmDatabaseWrite, getCliFlagValue, parseTargetDatabaseInfo } from './dbSafetyPrompt.mjs';
 
@@ -201,8 +202,8 @@ export async function runMigrationsWithLock(
 async function runCli() {
     loadEnvLocal();
 
-    const dryRun = process.argv.includes('--dry-run');
-    const includeFks = process.argv.includes('--include-fks');
+    const dryRun = process.argv.includes('--dry-run') || process.env.npm_config_dry_run === 'true';
+    const includeFks = process.argv.includes('--include-fks') || process.env.npm_config_include_fks === 'true';
     const expectedTarget = getCliFlagValue(process.argv, '--target-env');
 
     const envLabel = assertAppEnvLabel({
@@ -263,7 +264,7 @@ async function runCli() {
     }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
     runCli().catch((err) => {
         console.error('Migration failed:', err?.message || err);
         process.exit(1);

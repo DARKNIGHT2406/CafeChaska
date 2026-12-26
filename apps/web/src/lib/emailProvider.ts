@@ -75,6 +75,11 @@ async function resendEmailProvider(message: EmailMessage): Promise<EmailSendResu
 
         const data = (await res.json().catch(() => ({}))) as { id?: string; name?: string };
         if (!res.ok) {
+            console.warn('Resend API rejected email delivery:', {
+                status: res.status,
+                name: data?.name || 'unknown',
+                template: message.template,
+            });
             return {
                 ok: false,
                 provider: 'resend',

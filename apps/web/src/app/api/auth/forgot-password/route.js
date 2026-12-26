@@ -5,7 +5,7 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { recordCafeAudit } from '@/lib/auditLog';
 import { hashSecretToken, isEmailDeliveryConfigured, sendAndLogEmail } from '@/lib/emailProvider';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
-import { captureServerError } from '@/lib/logger';
+import { captureServerError, logWarn } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -107,7 +107,7 @@ export async function POST(request) {
             `;
 
             const resetUrl = `${resolveResetBaseUrl(request)}/reset-password?token=${encodeURIComponent(rawToken)}`;
-            await sendAndLogEmail(sql, {
+            const emailResult = await sendAndLogEmail(sql, {
                 to: cleanEmail,
                 cafeSlug: owner.cafe_id,
                 template: 'password_reset_link',
@@ -115,6 +115,14 @@ export async function POST(request) {
                 text: `A password reset was requested for ${owner.cafe_id}. Open this single-use link within 30 minutes to reset your password: ${resetUrl}`,
                 html: `<p>A password reset was requested for <strong>${owner.cafe_name || owner.cafe_id}</strong> (${owner.cafe_id}).</p><p><a href="${resetUrl}">Reset Password (valid 30 minutes, single-use)</a></p><p>If you did not request this, you can safely ignore this email.</p>`,
             });
+            if (!emailResult.ok) {
+                logWarn({
+                    route: '/api/auth/forgot-password',
+                    cafeSlug: owner.cafe_id,
+                    code: emailResult.errorCode || 'EMAIL_FAILED',
+                    message: 'Password reset email delivery did not succeed',
+                });
+            }
 
             await recordCafeAudit(sql, {
                 cafeSlug: owner.cafe_id,

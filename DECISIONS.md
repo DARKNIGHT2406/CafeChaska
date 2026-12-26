@@ -160,3 +160,14 @@ This document records security, schema, and product decisions made while impleme
     2. `handleSubscribe` called `window.open(checkoutUrl)` *after* `await fetch(...)`, which mobile browsers and desktop popup blockers frequently suppress silently without displaying a clickable fallback URL.
   - **Fix Applied:** Added `RazorpayGatewayError`, `isRazorpayConfigured`, and `resolveRazorpayPlanId` (`dbPlanId` or `RAZORPAY_PLAN_ID_<PLAN>` env fallback), returned `razorpayConfigured` + `hasRazorpayPlan` in `/api/billing/status`, returned structured `503`/`502` codes from `/api/billing/subscribe` and `/api/billing/cancel`, and added an explicit clickable Checkout Ready card (`Open Razorpay Checkout` + `Open in Current Tab`) whenever popup blocking occurs. `/api/billing/webhook/route.js` remained untouched.
 - **Proposal (Optional Future Upgrade — No New Gateway Added Now):** Direct P2P/VPA QR codes (`upi://pay`) cannot automatically notify servers on bank settlement, so staff must manually verify UTRs and NPCI caps P2P intent/gallery transfers (often ₹2,000). When ready to automate table-payment verification, we recommend **Razorpay Route (Linked Accounts + Dynamic QR / Payment Links)** using the *already-integrated* Razorpay account (`rzp` merchant onboarding per cafe with KYC, webhook-verified `qr_code.credited` / `payment_link.paid` -> `payment_status = 'paid'`), keeping direct cafe UPI QR as an optional zero-MDR mode.
+
+
+---
+
+## 21. Launch Fixes Phase 2 — Compact Thermal Receipt (80mm / 58mm) & Multi-Page Print Fix
+- **Why Bills Printed Across 5 Pages Previously:** `@media print` in `globals.css` used `body * { visibility: hidden !important; }` which kept multi-screen hidden containers (`Sidebar`, `OrderManagementPage` order grid, and customer views) inside layout flow, plus `#printable-bill-sheet` used `position: absolute` which risked clipping multi-page receipts.
+- **Thermal KOT-Style Fix (`PrintableBillModal.js`, `globals.css`):**
+  - Portaled the active bill modal into `#printable-bill-portal` on `document.body` (`useSyncExternalStore` SSR-safe) and added `body:has(#printable-bill-portal) > *:not(#printable-bill-portal) { display: none !important; }` plus `position: static !important` on `#printable-bill-sheet`.
+  - Added **58mm** (`54mm` printable width) alongside **80mm** (`72mm` printable width) and **A4** (`185mm`), keeping `80mm` as the compact default.
+  - Restricted printed receipt output strictly to bill essentials (`cafe name`, `address`, `GSTIN`, `invoice number`, `date`, `table`, `items`, `tax`, `total`, `payment status`).
+- **Additive Schema `009_cafe_address.sql`:** Added nullable `cafes.address` (`TEXT DEFAULT ''`) exposed cleanly in Settings, `/api/cafe/settings`, `/api/auth/me`, `/api/tables/[id]/[tableId]`, and `/api/orders/public/[orderId]` with `42703` backward-compatible fallbacks if migration `009` has not run yet.

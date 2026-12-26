@@ -284,6 +284,7 @@ export default function OrderManagementPage({ params }) {
                     order={billOrder}
                     cafeName={displayCafeName}
                     cafeLogoUrl={cafe?.logoUrl || null}
+                    cafeContact={cafe?.address || ''}
                     tableNumber={billOrder.tableNumber}
                     onInvoiceIssued={(orderId, gstInvoiceNumber) => {
                         setBillOrder((cur) => (cur && cur.id === orderId ? { ...cur, gstInvoiceNumber } : cur));

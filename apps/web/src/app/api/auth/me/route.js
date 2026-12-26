@@ -38,6 +38,7 @@ export async function GET(request) {
                 id: cafe.id,
                 slug: cafe.slug,
                 name: cafe.name,
+                address: cafe.address || '',
                 logoUrl: cafe.logoUrl,
                 logo_url: cafe.logo_url,
                 theme: cafe.theme,

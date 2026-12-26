@@ -48,14 +48,27 @@ export async function GET(request, context) {
         const mapped = mapOrder(orderRow);
         let upiPayload = null;
 
-        const cafeRows = await sql`
-            SELECT name, logo_url, upi_id, upi_payee_name,
-                   COALESCE(gst_enabled, false) AS gst_enabled,
-                   COALESCE(gstin, '') AS gstin
-            FROM cafes
-            WHERE slug = ${mapped.cafeId}
-            LIMIT 1
-        `;
+        let cafeRows;
+        try {
+            cafeRows = await sql`
+                SELECT name, COALESCE(address, '') AS address, logo_url, upi_id, upi_payee_name,
+                       COALESCE(gst_enabled, false) AS gst_enabled,
+                       COALESCE(gstin, '') AS gstin
+                FROM cafes
+                WHERE slug = ${mapped.cafeId}
+                LIMIT 1
+            `;
+        } catch (err) {
+            if (err?.code !== '42703') throw err;
+            cafeRows = await sql`
+                SELECT name, logo_url, upi_id, upi_payee_name,
+                       COALESCE(gst_enabled, false) AS gst_enabled,
+                       COALESCE(gstin, '') AS gstin
+                FROM cafes
+                WHERE slug = ${mapped.cafeId}
+                LIMIT 1
+            `;
+        }
         const cafe = cafeRows[0];
 
         if (mapped.paymentMethod === 'upi' && mapped.paymentStatus === 'pending' && mapped.status !== 'cancelled') {
@@ -76,6 +89,7 @@ export async function GET(request, context) {
             ...(cafe ? {
                 cafe: {
                     name: cafe.name,
+                    address: cafe.address || '',
                     logoUrl: cafe.logo_url || null,
                     gstEnabled: Boolean(cafe.gst_enabled),
                     gstin: cafe.gstin || '',

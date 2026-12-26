@@ -86,6 +86,7 @@ export async function PATCH(request) {
             || Object.prototype.hasOwnProperty.call(body, 'logo_url');
         const incomingLogo = Object.prototype.hasOwnProperty.call(body, 'logoUrl') ? body.logoUrl : body.logo_url;
 
+        const hasAddressField = Object.prototype.hasOwnProperty.call(body, 'address');
         const hasOrderCodeField = Object.prototype.hasOwnProperty.call(body, 'orderCodeEnabled');
         const hasGstEnabledField = Object.prototype.hasOwnProperty.call(body, 'gstEnabled');
         const hasGstinField = Object.prototype.hasOwnProperty.call(body, 'gstin');
@@ -93,6 +94,7 @@ export async function PATCH(request) {
 
         const result = await updateCafeProfile(auth.cafe.slug, {
             name: body.name,
+            ...(hasAddressField ? { address: body.address } : {}),
             ...(hasLogoField ? { logoUrl: incomingLogo } : {}),
             ...(hasOrderCodeField ? { orderCodeEnabled: body.orderCodeEnabled } : {}),
             ...(hasGstEnabledField ? { gstEnabled: body.gstEnabled } : {}),

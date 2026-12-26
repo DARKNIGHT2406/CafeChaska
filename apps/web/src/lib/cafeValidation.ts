@@ -1,4 +1,5 @@
 export const MAX_CAFE_NAME_LENGTH = 50;
+export const MAX_CAFE_ADDRESS_LENGTH = 160;
 export const MAX_LOGO_FILE_BYTES = 2 * 1024 * 1024; // 2 MB raw file input
 export const MAX_LOGO_DATA_URL_LENGTH = 300_000; // Covers <= 200KB compressed image + base64 overhead
 export const MAX_LOGO_HTTPS_URL_LENGTH = 1024;
@@ -35,6 +36,10 @@ export type CafeLogoValidation =
     | { valid: true; logoUrl: string | null }
     | { valid: false; error: string };
 
+export type CafeAddressValidation =
+    | { valid: true; address: string }
+    | { valid: false; error: string };
+
 export function sanitizeCafeName(raw: unknown): string {
     if (typeof raw !== 'string') return '';
     return raw
@@ -52,6 +57,20 @@ export function validateCafeName(raw: unknown): CafeNameValidation {
         return { valid: false, error: `Cafe name must be ${MAX_CAFE_NAME_LENGTH} characters or fewer` };
     }
     return { valid: true, name: cleaned };
+}
+
+export function validateCafeAddress(raw: unknown): CafeAddressValidation {
+    if (raw === null || raw === undefined || raw === '') {
+        return { valid: true, address: '' };
+    }
+    if (typeof raw !== 'string') {
+        return { valid: false, error: 'Address must be text' };
+    }
+    const cleaned = sanitizeCafeName(raw);
+    if (cleaned.length > MAX_CAFE_ADDRESS_LENGTH) {
+        return { valid: false, error: `Address must be ${MAX_CAFE_ADDRESS_LENGTH} characters or fewer` };
+    }
+    return { valid: true, address: cleaned };
 }
 
 export function validateCafeLogoUrl(rawLogoUrl: unknown): CafeLogoValidation {

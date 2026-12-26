@@ -191,7 +191,14 @@ export async function updateCafeProfile(slug, { name, address, logoUrl, orderCod
             throw err;
         }
         if (hasAddressUpdate) {
-            await sql`UPDATE cafes SET address = ${nextAddress} WHERE slug = ${slug}`;
+            try {
+                await sql`UPDATE cafes SET address = ${nextAddress} WHERE slug = ${slug}`;
+            } catch (addrErr) {
+                if (addrErr?.code === '42703') {
+                    return { error: 'Cafe address column requires database migration 009. Please run npm run migrate first.', status: 503 };
+                }
+                throw addrErr;
+            }
         }
         const refreshed = await getCafeBySlug(slug);
         return refreshed ? { cafe: refreshed } : { error: 'Cafe not found', status: 404 };

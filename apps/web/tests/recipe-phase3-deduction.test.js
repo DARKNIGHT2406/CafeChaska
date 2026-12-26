@@ -17,6 +17,7 @@ vi.mock('@/lib/db', async () => {
 });
 
 const { deductOrderIngredients, reverseOrderIngredientDeduction } = await import('@/lib/recipeOrderDeduction');
+const { getCafeBySlug } = await import('@/lib/cafeSettings.js');
 const { POST: loginRoute } = await import('@/app/api/auth/login/route.js');
 const { PATCH: patchSettingsRoute } = await import('@/app/api/cafe/settings/route.js');
 const { GET: listIngredientsRoute, POST: createIngredientRoute } = await import('@/app/api/inventory/[cafeId]/ingredients/route.js');
@@ -468,5 +469,137 @@ describe('Recipe Inventory Phase 3: Order Auto-Deduction, Idempotency & Cancel R
             status: 'shortage',
         });
         expect(countBody.ingredient.currentStock).toBe(1550);
+    });
+
+    it('prevents double-deduction under simultaneous updates and never creates reversals for un-deducted cancelled orders', async () => {
+        // 1. Place order & run simultaneous paid + completed + direct deduct calls
+        const orderRes = await createOrderRoute(
+            makeReq('http://localhost:3000/api/orders', {
+                method: 'POST',
+                ip: '203.0.113.40',
+                body: {
+                    cafeId: 'CAFE_R3_ON',
+                    tableId: 'tbl-r3-on-1',
+                    items: [{ itemId: 'item-r3-esp', quantity: 1 }],
+                    paymentMethod: 'counter',
+                },
+            })
+        );
+        expect(orderRes.status).toBe(201);
+        const order = await orderRes.json();
+
+        const [r1, r2, d1, d2] = await Promise.all([
+            updateOrderStatusRoute(
+                makeReq(`http://localhost:3000/api/orders/CAFE_R3_ON/${order.id}/status`, {
+                    method: 'PATCH',
+                    token: ownerOnToken,
+                    body: { paymentStatus: 'paid' },
+                }),
+                { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', orderId: order.id }) }
+            ),
+            updateOrderStatusRoute(
+                makeReq(`http://localhost:3000/api/orders/CAFE_R3_ON/${order.id}/status`, {
+                    method: 'PATCH',
+                    token: ownerOnToken,
+                    body: { status: 'completed' },
+                }),
+                { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', orderId: order.id }) }
+            ),
+            deductOrderIngredients({
+                sql: activeSql,
+                cafeSlug: 'CAFE_R3_ON',
+                order,
+                actor: 'concurrent-test-1',
+            }),
+            deductOrderIngredients({
+                sql: activeSql,
+                cafeSlug: 'CAFE_R3_ON',
+                order,
+                actor: 'concurrent-test-2',
+            }),
+        ]);
+        expect([200, 409]).toContain(r1.status);
+        expect([200, 409]).toContain(r2.status);
+        expect(r1.status === 200 || r2.status === 200).toBe(true);
+        const totalConcurrentInserts = Number(d1.deductedIngredients || 0) + Number(d2.deductedIngredients || 0);
+        expect(totalConcurrentInserts).toBeLessThanOrEqual(2);
+
+        // 2. Place another pending order and cancel WITHOUT paying/completing first -> zero ledger rows created
+        const unDeductedRes = await createOrderRoute(
+            makeReq('http://localhost:3000/api/orders', {
+                method: 'POST',
+                ip: '203.0.113.41',
+                body: {
+                    cafeId: 'CAFE_R3_ON',
+                    tableId: 'tbl-r3-on-1',
+                    items: [{ itemId: 'item-r3-cap', quantity: 1 }],
+                    paymentMethod: 'counter',
+                },
+            })
+        );
+        expect(unDeductedRes.status).toBe(201);
+        const unDeductedOrder = await unDeductedRes.json();
+
+        const cancelPendingRes = await updateOrderStatusRoute(
+            makeReq(`http://localhost:3000/api/orders/CAFE_R3_ON/${unDeductedOrder.id}/status`, {
+                method: 'PATCH',
+                token: ownerOnToken,
+                body: { status: 'cancelled' },
+            }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', orderId: unDeductedOrder.id }) }
+        );
+        expect(cancelPendingRes.status).toBe(200);
+
+        const snapRes = await listIngredientsRoute(
+            makeReq('http://localhost:3000/api/inventory/CAFE_R3_ON/ingredients', { token: ownerOnToken }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON' }) }
+        );
+        const snap = await snapRes.json();
+        // Only 1 Espresso deducted: 1910 - 18 = 1892 beans, milk stays 1550, cups 7 - 1 = 6
+        expect(snap.ingredients.find((i) => i.id === beansId).currentStock).toBe(1892);
+        expect(snap.ingredients.find((i) => i.id === milkId).currentStock).toBe(1550);
+        expect(snap.ingredients.find((i) => i.id === cupsId).currentStock).toBe(6);
+        expect(snap.ledger.filter((l) => l.refId.startsWith(`${unDeductedOrder.id}:`))).toHaveLength(0);
+    });
+
+    it('falls back safely in getCafeBySlug when columns from 009 or 012 are missing (42703)', async () => {
+        const savedSql = activeSql;
+        try {
+            let calls = 0;
+            activeSql = async (...args) => {
+                calls += 1;
+                const queryText = String(args?.[0]?.join?.('') || '');
+                if (queryText.includes('recipe_inventory_enabled') || queryText.includes('COALESCE(address')) {
+                    const err = new Error('column does not exist');
+                    err.code = '42703';
+                    throw err;
+                }
+                return [
+                    {
+                        id: 'legacy-1',
+                        slug: 'LEGACY_CAFE',
+                        name: 'Legacy Cafe',
+                        logo_url: null,
+                        theme: 'japandi',
+                        upi_id: '',
+                        upi_payee_name: '',
+                        order_code_enabled: false,
+                        gst_enabled: false,
+                        gstin: '',
+                        gst_rate: 5,
+                        created_at: new Date().toISOString(),
+                    },
+                ];
+            };
+
+            const cafe = await getCafeBySlug('LEGACY_CAFE');
+            expect(cafe).not.toBeNull();
+            expect(cafe.slug).toBe('LEGACY_CAFE');
+            expect(cafe.address).toBe('');
+            expect(cafe.recipeInventoryEnabled).toBe(false);
+            expect(calls).toBeGreaterThanOrEqual(2);
+        } finally {
+            activeSql = savedSql;
+        }
     });
 });

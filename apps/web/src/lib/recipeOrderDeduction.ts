@@ -88,7 +88,9 @@ export async function deductOrderIngredients({
             totalByIngredient.set(ingId, roundQty((totalByIngredient.get(ingId) || 0) + needed));
         }
 
-        const deductions = Array.from(totalByIngredient.entries()).filter(([, qty]) => qty > 0);
+        const deductions = Array.from(totalByIngredient.entries())
+            .filter(([, qty]) => qty > 0)
+            .sort(([a], [b]) => a.localeCompare(b));
         if (deductions.length === 0) {
             return { applied: false, reason: 'zero_quantity' };
         }
@@ -175,6 +177,7 @@ export async function reverseOrderIngredientDeduction({
                 WHERE cafe_id = ${cafeSlug}
                   AND reason = 'order_deduct'
                   AND ref_id LIKE ${`${orderId}:%`}
+                ORDER BY ingredient_id ASC
             `;
         } catch (err) {
             if (isMissingRecipeSchemaError(err)) {

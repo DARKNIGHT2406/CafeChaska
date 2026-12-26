@@ -229,6 +229,9 @@ export default function OrderStatusView({
 
                         {upiPayload ? (
                             <div className="bg-cream/60 border border-wood/15 rounded-2xl p-4 space-y-3">
+                                <p className="text-[11px] font-semibold text-wood uppercase tracking-wide">
+                                    Scan QR from another phone or Copy UPI ID + Amount below
+                                </p>
                                 <Image
                                     src={upiPayload.qrCodeData}
                                     alt="UPI Payment QR Code"
@@ -244,50 +247,74 @@ export default function OrderStatusView({
                                     <p className="text-[11px] text-dark/50">Ref: {upiPayload.reference}</p>
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-2 pt-1">
+                                <div className="space-y-2.5 pt-1">
+                                    {/* Most reliable method on mobile when apps enforce browser deep-link risk policy */}
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={onCopyUpi}
+                                            className="inline-flex items-center justify-center gap-1.5 bg-wood text-cream py-2.5 px-3 rounded-xl font-bold text-xs hover:opacity-90 transition-opacity"
+                                        >
+                                            <Copy size={14} />
+                                            {copiedUpi ? 'UPI ID Copied!' : 'Copy UPI ID'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleCopyAmount}
+                                            className="inline-flex items-center justify-center gap-1.5 bg-white text-wood border border-wood/30 py-2.5 px-3 rounded-xl font-bold text-xs hover:bg-cream transition-colors"
+                                        >
+                                            <Copy size={14} />
+                                            {copiedAmount ? 'Amount Copied!' : `Copy ₹${upiPayload.amount}`}
+                                        </button>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadQr}
+                                        className="w-full inline-flex items-center justify-center gap-1.5 bg-white text-dark/80 border border-wood/20 py-2 px-3 rounded-xl font-semibold text-xs hover:bg-cream transition-colors"
+                                    >
+                                        <Download size={13} />
+                                        Save / Download QR Code
+                                    </button>
+
                                     {platform === 'ios' && upiAppUris && (
-                                        <div className="space-y-2">
-                                            <div className="grid grid-cols-3 gap-1.5">
-                                                {upiAppUris.gpayUri && (
-                                                    <a
-                                                        href={upiAppUris.gpayUri}
-                                                        className="inline-flex items-center justify-center gap-1 bg-wood text-cream py-2.5 px-2 rounded-xl font-bold text-xs hover:opacity-90 transition-opacity"
-                                                    >
-                                                        <ExternalLink size={12} />
-                                                        GPay
-                                                    </a>
-                                                )}
-                                                {upiAppUris.phonepeUri && (
-                                                    <a
-                                                        href={upiAppUris.phonepeUri}
-                                                        className="inline-flex items-center justify-center gap-1 bg-wood text-cream py-2.5 px-2 rounded-xl font-bold text-xs hover:opacity-90 transition-opacity"
-                                                    >
-                                                        <ExternalLink size={12} />
-                                                        PhonePe
-                                                    </a>
-                                                )}
-                                                {upiAppUris.paytmUri && (
-                                                    <a
-                                                        href={upiAppUris.paytmUri}
-                                                        className="inline-flex items-center justify-center gap-1 bg-wood text-cream py-2.5 px-2 rounded-xl font-bold text-xs hover:opacity-90 transition-opacity"
-                                                    >
-                                                        <ExternalLink size={12} />
-                                                        Paytm
-                                                    </a>
-                                                )}
-                                            </div>
-                                            <p className="text-[11px] text-dark/65 leading-snug">
-                                                On iPhone, if an app button does not open, tap <strong>Download QR</strong> and scan from Photos inside your UPI app, or <strong>Copy UPI ID</strong>.
-                                            </p>
+                                        <div className="grid grid-cols-3 gap-1.5 pt-1">
+                                            {upiAppUris.gpayUri && (
+                                                <a
+                                                    href={upiAppUris.gpayUri}
+                                                    className="inline-flex items-center justify-center gap-1 bg-white text-dark border border-wood/25 py-2 px-2 rounded-xl font-bold text-xs hover:bg-cream transition-colors"
+                                                >
+                                                    <ExternalLink size={12} />
+                                                    GPay
+                                                </a>
+                                            )}
+                                            {upiAppUris.phonepeUri && (
+                                                <a
+                                                    href={upiAppUris.phonepeUri}
+                                                    className="inline-flex items-center justify-center gap-1 bg-white text-dark border border-wood/25 py-2 px-2 rounded-xl font-bold text-xs hover:bg-cream transition-colors"
+                                                >
+                                                    <ExternalLink size={12} />
+                                                    PhonePe
+                                                </a>
+                                            )}
+                                            {upiAppUris.paytmUri && (
+                                                <a
+                                                    href={upiAppUris.paytmUri}
+                                                    className="inline-flex items-center justify-center gap-1 bg-white text-dark border border-wood/25 py-2 px-2 rounded-xl font-bold text-xs hover:bg-cream transition-colors"
+                                                >
+                                                    <ExternalLink size={12} />
+                                                    Paytm
+                                                </a>
+                                            )}
                                         </div>
                                     )}
 
                                     {platform === 'android' && (
                                         <a
                                             href={upiPayload.upiUri}
-                                            className="w-full inline-flex items-center justify-center gap-2 bg-wood text-cream py-2.5 px-4 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
+                                            className="w-full inline-flex items-center justify-center gap-2 bg-white text-dark border border-wood/25 py-2.5 px-4 rounded-xl font-bold text-xs hover:bg-cream transition-colors"
                                         >
-                                            <ExternalLink size={16} />
+                                            <ExternalLink size={14} />
                                             Open UPI app
                                         </a>
                                     )}
@@ -298,34 +325,8 @@ export default function OrderStatusView({
                                         </div>
                                     )}
 
-                                    <div className="grid grid-cols-3 gap-1.5">
-                                        <button
-                                            type="button"
-                                            onClick={handleDownloadQr}
-                                            className="inline-flex items-center justify-center gap-1 bg-white text-wood border border-wood/20 py-2 px-2 rounded-xl font-semibold text-[11px] hover:bg-cream transition-colors"
-                                        >
-                                            <Download size={13} />
-                                            Save QR
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={onCopyUpi}
-                                            className="inline-flex items-center justify-center gap-1 bg-white text-wood border border-wood/20 py-2 px-2 rounded-xl font-semibold text-[11px] hover:bg-cream transition-colors"
-                                        >
-                                            <Copy size={13} />
-                                            {copiedUpi ? 'Copied!' : 'Copy UPI'}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleCopyAmount}
-                                            className="inline-flex items-center justify-center gap-1 bg-white text-wood border border-wood/20 py-2 px-2 rounded-xl font-semibold text-[11px] hover:bg-cream transition-colors"
-                                        >
-                                            <Copy size={13} />
-                                            {copiedAmount ? 'Copied!' : `₹${upiPayload.amount}`}
-                                        </button>
-                                    </div>
-                                    <p className="text-[10px] text-dark/55 leading-snug">
-                                        Note: For amounts above ₹2,000 or if gallery/link limits appear, pay via <strong>Copy UPI</strong> inside your UPI app and enter the 12-digit UTR below.
+                                    <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-snug">
+                                        Agar UPI app &lsquo;risk policy&rsquo; error de, toh UPI ID &amp; Amount copy karke apne app se direct pay karein aur 12-digit UTR enter karein.
                                     </p>
                                 </div>
                             </div>

@@ -28,28 +28,30 @@ describe('NPCI UPI URI format, public table UPI metadata, and origin handling', 
         });
     });
 
-    it('builds NPCI-clean upi://pay links with %20 spaces and no tr/mc PG-only params', async () => {
+    it('builds strictly minimal NPCI upi://pay links (pa, pn, am, cu) without unsigned tr/mc/tn/url params', async () => {
         const uri = buildUpiUri({
-            upiId: 'q165488849@ybl',
-            payeeName: 'QWERTY CAFE',
+            upiId: 'demo.cafe@okaxis',
+            payeeName: 'QWERTY & Sons Cafe!',
             amount: 1,
             reference: 'CC1234ABCD',
         });
-        expect(uri).toBe('upi://pay?pa=q165488849%40ybl&pn=QWERTY%20CAFE&am=1.00&cu=INR&tn=Order%20CC1234ABCD');
+        expect(uri).toBe('upi://pay?pa=demo.cafe%40okaxis&pn=QWERTY%20Sons%20Cafe&am=1.00&cu=INR');
         expect(uri).not.toContain('+');
         expect(uri).not.toContain('&tr=');
         expect(uri).not.toContain('&mc=');
+        expect(uri).not.toContain('&tn=');
+        expect(uri).not.toContain('&url=');
 
         const payload = await buildUpiPaymentPayload({
-            upiId: 'q165488849@ybl',
+            upiId: 'demo.cafe@okaxis',
             payeeName: 'QWERTY CAFE',
             cafeName: 'Qwerty & Sons',
             amount: 120.5,
             reference: 'CC9988AABB',
         });
-        expect(payload.upiUri).toContain('pn=QWERTY%20CAFE');
-        expect(payload.upiUri).toContain('am=120.50');
+        expect(payload.upiUri).toBe('upi://pay?pa=demo.cafe%40okaxis&pn=QWERTY%20CAFE&am=120.50&cu=INR');
         expect(payload.upiUri).not.toContain('&tr=');
+        expect(payload.upiUri).not.toContain('&tn=');
         expect(payload.qrCodeData.startsWith('data:image/png;base64,')).toBe(true);
     });
 

@@ -64,9 +64,12 @@ export function makeOrderPaymentReference(orderId: unknown): string {
     return `CC${clean.slice(0, 10)}`;
 }
 
+const MINIMAL_UPI_PAY_KEYS = new Set(['pa', 'pn', 'am', 'cu']);
+const SHORT_PAYEE_MAX_LEN = 30;
+
 function sanitizeUpiText(raw: unknown, fallback: string, maxLen: number): string {
     const cleaned = String(raw || '')
-        .replace(/[^a-zA-Z0-9 ._-]/g, ' ')
+        .replace(/[^a-zA-Z0-9 ]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
     return (cleaned || fallback).slice(0, maxLen).trim();
@@ -76,28 +79,33 @@ export function buildUpiUri({
     upiId,
     payeeName,
     amount,
-    reference,
     note,
+    includeNote = false,
 }: {
     upiId: string;
     payeeName?: string;
     amount: number | string;
-    reference: string;
+    reference?: string;
     note?: string;
+    includeNote?: boolean;
 }): string {
-    // Keep standard NPCI P2P/VPA fields only (omit PG-only `tr`/`mc` that trigger risk blocks on personal/standard VPAs)
-    // and use RFC 3986 `%20` percent-encoding rather than `URLSearchParams`'s `+` encoding.
-    const cleanPayee = sanitizeUpiText(payeeName, 'Cafe', MAX_PAYEE_NAME_LENGTH);
-    const formattedAmount = (Math.round((Number(amount) || 0) * 100) / 100).toFixed(2);
-    const cleanNote = sanitizeUpiText(note || `Order ${reference}`, `Order ${reference}`, 50);
+    // Keep strictly minimal NPCI VPA fields (pa, pn, am, cu) to avoid unsigned tr/mc/tn/url
+    // risk-policy rejections on PhonePe, GPay, and Paytm browser intents.
+    // Uses RFC 3986 `%20` percent-encoding rather than `URLSearchParams` `+` encoding.
+    const cleanPayee = sanitizeUpiText(payeeName, 'Cafe', SHORT_PAYEE_MAX_LEN);
+    const numericAmt = Math.max(0, Number(amount) || 0);
+    const formattedAmount = (Math.round(numericAmt * 100) / 100).toFixed(2);
 
     const pairs: Array<[string, string]> = [
         ['pa', upiId],
         ['pn', cleanPayee],
         ['am', formattedAmount],
         ['cu', 'INR'],
-        ['tn', cleanNote],
     ];
+    if (includeNote && note) {
+        const cleanNote = sanitizeUpiText(note, '', 40);
+        if (cleanNote) pairs.push(['tn', cleanNote]);
+    }
     const query = pairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
     return `upi://pay?${query}`;
 }
@@ -123,9 +131,19 @@ export function buildUpiAppUris(upiUri: unknown): {
     if (!raw.startsWith(prefix)) {
         return { upiUri: raw, gpayUri: null, phonepeUri: null, paytmUri: null };
     }
-    const query = raw.slice(prefix.length);
+    const rawQuery = raw.slice(prefix.length);
+    const cleanPairs: string[] = [];
+    for (const part of rawQuery.split('&')) {
+        const eqIdx = part.indexOf('=');
+        if (eqIdx === -1) continue;
+        const key = part.slice(0, eqIdx).trim().toLowerCase();
+        if (!MINIMAL_UPI_PAY_KEYS.has(key)) continue;
+        cleanPairs.push(`${key}=${part.slice(eqIdx + 1)}`);
+    }
+    const query = cleanPairs.length > 0 ? cleanPairs.join('&') : rawQuery;
+    const sanitizedUpiUri = `${prefix}${query}`;
     return {
-        upiUri: raw,
+        upiUri: sanitizedUpiUri,
         gpayUri: `tez://upi/pay?${query}`,
         phonepeUri: `phonepe://pay?${query}`,
         paytmUri: `paytmmp://pay?${query}`,
@@ -153,7 +171,6 @@ export async function buildUpiPaymentPayload({
         payeeName: cleanPayee,
         amount,
         reference,
-        note: `Order ${reference}`,
     });
     const qrCodeData = await QRCode.toDataURL(upiUri);
     return {

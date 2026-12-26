@@ -127,12 +127,16 @@ describe('Launch Fixes Phase 1: UPI cross-platform helpers, staff-only paid guar
         expect(detectClientDevicePlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 5)).toBe('ios');
         expect(detectClientDevicePlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0)).toBe('desktop');
 
-        const baseUri = 'upi://pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR&tn=Order%20CC12345';
-        const uris = buildUpiAppUris(baseUri);
-        expect(uris.upiUri).toBe(baseUri);
-        expect(uris.gpayUri).toBe('tez://upi/pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR&tn=Order%20CC12345');
-        expect(uris.phonepeUri).toBe('phonepe://pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR&tn=Order%20CC12345');
-        expect(uris.paytmUri).toBe('paytmmp://pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR&tn=Order%20CC12345');
+        const rawWithExtras = 'upi://pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR&tr=CC12345&mc=5812&tn=Order%20CC12345&url=https://cafe.test';
+        const uris = buildUpiAppUris(rawWithExtras);
+        expect(uris.upiUri).toBe('upi://pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR');
+        expect(uris.gpayUri).toBe('tez://upi/pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR');
+        expect(uris.phonepeUri).toBe('phonepe://pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR');
+        expect(uris.paytmUri).toBe('paytmmp://pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=160.00&cu=INR');
+        expect(uris.upiUri).not.toContain('&tr=');
+        expect(uris.upiUri).not.toContain('&mc=');
+        expect(uris.upiUri).not.toContain('&tn=');
+        expect(uris.upiUri).not.toContain('&url=');
         expect(buildUpiAppUris('https://evil.example').gpayUri).toBeNull();
     });
 
@@ -153,7 +157,10 @@ describe('Launch Fixes Phase 1: UPI cross-platform helpers, staff-only paid guar
         const orderBody = await orderRes.json();
         expect(orderBody.totalAmount).toBe(320);
         expect(orderBody.paymentStatus).toBe('pending');
-        expect(orderBody.upi?.upiUri).toContain('am=320.00');
+        expect(orderBody.upi?.upiUri).toBe('upi://pay?pa=cafe1%40okaxis&pn=Phase%201%20Cafe&am=320.00&cu=INR');
+        expect(orderBody.upi?.upiUri).not.toContain('&tn=');
+        expect(orderBody.upi?.upiUri).not.toContain('&tr=');
+        expect(orderBody.upi?.upiUri).not.toContain('&mc=');
 
         const claimRes = await claimPayment(
             makeReq(`http://localhost:3000/api/orders/public/${orderBody.id}/claim-payment`, {

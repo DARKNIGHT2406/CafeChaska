@@ -171,3 +171,12 @@ This document records security, schema, and product decisions made while impleme
   - Added **58mm** (`54mm` printable width) alongside **80mm** (`72mm` printable width) and **A4** (`185mm`), keeping `80mm` as the compact default.
   - Restricted printed receipt output strictly to bill essentials (`cafe name`, `address`, `GSTIN`, `invoice number`, `date`, `table`, `items`, `tax`, `total`, `payment status`).
 - **Additive Schema `009_cafe_address.sql`:** Added nullable `cafes.address` (`TEXT DEFAULT ''`) exposed cleanly in Settings, `/api/cafe/settings`, `/api/auth/me`, `/api/tables/[id]/[tableId]`, and `/api/orders/public/[orderId]` with `42703` backward-compatible fallbacks if migration `009` has not run yet.
+
+
+---
+
+## 22. Launch Fixes Phase 3 — Super-Admin Add Cafe, >250 Paging & Account Recovery
+- **Server-Side Search & Paging Beyond 250 (`GET /api/superadmin/cafes`, `/superadmin` UI):** Replaced the hardcoded `LIMIT 250` + in-memory filter with SQL `ILIKE` search across cafe `slug`, `name`, and owner `email`, plus SQL `LIMIT`/`OFFSET` pagination (`page`, `pageSize` 10–100, `totalCount`, `totalPages`).
+- **Transactional Cafe Provisioning (`POST /api/superadmin/cafes`, `/superadmin` UI):** Added **Add Cafe** (`cafeName`, `ownerName`, `email`, `phone`, `planCode`, trial/active mode) creating `cafes`, `cafe_users` (`role = 'owner'`), `subscriptions`, `platform_audit_logs`, and `cafe_audit_logs` in a single atomic transaction using a cryptographically random password (`bcrypt` cost 12, `must_change_password = true`, 72h expiry, never `password = slug`), shown once in the admin UI.
+- **Email Unconfigured Error Clarity (`forgot-password`, `verify-email`):** `POST /api/auth/forgot-password` now returns HTTP `503` before any DB user lookup when `isEmailDeliveryConfigured()` is false (keeping anti-enumeration intact while clearly telling owners email recovery is unconfigured), and `/forgot-password` + `/[cafe_slug]/verify-email` display configuration/delivery failures loudly instead of swallowing them.
+- **Expiring Super-Admin Fallback Password (`010_superadmin_temp_password.sql`, `issue_temp_password`):** Added `cafe_users.temp_password_expires_at` (`TIMESTAMPTZ`), re-authentication against `platform_admins.password_hash`, atomic rotation + `token_version` increment on both `cafe_users` and `cafes` (revoking all old sessions), forced password change (`must_change_password = true`), expiry enforcement on `/api/auth/login`, clearing expiry on password change/reset, and audit logging without secrets.

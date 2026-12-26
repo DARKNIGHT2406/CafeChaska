@@ -97,6 +97,11 @@ export async function POST(request) {
             RETURNING COALESCE(token_version, 1) AS token_version
         `;
         const nextVersion = Number(updatedUser[0]?.token_version || 2);
+        await sql`
+            UPDATE cafe_users
+            SET temp_password_expires_at = NULL
+            WHERE id = ${row.user_id} AND cafe_id = ${row.cafe_id}
+        `.catch(() => {});
 
         await sql`
             UPDATE cafes

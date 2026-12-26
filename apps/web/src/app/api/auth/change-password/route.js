@@ -108,6 +108,11 @@ export async function POST(request) {
         }
 
         const nextVersion = Number(updatedRows[0].token_version);
+        await sql`
+            UPDATE cafe_users
+            SET temp_password_expires_at = NULL
+            WHERE id = ${userId} AND cafe_id = ${cafeSlug}
+        `.catch(() => {});
         if (row.role === 'owner') {
             await sql`
                 UPDATE cafes

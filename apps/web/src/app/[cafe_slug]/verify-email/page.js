@@ -68,6 +68,10 @@ export default function VerifyEmailPage({ params }) {
                 setError(data.message || 'Could not resend verification code');
                 return;
             }
+            if (data.delivered === false) {
+                setError(data.message || 'Email delivery is not configured on this server.');
+                return;
+            }
             setMessage(data.message || 'A new 6-digit code has been sent to your email.');
         } catch {
             setError('Failed to resend verification code');

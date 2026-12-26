@@ -180,6 +180,11 @@ export async function PATCH(request) {
                 token_version = ${nextVersion}
             WHERE cafe_id = ${cafeSlug} AND role = 'owner'
         `.catch(() => {});
+        await sql`
+            UPDATE cafe_users
+            SET temp_password_expires_at = NULL
+            WHERE cafe_id = ${cafeSlug} AND role = 'owner'
+        `.catch(() => {});
 
         await Promise.all([
             clearPersistentRateLimit(sql, request, cafeLimitOpts),

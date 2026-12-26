@@ -23,8 +23,8 @@ export default function ForgotPasswordPage() {
                 body: JSON.stringify({ cafeId: cafeId.trim(), email: email.trim() }),
             });
             const data = await res.json().catch(() => ({}));
-            if (res.status === 429) {
-                throw new Error(data.message || 'Too many requests. Please try again later.');
+            if (!res.ok) {
+                throw new Error(data.message || 'Unable to process request right now.');
             }
             setSubmittedMessage(
                 data.message || 'If an account with a verified owner email matches, we sent a password reset link.'

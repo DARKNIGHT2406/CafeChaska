@@ -20,6 +20,10 @@ export default function SuperAdminCafeDetailPage({ params }) {
     const [message, setMessage] = useState('');
     const [trialDays, setTrialDays] = useState(14);
     const [selectedPlan, setSelectedPlan] = useState('');
+    const [reauthPassword, setReauthPassword] = useState('');
+    const [tempTtlHours, setTempTtlHours] = useState(24);
+    const [issuedTempPassword, setIssuedTempPassword] = useState(null);
+    const [copiedTempPw, setCopiedTempPw] = useState(false);
 
     const refreshDetail = useCallback(async () => {
         try {
@@ -81,12 +85,33 @@ export default function SuperAdminCafeDetailPage({ params }) {
                 setError(data.message || 'Action failed');
                 return;
             }
+            if (payload.action === 'issue_temp_password' && data.temporaryPassword) {
+                setIssuedTempPassword({
+                    temporaryPassword: data.temporaryPassword,
+                    expiresInHours: data.expiresInHours || 24,
+                    username: data.username || 'owner',
+                });
+                setReauthPassword('');
+                setCopiedTempPw(false);
+            }
             setMessage(data.message || 'Action completed');
             await refreshDetail();
         } catch {
             setError('Failed to execute action');
         } finally {
             setBusy(false);
+        }
+    };
+
+    const handleCopyTempPw = async (pw) => {
+        try {
+            if (navigator?.clipboard?.writeText) {
+                await navigator.clipboard.writeText(pw);
+                setCopiedTempPw(true);
+                setTimeout(() => setCopiedTempPw(false), 2000);
+            }
+        } catch {
+            // Ignore clipboard failures
         }
     };
 
@@ -229,6 +254,97 @@ export default function SuperAdminCafeDetailPage({ params }) {
                         Email Owner Password Reset Link
                     </button>
                 </div>
+            </section>
+
+            <section className="bg-white rounded-2xl border border-wood/15 p-6 shadow-sm space-y-4">
+                <div>
+                    <h2 className="text-lg font-bold text-dark">Account Recovery Fallback (When Email Fails)</h2>
+                    <p className="text-xs text-dark/60 mt-0.5">
+                        Re-authenticate with your super-admin password to issue a one-time expiring temporary owner password. This immediately logs out all old owner sessions and forces a password change on login.
+                    </p>
+                </div>
+
+                {issuedTempPassword?.temporaryPassword && (
+                    <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-amber-950">
+                                Temporary Password for {cafe.slug} ({issuedTempPassword.username}) — Shown Once Only
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => setIssuedTempPassword(null)}
+                                className="text-xs underline text-amber-900"
+                            >
+                                Clear
+                            </button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <code className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-mono text-sm font-bold text-dark select-all">
+                                {issuedTempPassword.temporaryPassword}
+                            </code>
+                            <button
+                                type="button"
+                                onClick={() => handleCopyTempPw(issuedTempPassword.temporaryPassword)}
+                                className="px-3 py-1.5 rounded-lg bg-wood text-cream text-xs font-bold hover:opacity-90"
+                            >
+                                {copiedTempPw ? 'Copied!' : 'Copy'}
+                            </button>
+                        </div>
+                        <p className="text-[11px] text-amber-900">
+                            Expires in {issuedTempPassword.expiresInHours} hours. Prior sessions revoked; owner must set a new password upon sign-in.
+                        </p>
+                    </div>
+                )}
+
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        runAction({
+                            action: 'issue_temp_password',
+                            adminPassword: reauthPassword,
+                            ttlHours: Number(tempTtlHours) || 24,
+                        });
+                    }}
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
+                >
+                    <div>
+                        <label htmlFor="superadmin-reauth-pw" className="block text-xs font-semibold text-dark/75 mb-1">
+                            Your Super-Admin Password (Required)
+                        </label>
+                        <input
+                            id="superadmin-reauth-pw"
+                            type="password"
+                            required
+                            value={reauthPassword}
+                            onChange={(e) => setReauthPassword(e.target.value)}
+                            placeholder="Enter current platform password"
+                            className="w-full px-3 py-2 rounded-xl border border-wood/20 text-sm focus:border-wood focus:outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="temp-pw-ttl" className="block text-xs font-semibold text-dark/75 mb-1">
+                            Expiry Window
+                        </label>
+                        <select
+                            id="temp-pw-ttl"
+                            value={tempTtlHours}
+                            onChange={(e) => setTempTtlHours(Number(e.target.value))}
+                            className="w-full px-3 py-2 rounded-xl border border-wood/20 bg-white text-sm focus:border-wood focus:outline-none"
+                        >
+                            <option value={6}>6 hours</option>
+                            <option value={24}>24 hours</option>
+                            <option value={48}>48 hours</option>
+                            <option value={72}>72 hours</option>
+                        </select>
+                    </div>
+                    <button
+                        type="submit"
+                        disabled={busy || !reauthPassword}
+                        className="px-4 py-2 rounded-xl bg-dark text-white text-xs font-bold hover:bg-wood transition-colors disabled:opacity-50"
+                    >
+                        {busy ? 'Issuing...' : 'Issue Expiring Temp Password'}
+                    </button>
+                </form>
             </section>
 
             <section className="grid grid-cols-1 md:grid-cols-2 gap-6">

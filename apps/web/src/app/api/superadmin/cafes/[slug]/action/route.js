@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { ensureSchema, getSql } from '@/lib/db';
 import { recordCafeAudit } from '@/lib/auditLog';
+import { generateRandomTempPassword } from '@/lib/cafeProvisioning';
 import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { recordPlatformAudit, requirePlatformAdmin } from '@/lib/platformAuth';
 import { getClientIp } from '@/lib/rateLimit';
@@ -10,6 +12,8 @@ import { verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
+
+const BCRYPT_COST = 12;
 
 const ActionSchema = z.discriminatedUnion('action', [
     z.object({
@@ -29,6 +33,11 @@ const ActionSchema = z.discriminatedUnion('action', [
     }),
     z.object({
         action: z.literal('generate_reset_link'),
+    }),
+    z.object({
+        action: z.literal('issue_temp_password'),
+        adminPassword: z.string().min(1, 'Platform administrator password is required').max(128),
+        ttlHours: z.number().int().min(1).max(72).default(24),
     }),
 ]);
 
@@ -189,6 +198,121 @@ export async function POST(request, context) {
                 expiresInMinutes: 30,
                 message: "One-time password reset link sent to the owner's verified email.",
             };
+        } else if (input.action === 'issue_temp_password') {
+            const adminRows = await sql`
+                SELECT id, password_hash, is_active
+                FROM platform_admins
+                WHERE id = ${auth.admin.id}
+                LIMIT 1
+            `;
+            const adminRow = adminRows[0];
+            const reauthOk = Boolean(
+                adminRow &&
+                adminRow.is_active !== false &&
+                (await bcrypt.compare(input.adminPassword, adminRow.password_hash))
+            );
+            if (!reauthOk) {
+                await recordPlatformAudit(sql, {
+                    adminId: auth.admin.id,
+                    adminEmail: auth.admin.email,
+                    action: 'platform_issue_temp_password_reauth_failed',
+                    targetCafeSlug: slug,
+                    ip,
+                    details: 'invalid_platform_password',
+                });
+                return NextResponse.json(
+                    { message: 'Re-authentication failed: invalid platform administrator password' },
+                    { status: 401 }
+                );
+            }
+
+            // Ensure owner row exists in cafe_users for legacy cafes before setting temporary password
+            await sql`
+                INSERT INTO cafe_users (
+                    id, cafe_id, name, username, email, password_hash, role,
+                    is_active, must_change_password, token_version, created_at
+                )
+                SELECT
+                    ${`owner-${slug}`},
+                    c.slug,
+                    COALESCE(NULLIF(TRIM(c.name), ''), c.slug),
+                    'owner',
+                    c.owner_email,
+                    c.password,
+                    'owner',
+                    true,
+                    false,
+                    COALESCE(c.token_version, 1),
+                    COALESCE(c.created_at, NOW())
+                FROM cafes c
+                WHERE c.slug = ${slug}
+                ON CONFLICT (cafe_id, username) DO NOTHING
+            `.catch(() => {});
+
+            const ownerRows = await sql`
+                SELECT id
+                FROM cafe_users
+                WHERE cafe_id = ${slug} AND role = 'owner'
+                LIMIT 1
+            `;
+            if (ownerRows.length === 0) {
+                return NextResponse.json(
+                    { message: 'Owner user record not found in cafe_users; run migration 003 first' },
+                    { status: 404 }
+                );
+            }
+            const owner = ownerRows[0];
+            const temporaryPassword = generateRandomTempPassword(slug, cafeRows[0].name || slug);
+            const hashedTemp = await bcrypt.hash(temporaryPassword, BCRYPT_COST);
+            const expiresHours = input.ttlHours;
+            const expiresAtIso = new Date(Date.now() + expiresHours * 3600_000).toISOString();
+
+            let updatedUsers;
+            try {
+                updatedUsers = await sql.transaction((tx) => [
+                    tx`
+                        UPDATE cafe_users
+                        SET
+                            password_hash = ${hashedTemp},
+                            must_change_password = true,
+                            temp_password_expires_at = ${expiresAtIso}::timestamptz,
+                            is_active = true,
+                            token_version = COALESCE(token_version, 1) + 1
+                        WHERE id = ${owner.id} AND cafe_id = ${slug}
+                        RETURNING COALESCE(token_version, 1) AS token_version
+                    `,
+                    tx`
+                        UPDATE cafes
+                        SET
+                            password = ${hashedTemp},
+                            token_version = COALESCE(token_version, 1) + 1
+                        WHERE slug = ${slug}
+                    `,
+                ]);
+            } catch (colErr) {
+                if (colErr?.code === '42703') {
+                    return NextResponse.json(
+                        { message: 'Temporary password expiry requires database migration 010. Run npm run migrate first.' },
+                        { status: 503 }
+                    );
+                }
+                throw colErr;
+            }
+
+            if (!updatedUsers?.[0]?.length) {
+                return NextResponse.json({ message: 'Failed to update owner temporary password' }, { status: 500 });
+            }
+
+            auditDetails = `ownerUserId=${owner.id};expiresHours=${expiresHours};revokedSessions=true`;
+            resultPayload = {
+                ok: true,
+                temporaryPassword,
+                username: 'owner',
+                expiresAt: expiresAtIso,
+                expiresInHours: expiresHours,
+                revokedOldSessions: true,
+                message: `One-time expiring temporary password generated for "${slug}" (valid ${expiresHours}h). All prior owner sessions were logged out and password change will be required on login.`,
+            };
         }
 
         await Promise.all([
@@ -213,7 +337,7 @@ export async function POST(request, context) {
             }),
         ]);
 
-        return NextResponse.json(resultPayload);
+        return NextResponse.json(resultPayload, { headers: { 'Cache-Control': 'no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/cafes/[slug]/action', message: 'Platform cafe action error' });
         return NextResponse.json({ message: 'Failed to execute platform action' }, { status: 500 });

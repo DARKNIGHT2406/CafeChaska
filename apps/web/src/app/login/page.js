@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ShieldCheck } from 'lucide-react';
 import LegalFooter from '@/components/LegalFooter';
 import { API_URL } from '@/config';
 import { getDefaultRouteForRole } from '@/lib/permissions';
@@ -176,7 +177,17 @@ export default function LoginPage() {
                     )}
                 </div>
 
-                <LegalFooter className="mt-4 pt-3 border-t border-wood/10 pb-0" />
+                <div className="mt-4 pt-3 border-t border-wood/10 flex flex-col items-center gap-3">
+                    <Link
+                        href="/superadmin/login"
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-wood/25 bg-cream/40 text-xs font-semibold text-dark/75 hover:text-wood hover:border-wood transition-colors"
+                    >
+                        <ShieldCheck size={14} />
+                        Admin Login
+                    </Link>
+
+                    <LegalFooter className="!py-0" />
+                </div>
             </div>
         </div>
     );

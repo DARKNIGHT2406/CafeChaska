@@ -33,4 +33,11 @@ describe('Public Landing Page (/) & Routing Config', () => {
         expect(pageSrc).not.toContain('getSql');
         expect(pageSrc).not.toContain('ensureSchema');
     });
+
+    it('includes an Admin Login link on /login pointing to /superadmin/login without altering cafe sign-in form', () => {
+        const loginSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/login/page.js'), 'utf8');
+        expect(loginSrc).toContain('href="/superadmin/login"');
+        expect(loginSrc).toContain('Admin Login');
+        expect(loginSrc).toContain('/api/auth/login');
+    });
 });

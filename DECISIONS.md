@@ -222,3 +222,13 @@ This document records security, schema, and product decisions made while impleme
 - **Ledger-Backed Stock Changes:** Every ingredient opening balance (`> 0`), purchase bill (`kg/g`, `l/ml`, `dozen/pcs` normalized via `convertToBaseUnit`), wastage entry, and physical stock count writes an append-only row to `stock_ledger` with signed `change_qty` and `balance_after` in the same database transaction.
 - **Physical Count Variance:** Reconciling actual count computes `variance = actual - theoretical` (`shortage` | `excess` | `matched`) and records a `physical_adjustment` ledger row cleanly.
 - **SOP Deletion Integrity:** Ingredients referenced by `menu_item_recipes` cannot be deleted (`409`) until removed from all SOP mappings.
+
+
+---
+
+## 28. Recipe-Based Auto-Inventory Deduction — Phase 3 Order Hooks & Idempotency
+- **Single Deduction Trigger (`completed` OR `paid`, guarded by DB index):** Wired `syncRecipeInventoryOnOrderUpdate` (`src/lib/recipeOrderDeduction.ts`) into all order state transitions (`approve_payment`, `reject_payment`, and general `PATCH` status/payment updates in `src/app/api/orders/[cafeId]/[orderId]/status/route.js`). Deduction activates strictly when `cafes.recipe_inventory_enabled = true`.
+- **Two-Layer Idempotency:** Every deduction writes `stock_ledger` with `reason = 'order_deduct'` and `ref_id = <orderId>:<ingredientId>`, protected by the partial unique index `idx_stock_ledger_order_idempotency` (`ON CONFLICT DO NOTHING`), and updates `ingredients.current_stock` only if the corresponding `stock_ledger` row was newly inserted in the same transaction. Transitioning an order from `paid` -> `preparing` -> `ready` -> `completed` never double-deducts.
+- **Cancel Reversal:** Cancelling an order that already triggered `order_deduct` automatically restores the deducted quantities via `order_cancel_reversal` rows keyed on the same `<orderId>:<ingredientId>` uniqueness index, so repeated cancel calls remain idempotent.
+- **Graceful Degradation:** Missing migration (`42703` / `42P01`) skips recipe deduction safely so order processing never fails during staggered rollouts.
+

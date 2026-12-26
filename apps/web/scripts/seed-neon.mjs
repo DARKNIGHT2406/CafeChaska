@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { neon } from '@neondatabase/serverless';
+import { assertAppEnvLabel, confirmDatabaseWrite } from './dbSafetyPrompt.mjs';
 
 function loadEnvLocal() {
     const envPath = path.join(process.cwd(), '.env.local');
@@ -26,6 +27,8 @@ function loadEnvLocal() {
 
 loadEnvLocal();
 
+const seedEnvLabel = assertAppEnvLabel({ operationType: 'seed' });
+
 const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
 if (!dbUrl) {
     console.error('DATABASE_URL missing in environment or .env.local');
@@ -35,6 +38,11 @@ if (!dbUrl) {
 const sql = neon(dbUrl);
 
 async function run() {
+    await confirmDatabaseWrite({
+        dbUrl,
+        actionLabel: `seed demo data (${seedEnvLabel})`,
+    });
+
     await sql`
         CREATE TABLE IF NOT EXISTS cafes (
             id TEXT PRIMARY KEY,

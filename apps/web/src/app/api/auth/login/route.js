@@ -10,6 +10,7 @@ import {
     incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -84,7 +85,7 @@ export async function POST(request) {
             try {
                 userRows = await sql`
                     SELECT u.id, u.cafe_id, u.name, u.username, u.email, u.email_verified_at, u.password_hash, u.role,
-                           u.is_active, u.must_change_password,
+                           u.is_active, u.must_change_password, u.temp_password_expires_at,
                            COALESCE(u.email_verification_required, false) AS email_verification_required,
                            COALESCE(u.token_version, 1) AS token_version,
                            c.id AS cafe_row_id, c.slug AS cafe_slug, c.name AS cafe_name, c.logo_url, c.theme
@@ -128,6 +129,7 @@ export async function POST(request) {
                     role: row.role,
                     isActive: row.is_active !== false,
                     mustChangePassword: Boolean(row.must_change_password),
+                    tempPasswordExpiresAt: row.temp_password_expires_at || null,
                     emailVerificationRequired: Boolean(row.email_verification_required && !row.email_verified_at),
                     tokenVersion: Number(row.token_version),
                 };
@@ -207,6 +209,29 @@ export async function POST(request) {
             return NextResponse.json({ message: 'Invalid Cafe ID or password' }, { status: 401 });
         }
 
+        if (matchedUser.mustChangePassword && matchedUser.tempPasswordExpiresAt) {
+            const expMs = new Date(matchedUser.tempPasswordExpiresAt).getTime();
+            if (!Number.isNaN(expMs) && expMs <= Date.now()) {
+                await recordCafeAudit(sql, {
+                    cafeSlug: matchedCafe.slug,
+                    actorUserId: matchedUser.id,
+                    actorName: matchedUser.username,
+                    actorRole: matchedUser.role,
+                    action: 'login_temp_password_expired',
+                    targetType: 'cafe_user',
+                    targetId: matchedUser.id,
+                    ip,
+                });
+                return NextResponse.json(
+                    {
+                        message: 'Temporary password has expired. Ask your platform administrator to issue a new temporary password or use Forgot Password.',
+                        code: 'TEMP_PASSWORD_EXPIRED',
+                    },
+                    { status: 401 }
+                );
+            }
+        }
+
         if (matchedUser.fromLegacyFallback && cafeUsersAvailable) {
             await sql`
                 INSERT INTO cafe_users (
@@ -257,7 +282,7 @@ export async function POST(request) {
         });
         return attachAuthCookie(response, token, request);
     } catch (err) {
-        console.error('Login Error:', err);
+        captureServerError({ err, route: '/api/auth/login', message: 'Login Error' });
         return NextResponse.json({ message: 'Login failed' }, { status: 500 });
     }
 }

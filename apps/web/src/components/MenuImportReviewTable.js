@@ -173,10 +173,11 @@ export default function MenuImportReviewTable({
                             {/* Category, Name, Price */}
                             <div className="md:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                 <div>
-                                    <label className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
+                                    <label htmlFor={`ocr-cat-${row.tempId}`} className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
                                         Category
                                     </label>
                                     <input
+                                        id={`ocr-cat-${row.tempId}`}
                                         type="text"
                                         list={datalistId}
                                         maxLength={60}
@@ -186,10 +187,11 @@ export default function MenuImportReviewTable({
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
+                                    <label htmlFor={`ocr-price-${row.tempId}`} className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
                                         Price (₹)
                                     </label>
                                     <input
+                                        id={`ocr-price-${row.tempId}`}
                                         type="number"
                                         min={0}
                                         max={99999}
@@ -200,10 +202,11 @@ export default function MenuImportReviewTable({
                                     />
                                 </div>
                                 <div className="sm:col-span-2">
-                                    <label className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
+                                    <label htmlFor={`ocr-name-${row.tempId}`} className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
                                         Item Name
                                     </label>
                                     <input
+                                        id={`ocr-name-${row.tempId}`}
                                         type="text"
                                         maxLength={100}
                                         value={row.name}
@@ -217,10 +220,11 @@ export default function MenuImportReviewTable({
                             {/* Description + Delete */}
                             <div className="md:col-span-5 flex items-end gap-2">
                                 <div className="flex-1">
-                                    <label className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
+                                    <label htmlFor={`ocr-desc-${row.tempId}`} className="block text-[10px] font-bold uppercase text-dark/50 mb-1">
                                         Description (optional)
                                     </label>
                                     <textarea
+                                        id={`ocr-desc-${row.tempId}`}
                                         rows={2}
                                         maxLength={250}
                                         value={row.description}

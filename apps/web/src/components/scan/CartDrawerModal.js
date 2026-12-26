@@ -53,8 +53,20 @@ export default function CartDrawerModal({
             )}
 
             {isCartOpen && (
-                <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-                    <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl animate-in slide-in-from-bottom-full duration-300 max-h-[92vh] max-h-[92dvh] flex flex-col overflow-hidden">
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Your Cart"
+                    onClick={onCloseCart}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Escape') onCloseCart();
+                    }}
+                    className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl animate-in slide-in-from-bottom-full duration-300 max-h-[92vh] max-h-[92dvh] flex flex-col overflow-hidden"
+                    >
                         <div className="flex justify-between items-center mb-3 shrink-0">
                             <div>
                                 <h2 className="text-2xl font-bold text-dark">Your Cart</h2>
@@ -199,7 +211,7 @@ export default function CartDrawerModal({
                             <button
                                 type="button"
                                 onClick={onPlaceOrder}
-                                disabled={orderStatus === 'processing'}
+                                disabled={orderStatus === 'processing' || cart.length === 0}
                                 className="w-full bg-wood text-cream py-3.5 sm:py-4 rounded-xl font-bold text-base sm:text-lg hover:brightness-110 active:scale-[0.98] transition-all flex justify-center items-center gap-2 shadow-lg shadow-wood/20 disabled:opacity-70"
                             >
                                 {orderStatus === 'processing'

@@ -1,5 +1,10 @@
+import { withSentryConfig } from '@sentry/nextjs/config';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+    outputFileTracingIncludes: {
+        '/api/health/deep': ['./migrations/*.sql'],
+    },
     images: {
         remotePatterns: [
             {
@@ -17,6 +22,7 @@ const nextConfig = {
             {
                 source: '/(.*)',
                 headers: [
+                    { key: 'Strict-Transport-Security', value: 'max-age=15552000' },
                     { key: 'X-Content-Type-Options', value: 'nosniff' },
                     { key: 'X-Frame-Options', value: 'DENY' },
                     { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
@@ -54,4 +60,14 @@ const nextConfig = {
     },
 };
 
-export default nextConfig;
+const hasSentryAuthToken = Boolean(process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_AUTH_TOKEN.trim());
+
+export default hasSentryAuthToken
+    ? withSentryConfig(nextConfig, {
+          silent: true,
+          org: process.env.SENTRY_ORG,
+          project: process.env.SENTRY_PROJECT,
+          authToken: process.env.SENTRY_AUTH_TOKEN,
+          telemetry: false,
+      })
+    : nextConfig;

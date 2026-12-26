@@ -6,6 +6,7 @@ import { recordCafeAudit } from '@/lib/auditLog';
 import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError, logWarn } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -89,25 +90,6 @@ export async function POST(request) {
                 ON CONFLICT (cafe_id, username) DO NOTHING
             `;
         }
-        const prevEmail = String(existingRows[0]?.email || '').toLowerCase();
-        const emailChanged = prevEmail !== cleanEmail;
-
-        await sql`
-            UPDATE cafe_users
-            SET
-                email = ${cleanEmail},
-                phone = ${cleanPhone},
-                email_verified_at = CASE WHEN ${emailChanged} THEN NULL ELSE email_verified_at END
-            WHERE id = ${auth.user.id} AND cafe_id = ${auth.cafe.slug}
-        `;
-        await sql`
-            UPDATE cafes
-            SET
-                owner_email = ${cleanEmail},
-                owner_phone = ${cleanPhone},
-                owner_email_verified_at = CASE WHEN ${emailChanged} THEN NULL ELSE owner_email_verified_at END
-            WHERE slug = ${auth.cafe.slug}
-        `;
 
         const code = String(crypto.randomInt(100000, 1000000));
         const codeHash = hashSecretToken(`${auth.user.id}:${cleanEmail}:${code}`);
@@ -161,7 +143,7 @@ export async function POST(request) {
                         { status: 503 }
                     );
                 }
-                console.warn(`[DEV EMAIL NOTICE] Verification email delivery skipped for ${auth.cafe.slug} (missing RESEND_API_KEY or MAIL_FROM).`);
+                logWarn({ route: '/api/cafe/contact/request-code', cafeSlug: auth.cafe.slug, code: 'EMAIL_SKIPPED', message: 'Verification email delivery skipped (missing RESEND_API_KEY or MAIL_FROM)' });
                 return NextResponse.json({
                     message: 'Email provider is not configured in dev/test mode; verification email was not sent externally.',
                     delivered: false,
@@ -184,6 +166,19 @@ export async function POST(request) {
             );
         }
 
+        if (cleanPhone) {
+            await sql`
+                UPDATE cafe_users
+                SET phone = ${cleanPhone}
+                WHERE id = ${auth.user.id} AND cafe_id = ${auth.cafe.slug}
+            `;
+            await sql`
+                UPDATE cafes
+                SET owner_phone = ${cleanPhone}
+                WHERE slug = ${auth.cafe.slug}
+            `;
+        }
+
         return NextResponse.json({
             message: 'Verification code sent to your email.',
             delivered: true,
@@ -198,7 +193,7 @@ export async function POST(request) {
                 { status: 503 }
             );
         }
-        console.error('Request contact verification error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/cafe/contact/request-code', message: 'Request contact verification error' });
         return NextResponse.json({ message: 'Failed to send verification code' }, { status: 500 });
     }
 }

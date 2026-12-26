@@ -5,6 +5,7 @@ import { formatVerifiedByActor, PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import { getClientIp } from '@/lib/rateLimit';
 import { recordPaymentAudit } from '@/lib/paymentAudit';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -238,7 +239,7 @@ export async function PATCH(request, context) {
 
         return NextResponse.json(mapOrder(rows[0]));
     } catch (err) {
-        console.error('Update order status error:', err?.code || err?.message || 'unknown');
+        captureServerError({ err, route: '/api/orders/[cafeId]/[orderId]/status', message: 'Update order status error' });
         return NextResponse.json({ message: 'Failed to update order status' }, { status: 500 });
     }
 }

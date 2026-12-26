@@ -1,5 +1,6 @@
 // DRAFT - must be reviewed by a lawyer before launch
 import LegalLayout from '@/components/LegalLayout';
+import { LEGAL_CONFIG } from '@/lib/legalConfig';
 
 export const metadata = {
     title: 'Refund & Cancellation Policy | Cafe Chaska',
@@ -10,7 +11,7 @@ export default function RefundPolicyPage() {
         <LegalLayout title="Refund & Cancellation Policy">
             <p>
                 This policy applies separately to (a) SaaS platform subscriptions paid by cafe owners to{' '}
-                <strong>{'{{COMPANY_NAME}}'}</strong>, and (b) food and beverage orders placed by customers at cafes.
+                <strong>{LEGAL_CONFIG.companyName}</strong>, and (b) food and beverage orders placed by customers at cafes.
             </p>
 
             <section className="space-y-2">
@@ -28,7 +29,11 @@ export default function RefundPolicyPage() {
                     <li>
                         <strong>Refunds:</strong> Subscription fees for completed or ongoing partial billing periods are
                         generally non-refundable unless duplicate/erroneous billing occurred due to a verified technical
-                        error. For billing support, email <strong>{'{{SUPPORT_EMAIL}}'}</strong> within 7 days of charge.
+                        error. For billing support, email{' '}
+                        <a href={`mailto:${LEGAL_CONFIG.supportEmail}`} className="font-semibold text-wood hover:underline">
+                            {LEGAL_CONFIG.supportEmail}
+                        </a>{' '}
+                        within 7 days of charge.
                     </li>
                 </ul>
             </section>

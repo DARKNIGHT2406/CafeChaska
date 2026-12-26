@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
 import { assignGstInvoiceNumberIfEnabled } from '@/lib/gstInvoice';
 import { verifyOrderToken } from '@/lib/paymentAudit';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -38,7 +39,7 @@ export async function POST(request, context) {
 
         return NextResponse.json(result);
     } catch (err) {
-        console.error('Issue public invoice error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/orders/public/[orderId]/invoice', message: 'Issue public invoice error' });
         return NextResponse.json({ message: 'Failed to issue invoice number' }, { status: 500 });
     }
 }

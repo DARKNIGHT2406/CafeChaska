@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
-import { requireActiveSubscriptionWrite } from '@/lib/billing';
+import { isBillingEnabled, loadCafeEntitlement, requireActiveSubscriptionWrite } from '@/lib/billing';
 import { requireCafeAdmin, verifySameOrigin } from '@/lib/serverAuth';
 import { getCafeBySlug, updateCafeProfile } from '@/lib/cafeSettings';
 import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { buildUpiPaymentPayload } from '@/lib/upi';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -15,12 +16,17 @@ export async function GET(request) {
 
         await ensureSchema();
         const sql = getSql();
-        const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
-        if (billingErr) return billingErr;
 
         const cafe = await getCafeBySlug(auth.cafe.slug);
         if (!cafe) {
             return NextResponse.json({ message: 'Cafe not found' }, { status: 404 });
+        }
+
+        const billingEnabled = isBillingEnabled();
+        let entitlement = null;
+        if (billingEnabled) {
+            const loaded = await loadCafeEntitlement(sql, auth.cafe.slug);
+            entitlement = loaded?.entitlement || null;
         }
 
         const previewUpi = cafe.upiId
@@ -38,6 +44,8 @@ export async function GET(request) {
             cafe,
             previewUpi,
             dailyOrderCode,
+            billingEnabled,
+            entitlement,
             user: {
                 id: auth.user.id,
                 name: auth.user.name,
@@ -51,7 +59,7 @@ export async function GET(request) {
             },
         });
     } catch (err) {
-        console.error('Get cafe settings error:', err);
+        captureServerError({ err, route: '/api/cafe/settings', message: 'Get cafe settings error' });
         return NextResponse.json({ message: 'Failed to load cafe settings' }, { status: 500 });
     }
 }
@@ -78,6 +86,7 @@ export async function PATCH(request) {
             || Object.prototype.hasOwnProperty.call(body, 'logo_url');
         const incomingLogo = Object.prototype.hasOwnProperty.call(body, 'logoUrl') ? body.logoUrl : body.logo_url;
 
+        const hasAddressField = Object.prototype.hasOwnProperty.call(body, 'address');
         const hasOrderCodeField = Object.prototype.hasOwnProperty.call(body, 'orderCodeEnabled');
         const hasGstEnabledField = Object.prototype.hasOwnProperty.call(body, 'gstEnabled');
         const hasGstinField = Object.prototype.hasOwnProperty.call(body, 'gstin');
@@ -85,6 +94,7 @@ export async function PATCH(request) {
 
         const result = await updateCafeProfile(auth.cafe.slug, {
             name: body.name,
+            ...(hasAddressField ? { address: body.address } : {}),
             ...(hasLogoField ? { logoUrl: incomingLogo } : {}),
             ...(hasOrderCodeField ? { orderCodeEnabled: body.orderCodeEnabled } : {}),
             ...(hasGstEnabledField ? { gstEnabled: body.gstEnabled } : {}),
@@ -98,7 +108,7 @@ export async function PATCH(request) {
         const dailyOrderCode = result.cafe.orderCodeEnabled ? deriveDailyOrderCode(result.cafe.slug) : null;
         return NextResponse.json({ cafe: result.cafe, dailyOrderCode });
     } catch (err) {
-        console.error('Update cafe settings error:', err);
+        captureServerError({ err, route: '/api/cafe/settings', message: 'Update cafe settings error' });
         return NextResponse.json({ message: 'Failed to update cafe settings' }, { status: 500 });
     }
 }

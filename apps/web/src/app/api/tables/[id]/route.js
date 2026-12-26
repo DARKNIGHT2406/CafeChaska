@@ -5,6 +5,7 @@ import { ensureSchema, getSql, mapTable } from '@/lib/db';
 import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -72,7 +73,7 @@ export async function GET(request, context) {
         `;
         return NextResponse.json(rows.map(mapTable));
     } catch (err) {
-        console.error('List tables error:', err);
+        captureServerError({ err, route: '/api/tables/[id]', message: 'List tables error' });
         return NextResponse.json({ message: 'Failed to load tables' }, { status: 500 });
     }
 }
@@ -120,7 +121,7 @@ export async function POST(request, context) {
         `;
         return NextResponse.json(mapTable(rows[0]), { status: 201 });
     } catch (err) {
-        console.error('Create table error:', err);
+        captureServerError({ err, route: '/api/tables/[id]', message: 'Create table error' });
         return NextResponse.json({ message: 'Failed to create table' }, { status: 500 });
     }
 }
@@ -149,7 +150,7 @@ export async function DELETE(request, context) {
         }
         return NextResponse.json({ message: 'Table deleted' });
     } catch (err) {
-        console.error('Delete table error:', err);
+        captureServerError({ err, route: '/api/tables/[id]', message: 'Delete table error' });
         return NextResponse.json({ message: 'Failed to delete table' }, { status: 500 });
     }
 }

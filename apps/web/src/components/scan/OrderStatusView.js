@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import Image from 'next/image';
 import {
     CheckCircle2,
@@ -18,7 +18,14 @@ import CafeBrandLogo from '@/components/CafeBrandLogo';
 import PrintableBillModal from '@/components/PrintableBillModal';
 import { roundMoney } from '@/hooks/useTableScanOrders';
 import { ORDER_STEPS, formatTableLabel, getOrderStatusLabel } from '@/lib/tableOrderStorage';
-import { LATE_UTR_GRACE_MINUTES, LATE_UTR_GRACE_MS } from '@/lib/upi';
+import { buildUpiAppUris, detectClientDevicePlatform, LATE_UTR_GRACE_MINUTES, LATE_UTR_GRACE_MS } from '@/lib/upi';
+
+const subscribeClientPlatform = () => () => {};
+const getClientPlatformSnapshot = () =>
+    typeof navigator === 'undefined'
+        ? 'android'
+        : detectClientDevicePlatform(navigator.userAgent, navigator.maxTouchPoints);
+const getServerPlatformSnapshot = () => 'android';
 
 export default function OrderStatusView({
     tableInfo,
@@ -42,6 +49,38 @@ export default function OrderStatusView({
     onDismissOrder,
 }) {
     const [showBillModal, setShowBillModal] = useState(false);
+    const platform = useSyncExternalStore(
+        subscribeClientPlatform,
+        getClientPlatformSnapshot,
+        getServerPlatformSnapshot
+    );
+    const [copiedAmount, setCopiedAmount] = useState(false);
+
+    const handleCopyAmount = async () => {
+        if (!upiPayload?.amount) return;
+        const formatted = Number(upiPayload.amount).toFixed(2);
+        try {
+            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(formatted);
+            } else if (typeof document !== 'undefined') {
+                const ta = document.createElement('textarea');
+                ta.value = formatted;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+            }
+            setCopiedAmount(true);
+            setTimeout(() => setCopiedAmount(false), 2000);
+        } catch {
+            // Clipboard access may be blocked in unprivileged frames
+        }
+    };
+
+    const upiAppUris = upiPayload ? buildUpiAppUris(upiPayload.upiUri) : null;
 
     const isUpi = placedOrder.paymentMethod === 'upi';
     const pStatus = placedOrder.paymentStatus || 'pending';
@@ -206,31 +245,88 @@ export default function OrderStatusView({
                                 </div>
 
                                 <div className="grid grid-cols-1 gap-2 pt-1">
-                                    <a
-                                        href={upiPayload.upiUri}
-                                        className="w-full inline-flex items-center justify-center gap-2 bg-wood text-cream py-2.5 px-4 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
-                                    >
-                                        <ExternalLink size={16} />
-                                        Open UPI app
-                                    </a>
-                                    <div className="grid grid-cols-2 gap-2">
+                                    {platform === 'ios' && upiAppUris && (
+                                        <div className="space-y-2">
+                                            <div className="grid grid-cols-3 gap-1.5">
+                                                {upiAppUris.gpayUri && (
+                                                    <a
+                                                        href={upiAppUris.gpayUri}
+                                                        className="inline-flex items-center justify-center gap-1 bg-wood text-cream py-2.5 px-2 rounded-xl font-bold text-xs hover:opacity-90 transition-opacity"
+                                                    >
+                                                        <ExternalLink size={12} />
+                                                        GPay
+                                                    </a>
+                                                )}
+                                                {upiAppUris.phonepeUri && (
+                                                    <a
+                                                        href={upiAppUris.phonepeUri}
+                                                        className="inline-flex items-center justify-center gap-1 bg-wood text-cream py-2.5 px-2 rounded-xl font-bold text-xs hover:opacity-90 transition-opacity"
+                                                    >
+                                                        <ExternalLink size={12} />
+                                                        PhonePe
+                                                    </a>
+                                                )}
+                                                {upiAppUris.paytmUri && (
+                                                    <a
+                                                        href={upiAppUris.paytmUri}
+                                                        className="inline-flex items-center justify-center gap-1 bg-wood text-cream py-2.5 px-2 rounded-xl font-bold text-xs hover:opacity-90 transition-opacity"
+                                                    >
+                                                        <ExternalLink size={12} />
+                                                        Paytm
+                                                    </a>
+                                                )}
+                                            </div>
+                                            <p className="text-[11px] text-dark/65 leading-snug">
+                                                On iPhone, if an app button does not open, tap <strong>Download QR</strong> and scan from Photos inside your UPI app, or <strong>Copy UPI ID</strong>.
+                                            </p>
+                                        </div>
+                                    )}
+
+                                    {platform === 'android' && (
+                                        <a
+                                            href={upiPayload.upiUri}
+                                            className="w-full inline-flex items-center justify-center gap-2 bg-wood text-cream py-2.5 px-4 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
+                                        >
+                                            <ExternalLink size={16} />
+                                            Open UPI app
+                                        </a>
+                                    )}
+
+                                    {platform === 'desktop' && (
+                                        <div className="bg-white/90 border border-wood/15 rounded-xl px-3 py-2 text-[11px] text-dark/75">
+                                            Scan the QR above with GPay, PhonePe, or Paytm on your phone (desktop browsers cannot open <span className="font-mono">upi://</span> links directly).
+                                        </div>
+                                    )}
+
+                                    <div className="grid grid-cols-3 gap-1.5">
                                         <button
                                             type="button"
                                             onClick={handleDownloadQr}
-                                            className="inline-flex items-center justify-center gap-1.5 bg-white text-wood border border-wood/20 py-2 px-3 rounded-xl font-semibold text-xs hover:bg-cream transition-colors"
+                                            className="inline-flex items-center justify-center gap-1 bg-white text-wood border border-wood/20 py-2 px-2 rounded-xl font-semibold text-[11px] hover:bg-cream transition-colors"
                                         >
-                                            <Download size={14} />
-                                            Download QR
+                                            <Download size={13} />
+                                            Save QR
                                         </button>
                                         <button
                                             type="button"
                                             onClick={onCopyUpi}
-                                            className="inline-flex items-center justify-center gap-1.5 bg-white text-wood border border-wood/20 py-2 px-3 rounded-xl font-semibold text-xs hover:bg-cream transition-colors"
+                                            className="inline-flex items-center justify-center gap-1 bg-white text-wood border border-wood/20 py-2 px-2 rounded-xl font-semibold text-[11px] hover:bg-cream transition-colors"
                                         >
-                                            <Copy size={14} />
-                                            {copiedUpi ? 'Copied!' : 'Copy UPI ID'}
+                                            <Copy size={13} />
+                                            {copiedUpi ? 'Copied!' : 'Copy UPI'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleCopyAmount}
+                                            className="inline-flex items-center justify-center gap-1 bg-white text-wood border border-wood/20 py-2 px-2 rounded-xl font-semibold text-[11px] hover:bg-cream transition-colors"
+                                        >
+                                            <Copy size={13} />
+                                            {copiedAmount ? 'Copied!' : `₹${upiPayload.amount}`}
                                         </button>
                                     </div>
+                                    <p className="text-[10px] text-dark/55 leading-snug">
+                                        Note: For amounts above ₹2,000 or if gallery/link limits appear, pay via <strong>Copy UPI</strong> inside your UPI app and enter the 12-digit UTR below.
+                                    </p>
                                 </div>
                             </div>
                         ) : (
@@ -430,14 +526,16 @@ export default function OrderStatusView({
                     )}
                 </div>
 
-                <button
-                    type="button"
-                    onClick={() => setShowBillModal(true)}
-                    className="w-full inline-flex items-center justify-center gap-2 bg-cream text-wood border border-wood/25 py-2.5 px-4 rounded-xl font-bold text-xs hover:bg-cream/80 transition-colors"
-                >
-                    <Printer size={15} />
-                    View / Print Bill
-                </button>
+                {!isRejectedOrCancelled && !isExpired && (!isUpi || isPaid) && (
+                    <button
+                        type="button"
+                        onClick={() => setShowBillModal(true)}
+                        className="w-full inline-flex items-center justify-center gap-2 bg-cream text-wood border border-wood/25 py-2.5 px-4 rounded-xl font-bold text-xs hover:bg-cream/80 transition-colors"
+                    >
+                        <Printer size={15} />
+                        View / Print Bill
+                    </button>
+                )}
 
                 <div className="space-y-2">
                     {isExpired ? (
@@ -474,6 +572,7 @@ export default function OrderStatusView({
                     order={placedOrder}
                     cafeName={displayCafeName}
                     cafeLogoUrl={tableInfo?.cafeLogoUrl || null}
+                    cafeContact={tableInfo?.cafeAddress || ''}
                     tableNumber={displayTable}
                     orderToken={trackedOrders?.find((t) => t.orderId === placedOrder.id)?.paymentToken || ''}
                     onClose={() => setShowBillModal(false)}

@@ -10,6 +10,7 @@ export default function TableManagement({ params }) {
     const { cafe_slug } = use(params);
     const [tables, setTables] = useState([]);
     const [newTableNum, setNewTableNum] = useState('');
+    const [submitting, setSubmitting] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
 
@@ -66,7 +67,8 @@ export default function TableManagement({ params }) {
 
     const handleAddTable = async (e) => {
         e.preventDefault();
-        if (!newTableNum.trim()) return;
+        if (!newTableNum.trim() || submitting) return;
+        setSubmitting(true);
 
         try {
             const res = await fetch(`${API_URL}/api/tables/${cafe_slug}`, {
@@ -86,6 +88,8 @@ export default function TableManagement({ params }) {
             }
         } catch {
             setError('Error adding table');
+        } finally {
+            setSubmitting(false);
         }
     };
 
@@ -125,7 +129,7 @@ export default function TableManagement({ params }) {
             <p className="text-wood/60 mb-8">Manage tables and generate specific QR codes for ordering.</p>
 
             {/* Add Table Form */}
-            <div className="bg-white p-6 rounded-2xl shadow-sm border border-wood/10 mb-8 flex flex-col md:flex-row md:items-end gap-4">
+            <form onSubmit={handleAddTable} className="bg-white p-6 rounded-2xl shadow-sm border border-wood/10 mb-8 flex flex-col md:flex-row md:items-end gap-4">
                 <div className="flex-1">
                     <label htmlFor="new-table-number" className="block text-sm font-medium text-dark/70 mb-1">New Table Number / Name</label>
                     <input
@@ -137,12 +141,13 @@ export default function TableManagement({ params }) {
                     />
                 </div>
                 <button
-                    onClick={handleAddTable}
-                    className="bg-wood text-cream px-8 py-3 rounded-xl hover:opacity-90 transition-opacity font-medium h-[50px] w-full md:w-auto"
+                    type="submit"
+                    disabled={submitting || !newTableNum.trim()}
+                    className="bg-wood text-cream px-8 py-3 rounded-xl hover:opacity-90 transition-opacity font-medium h-[50px] w-full md:w-auto disabled:opacity-50"
                 >
-                    + Add Table
+                    {submitting ? 'Adding...' : '+ Add Table'}
                 </button>
-            </div>
+            </form>
 
             {/* Table Grid */}
             {error && (
@@ -169,8 +174,9 @@ export default function TableManagement({ params }) {
                             <div className="flex gap-2 w-full">
                                 <button
                                     type="button"
+                                    disabled={!table.qrCodeData}
                                     onClick={() => downloadQR(table.qrCodeData, table.tableNumber)}
-                                    className="flex-1 bg-cream text-wood py-2 rounded-lg hover:bg-wood/10 transition-colors font-medium border border-wood/20"
+                                    className="flex-1 bg-cream text-wood py-2 rounded-lg hover:bg-wood/10 transition-colors font-medium border border-wood/20 disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                     Download QR
                                 </button>

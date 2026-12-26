@@ -2,13 +2,14 @@ import { ensureSchema, getSql, mapOrder } from '@/lib/db';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth } from '@/lib/serverAuth';
 import {
-    selectUnemittedEvents,
-    SSE_OVERLAP_LOOKBACK_SECONDS,
+    pollSseOrderEvents,
     SSE_POLL_INTERVAL_MS,
 } from '@/lib/sseCursor';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function parseCursor(rawCursor) {
     if (!rawCursor || typeof rawCursor !== 'string') return null;
@@ -81,17 +82,13 @@ export async function GET(request, context) {
                 if (closed) break;
 
                 try {
-                    // 5-second lookback ensures same-timestamp ties & late-committed transactions are never skipped
-                    const changed = await sql`
-                        SELECT *,
-                               updated_at::text AS updated_at_raw,
-                               (EXTRACT(EPOCH FROM (updated_at - created_at)) * 1000) AS update_delta_ms
-                        FROM orders
-                        WHERE cafe_id = ${cafeId}
-                          AND updated_at >= (${cursorTs}::timestamptz - (${SSE_OVERLAP_LOOKBACK_SECONDS} * INTERVAL '1 second'))
-                        ORDER BY updated_at ASC, id ASC
-                    `;
-                    const events = selectUnemittedEvents(changed, emittedVersions, mapOrder);
+                    const { events } = await pollSseOrderEvents({
+                        sql,
+                        cafeId,
+                        cursorTs,
+                        emittedVersions,
+                        mapOrderFn: mapOrder,
+                    });
                     if (events.length > 0) {
                         for (const evt of events) {
                             send(`id: ${evt.id}\nevent: ${evt.eventName}\ndata: ${JSON.stringify(evt.order)}\n\n`);
@@ -101,7 +98,7 @@ export async function GET(request, context) {
                         send(': ping\n\n');
                     }
                 } catch (err) {
-                    console.error('SSE poll error:', err);
+                    captureServerError({ err, route: '/api/orders/[cafeId]/stream', message: 'SSE poll error' });
                     send(': ping\n\n');
                 }
             }

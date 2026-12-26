@@ -1,5 +1,6 @@
 // DRAFT - must be reviewed by a lawyer before launch
 import LegalLayout from '@/components/LegalLayout';
+import { LEGAL_CONFIG } from '@/lib/legalConfig';
 
 export const metadata = {
     title: 'Contact Us | Cafe Chaska',
@@ -15,16 +16,19 @@ export default function ContactPage() {
 
             <div className="bg-cream/50 border border-wood/15 rounded-xl p-5 space-y-2">
                 <p>
-                    <strong>Entity Name:</strong> {'{{COMPANY_NAME}}'}
+                    <strong>Entity Name:</strong> {LEGAL_CONFIG.companyName}
                 </p>
                 <p>
-                    <strong>Support Email:</strong> {'{{SUPPORT_EMAIL}}'}
+                    <strong>Support Email:</strong>{' '}
+                    <a href={`mailto:${LEGAL_CONFIG.supportEmail}`} className="text-wood font-medium hover:underline">
+                        {LEGAL_CONFIG.supportEmail}
+                    </a>
                 </p>
                 <p>
-                    <strong>Grievance Officer:</strong> {'{{GRIEVANCE_OFFICER}}'}
+                    <strong>Grievance Officer:</strong> {LEGAL_CONFIG.grievanceOfficer}
                 </p>
                 <p>
-                    <strong>Registered Address:</strong> {'{{ADDRESS}}'}
+                    <strong>Registered Address:</strong> {LEGAL_CONFIG.address}
                 </p>
             </div>
 

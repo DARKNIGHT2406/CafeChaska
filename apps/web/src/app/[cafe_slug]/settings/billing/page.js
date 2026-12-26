@@ -45,6 +45,7 @@ export default function BillingSettingsPage({ params }) {
     const [statusData, setStatusData] = useState(null);
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
+    const [pendingCheckout, setPendingCheckout] = useState(null);
     const [busyPlan, setBusyPlan] = useState('');
     const [canceling, setCanceling] = useState(false);
 
@@ -98,6 +99,7 @@ export default function BillingSettingsPage({ params }) {
         setBusyPlan(planCode);
         setError('');
         setMessage('');
+        setPendingCheckout(null);
         try {
             const res = await fetch(`${API_URL}/api/billing/subscribe`, {
                 method: 'POST',
@@ -110,11 +112,22 @@ export default function BillingSettingsPage({ params }) {
                 setError(data.message || 'Unable to start subscription checkout');
                 return;
             }
+            let opened = null;
             if (data.checkoutUrl && typeof window !== 'undefined') {
-                window.open(data.checkoutUrl, '_blank', 'noopener,noreferrer');
+                opened = window.open(data.checkoutUrl, '_blank', 'noopener,noreferrer');
+                setPendingCheckout({
+                    checkoutUrl: data.checkoutUrl,
+                    planCode,
+                    subscriptionId: data.subscriptionId || '',
+                    popupBlocked: !opened,
+                });
             }
             setMessage(
-                'Checkout link opened. Your subscription activates automatically as soon as Razorpay confirms payment.'
+                data.checkoutUrl
+                    ? opened
+                        ? 'Razorpay checkout opened in a new tab. Complete payment there — your subscription activates automatically.'
+                        : 'Checkout link created! Your browser blocked the popup tab, so click "Open Razorpay Checkout" below.'
+                    : 'Subscription created without a hosted checkout URL. Refresh status or contact support.'
             );
             await Promise.all([loadBilling(), refreshCafe()]);
         } catch {
@@ -183,6 +196,35 @@ export default function BillingSettingsPage({ params }) {
                 </div>
             )}
 
+            {pendingCheckout?.checkoutUrl && (
+                <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-sm text-amber-950">
+                        <p className="font-bold">Razorpay Checkout Ready ({pendingCheckout.planCode})</p>
+                        <p className="text-xs text-amber-900/80">
+                            {pendingCheckout.popupBlocked
+                                ? 'Popup was blocked by your browser — use one of the buttons to complete payment.'
+                                : 'If you closed the checkout tab, reopen it below.'}
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <a
+                            href={pendingCheckout.checkoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-wood text-cream text-xs font-bold hover:opacity-90"
+                        >
+                            Open Razorpay Checkout <ExternalLink size={13} />
+                        </a>
+                        <a
+                            href={pendingCheckout.checkoutUrl}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-wood/25 bg-white text-wood text-xs font-semibold hover:bg-cream"
+                        >
+                            Open in Current Tab
+                        </a>
+                    </div>
+                </div>
+            )}
+
             {loading ? (
                 <div className="bg-white rounded-2xl border border-wood/10 p-6 animate-pulse space-y-3">
                     <div className="h-5 w-44 bg-cream rounded" />
@@ -211,7 +253,10 @@ export default function BillingSettingsPage({ params }) {
                             <div>
                                 <p className="text-xs font-bold uppercase tracking-wider text-dark/50">Current Plan</p>
                                 <h2 className="text-2xl font-bold text-dark mt-0.5">
-                                    {subscription?.planName || entitlement?.planCode || 'Legacy Plan'}
+                                    {plans.find((p) => p.code === subscription?.planCode)?.name ||
+                                        (subscription?.planCode === 'legacy' || entitlement?.grandfathered
+                                            ? 'Legacy Plan'
+                                            : subscription?.planCode || 'Legacy Plan')}
                                 </h2>
                             </div>
                             <span
@@ -258,9 +303,10 @@ export default function BillingSettingsPage({ params }) {
                                 <Download size={14} /> Export Cafe Data (JSON)
                             </a>
 
-                            {subscription?.razorpaySubscriptionId &&
+                            {subscription?.hasRazorpaySubscription &&
                                 !subscription?.cancelAtPeriodEnd &&
-                                entitlement?.planCode !== 'legacy' && (
+                                !entitlement?.grandfathered &&
+                                subscription?.planCode !== 'legacy' && (
                                     <button
                                         type="button"
                                         disabled={canceling}
@@ -280,7 +326,12 @@ export default function BillingSettingsPage({ params }) {
                             <h2 className="text-lg font-bold text-dark">Available Plans</h2>
                         </div>
 
-                        {entitlement?.planCode === 'legacy' ? (
+                        {plans.length > 0 && statusData?.razorpayConfigured === false && (
+                            <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-xl text-xs">
+                                Online Razorpay checkout is pending server configuration (<code>RAZORPAY_KEY_ID</code> / <code>RAZORPAY_KEY_SECRET</code>). Contact support or add Razorpay keys to activate self-serve plan checkout.
+                            </div>
+                        )}
+                        {entitlement?.grandfathered || subscription?.planCode === 'legacy' ? (
                             <p className="text-sm text-dark/70">
                                 Your cafe is on the grandfathered <strong>Legacy Plan</strong> and will never be locked out. Contact support if you ever wish to switch plans.
                             </p>
@@ -291,8 +342,12 @@ export default function BillingSettingsPage({ params }) {
                                 {plans
                                     .filter((p) => p.code !== 'legacy')
                                     .map((plan) => {
-                                        const isCurrent = entitlement?.planCode === plan.code && entitlement?.effectiveStatus === 'active';
+                                        const isCurrent =
+                                            subscription?.planCode === plan.code &&
+                                            entitlement?.effectiveStatus === 'active';
                                         const limits = plan.limits || {};
+                                        const maxTables = limits.tables ?? limits.maxTables;
+                                        const maxTeam = limits.team ?? limits.maxMenuItems;
                                         return (
                                             <div
                                                 key={plan.code}
@@ -306,23 +361,31 @@ export default function BillingSettingsPage({ params }) {
                                                         </span>
                                                     </div>
                                                     <p className="text-xs text-dark/60 mt-2">
-                                                        {limits.maxTables ? `Up to ${limits.maxTables} tables` : 'Unlimited tables'} •{' '}
-                                                        {limits.maxMenuItems ? `Up to ${limits.maxMenuItems} menu items` : 'Unlimited menu items'}
+                                                        {maxTables ? `Up to ${maxTables} tables` : 'Unlimited tables'} •{' '}
+                                                        {limits.team
+                                                            ? `Up to ${limits.team} team members`
+                                                            : maxTeam
+                                                                ? `Up to ${maxTeam} menu items`
+                                                                : 'Unlimited menu items'}
                                                     </p>
                                                 </div>
 
                                                 <button
                                                     type="button"
-                                                    disabled={isCurrent || busyPlan === plan.code}
+                                                    disabled={isCurrent || busyPlan === plan.code || statusData?.razorpayConfigured === false || plan.hasRazorpayPlan === false}
                                                     onClick={() => handleSubscribe(plan.code)}
                                                     className="mt-4 w-full inline-flex items-center justify-center gap-1.5 bg-wood text-cream py-2.5 px-4 rounded-xl text-xs font-bold hover:opacity-90 disabled:opacity-50"
                                                 >
                                                     {isCurrent
                                                         ? 'Current Active Plan'
-                                                        : busyPlan === plan.code
-                                                            ? 'Opening Checkout...'
-                                                            : 'Choose Plan'}
-                                                    {!isCurrent && <ExternalLink size={13} />}
+                                                        : statusData?.razorpayConfigured === false
+                                                            ? 'Gateway Not Configured'
+                                                            : plan.hasRazorpayPlan === false
+                                                                ? 'Plan ID Not Configured'
+                                                                : busyPlan === plan.code
+                                                                    ? 'Opening Checkout...'
+                                                                    : 'Choose Plan'}
+                                                    {!isCurrent && statusData?.razorpayConfigured !== false && plan.hasRazorpayPlan !== false && <ExternalLink size={13} />}
                                                 </button>
                                             </div>
                                         );

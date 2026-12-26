@@ -1,0 +1,16 @@
+export const E2E_FIXTURES = {
+    cafeSlug: 'CAFE001',
+    cafeName: 'Cafe Chaska E2E',
+    ownerPassword: 'OwnerPassphrase!2026',
+    staffTempUsername: 'staff_temp',
+    staffTempPassword: 'TempStaffPass123!',
+    staffTempNewPassword: 'StaffUpdatedPass!2026',
+    staffActiveUsername: 'staff_active',
+    staffActivePassword: 'ActiveStaffPass!2026',
+    tableId: 'tbl-e2e-1',
+    itemName: 'E2E Cold Coffee',
+    itemPrice: 120,
+    suspendedSlug: 'CAFE_SUSP',
+    suspendedTableId: 'tbl-susp-1',
+    suspendedItemName: 'Masala Chai',
+};

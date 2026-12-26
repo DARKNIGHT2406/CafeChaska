@@ -217,7 +217,10 @@ export function CafeProvider({
                 throw new Error(data.message || 'Failed to update cafe settings');
             }
             if (data?.cafe) {
-                setCafe(data.cafe);
+                setCafe({
+                    ...data.cafe,
+                    ...(data.dailyOrderCode !== undefined ? { dailyOrderCode: data.dailyOrderCode } : {}),
+                });
             }
             return data.cafe;
         } catch (err) {

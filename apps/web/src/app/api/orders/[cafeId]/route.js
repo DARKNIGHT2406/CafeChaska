@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -48,7 +49,7 @@ export async function GET(request, context) {
 
         return NextResponse.json(result);
     } catch (err) {
-        console.error('List orders error:', err);
+        captureServerError({ err, route: '/api/orders/[cafeId]', message: 'List orders error' });
         return NextResponse.json({ message: 'Failed to load orders' }, { status: 500 });
     }
 }

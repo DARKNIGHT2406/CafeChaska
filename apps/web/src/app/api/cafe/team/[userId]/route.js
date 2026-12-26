@@ -8,6 +8,7 @@ import { recordCafeAudit } from '@/lib/auditLog';
 import { PERMISSIONS } from '@/lib/permissions';
 import { getClientIp } from '@/lib/rateLimit';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -126,7 +127,7 @@ export async function PATCH(request, context) {
             ...(temporaryPassword ? { temporaryPassword } : {}),
         });
     } catch (err) {
-        console.error('Update team user error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/cafe/team/[userId]', message: 'Update team user error' });
         return NextResponse.json({ message: 'Failed to update team member' }, { status: 500 });
     }
 }

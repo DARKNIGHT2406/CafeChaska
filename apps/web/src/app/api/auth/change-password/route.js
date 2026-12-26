@@ -15,6 +15,7 @@ import {
     signCafeToken,
     verifySameOrigin,
 } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -107,6 +108,11 @@ export async function POST(request) {
         }
 
         const nextVersion = Number(updatedRows[0].token_version);
+        await sql`
+            UPDATE cafe_users
+            SET temp_password_expires_at = NULL
+            WHERE id = ${userId} AND cafe_id = ${cafeSlug}
+        `.catch(() => {});
         if (row.role === 'owner') {
             await sql`
                 UPDATE cafes
@@ -141,7 +147,7 @@ export async function POST(request) {
         });
         return attachAuthCookie(response, freshToken, request);
     } catch (err) {
-        console.error('User password change error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/auth/change-password', message: 'User password change error' });
         return NextResponse.json({ message: 'Failed to update password' }, { status: 500 });
     }
 }

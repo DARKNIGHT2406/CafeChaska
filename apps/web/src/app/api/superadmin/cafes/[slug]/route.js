@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
 import { requirePlatformAdmin } from '@/lib/platformAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -111,7 +112,7 @@ export async function GET(request, context) {
             })),
         });
     } catch (err) {
-        console.error('Platform get cafe detail error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/superadmin/cafes/[slug]', message: 'Platform get cafe detail error' });
         return NextResponse.json({ message: 'Failed to load cafe details' }, { status: 500 });
     }
 }

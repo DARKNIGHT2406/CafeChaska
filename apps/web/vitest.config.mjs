@@ -13,6 +13,7 @@ export default defineConfig({
     test: {
         environment: 'node',
         globals: false,
+        exclude: ['**/node_modules/**', '**/e2e/**'],
         setupFiles: ['./tests/setup.mjs'],
         env: {
             DATABASE_URL: 'postgresql://dummy:dummy@localhost:5432/cafechaska_test',

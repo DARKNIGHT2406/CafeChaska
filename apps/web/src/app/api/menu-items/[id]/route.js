@@ -2,12 +2,19 @@ import { NextResponse } from 'next/server';
 import { isSafeMenuMediaUrl } from '@/lib/cafeValidation';
 import { ensureSchema, getSql, mapMenuItem } from '@/lib/db';
 import { requireActiveSubscriptionWrite } from '@/lib/billing';
+import {
+    buildMenuCacheHeaders,
+    canCachePublicCafeMenu,
+    getMenuCacheSeconds,
+    isFreshOrAuthenticatedMenuRequest,
+} from '@/lib/menuCache';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
-// GET /api/menu-items/:cafeId?categoryId=... (Public for QR menu)
+// GET /api/menu-items/:cafeId?categoryId=... (Public for QR menu; admin fetches pass ?fresh=1 / auth)
 export async function GET(request, context) {
     try {
         const { id: cafeId } = await context.params;
@@ -30,10 +37,23 @@ export async function GET(request, context) {
                 LIMIT 500
             `;
 
-        return NextResponse.json(rows.map(mapMenuItem));
+        const isFreshOrAuth = isFreshOrAuthenticatedMenuRequest(request);
+        const cacheSeconds = getMenuCacheSeconds();
+        const canCache =
+            !isFreshOrAuth &&
+            cacheSeconds > 0 &&
+            rows.length > 0 &&
+            (await canCachePublicCafeMenu(sql, cafeId));
+
+        return NextResponse.json(rows.map(mapMenuItem), {
+            headers: buildMenuCacheHeaders({ isFreshOrAuth, canCache, cacheSeconds }),
+        });
     } catch (err) {
-        console.error('List menu items error:', err);
-        return NextResponse.json({ message: 'Failed to load menu items' }, { status: 500 });
+        captureServerError({ err, route: '/api/menu-items/[id]', message: 'List menu items error' });
+        return NextResponse.json(
+            { message: 'Failed to load menu items' },
+            { status: 500, headers: { 'Cache-Control': 'no-store' } }
+        );
     }
 }
 
@@ -156,7 +176,7 @@ export async function PUT(request, context) {
         `;
         return NextResponse.json(mapMenuItem(rows[0]));
     } catch (err) {
-        console.error('Update menu item error:', err);
+        captureServerError({ err, route: '/api/menu-items/[id]', message: 'Update menu item error' });
         return NextResponse.json({ message: 'Failed to update menu item' }, { status: 500 });
     }
 }
@@ -188,7 +208,7 @@ export async function DELETE(request, context) {
 
         return NextResponse.json({ message: 'Item deleted' });
     } catch (err) {
-        console.error('Delete menu item error:', err);
+        captureServerError({ err, route: '/api/menu-items/[id]', message: 'Delete menu item error' });
         return NextResponse.json({ message: 'Failed to delete menu item' }, { status: 500 });
     }
 }

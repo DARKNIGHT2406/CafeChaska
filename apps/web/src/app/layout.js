@@ -11,9 +11,28 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+function resolveMetadataBase() {
+  const raw = process.env.NEXT_PUBLIC_SITE_URL || process.env.FRONTEND_URL || "https://cafechaska.vercel.app";
+  try {
+    return new URL(raw);
+  } catch {
+    return new URL("https://cafechaska.vercel.app");
+  }
+}
+
 export const metadata = {
-  title: "Cafe Chaska",
-  description: "QR Table Ordering & Cafe Management Platform",
+  metadataBase: resolveMetadataBase(),
+  title: {
+    default: "Cafe Chaska",
+    template: "%s | Cafe Chaska",
+  },
+  description: "QR Table Ordering, UPI Verification, and Multi-Cafe Operations Platform",
+  openGraph: {
+    title: "Cafe Chaska",
+    description: "QR Table Ordering, UPI Verification, and Multi-Cafe Operations Platform",
+    type: "website",
+    siteName: "Cafe Chaska",
+  },
 };
 
 export default function RootLayout({ children }) {

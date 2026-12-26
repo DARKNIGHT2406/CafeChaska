@@ -55,6 +55,19 @@ export function evaluateEntitlement(
         };
     }
 
+    const nowMs = now.getTime();
+    const rawStatus = (String(sub?.status || 'active').toLowerCase()) as SubscriptionStatus;
+
+    if (sub?.plan_code === 'legacy' && rawStatus === 'suspended') {
+        return {
+            allowed: false,
+            readOnly: true,
+            effectiveStatus: 'suspended',
+            warning: 'Account is currently suspended in read-only mode. Contact support for assistance.',
+            grandfathered: true,
+        };
+    }
+
     if (!sub || sub.plan_code === 'legacy') {
         return {
             allowed: true,
@@ -64,9 +77,6 @@ export function evaluateEntitlement(
             grandfathered: true,
         };
     }
-
-    const nowMs = now.getTime();
-    const rawStatus = (String(sub.status || 'active').toLowerCase()) as SubscriptionStatus;
 
     if (rawStatus === 'active') {
         return {

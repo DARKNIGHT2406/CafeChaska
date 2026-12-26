@@ -60,6 +60,9 @@ export async function middleware(request) {
     if (
         pathname.startsWith('/_next') ||
         pathname.startsWith('/static') ||
+        pathname === '/robots.txt' ||
+        pathname === '/sitemap.xml' ||
+        pathname === '/manifest.webmanifest' ||
         /\.(css|js|map|png|jpe?g|webp|svg|ico|woff2?)$/i.test(pathname) ||
         pathname.startsWith('/api') ||
         pathname.startsWith('/scan') // Allow public access to QR scan routes

@@ -6,6 +6,7 @@ import { STATUS_TABS } from '@/lib/orderUiHelpers';
 export default function OrderStatusHeader({
     displayCafeName,
     streamConnected,
+    dailyOrderCode,
     soundEnabled,
     onToggleSound,
     newOrderBanner,
@@ -32,13 +33,24 @@ export default function OrderStatusHeader({
                     <p className="text-dark/60 mt-1">Incoming QR table orders for <span className="font-semibold text-wood">{displayCafeName}</span></p>
                 </div>
 
-                <button
-                    onClick={onToggleSound}
-                    className="inline-flex items-center gap-2 self-start md:self-auto bg-white border border-wood/15 px-4 py-2.5 rounded-xl text-sm font-medium text-wood hover:bg-cream/60 transition-colors shadow-sm"
-                >
-                    {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-                    {soundEnabled ? 'Alert Sound On' : 'Alert Sound Muted'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+                    {dailyOrderCode && (
+                        <div
+                            aria-label="Today's order code"
+                            className="inline-flex items-center gap-2 bg-amber-50 border border-amber-300 px-3.5 py-2 rounded-xl text-xs font-semibold text-amber-900 shadow-sm"
+                        >
+                            <span>Today&apos;s Order Code:</span>
+                            <span className="font-mono text-sm font-bold tracking-widest text-wood">{dailyOrderCode}</span>
+                        </div>
+                    )}
+                    <button
+                        onClick={onToggleSound}
+                        className="inline-flex items-center gap-2 bg-white border border-wood/15 px-4 py-2.5 rounded-xl text-sm font-medium text-wood hover:bg-cream/60 transition-colors shadow-sm"
+                    >
+                        {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                        {soundEnabled ? 'Alert Sound On' : 'Alert Sound Muted'}
+                    </button>
+                </div>
             </header>
 
             {newOrderBanner && (

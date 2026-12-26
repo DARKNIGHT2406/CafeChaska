@@ -3,6 +3,7 @@ import { ensureSchema, getSql, mapOrder } from '@/lib/db';
 import { deriveDailyOrderCode } from '@/lib/orderCode';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -328,7 +329,7 @@ export async function GET(request, context) {
             recentOrders,
         });
     } catch (err) {
-        console.error('Dashboard Metrics Error:', err);
+        captureServerError({ err, route: '/api/dashboard/[cafeId]', message: 'Dashboard Metrics Error' });
         return NextResponse.json({ message: 'Failed to load dashboard metrics' }, { status: 500 });
     }
 }

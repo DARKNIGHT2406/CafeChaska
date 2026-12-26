@@ -4,6 +4,14 @@ import { redirect } from 'next/navigation';
 import { loadPlatformAdminFromCookies } from '@/lib/platformAuth';
 import SuperAdminLogoutButton from './LogoutButton';
 
+export const metadata = {
+    title: 'Platform Admin',
+    robots: {
+        index: false,
+        follow: false,
+    },
+};
+
 export default async function SuperAdminProtectedLayout({ children }) {
     const cookieStore = await cookies();
     const admin = await loadPlatformAdminFromCookies(cookieStore);

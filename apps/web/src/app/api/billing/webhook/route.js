@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { ensureSchema, getSql } from '@/lib/db';
 import { getGraceDays } from '@/lib/billing';
 import { verifyRazorpayWebhookSignature } from '@/lib/razorpay';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -169,7 +170,7 @@ export async function POST(request) {
 
         return NextResponse.json({ ok: true, status: updatedRows[0].status || nextStatus });
     } catch (err) {
-        console.error('Billing webhook error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/billing/webhook', message: 'Billing webhook error' });
         return NextResponse.json({ message: 'Webhook processing failed' }, { status: 500 });
     }
 }

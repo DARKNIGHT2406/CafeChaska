@@ -25,6 +25,13 @@ export function setEmailProviderForTests(provider: EmailProviderFn | null): void
     customTestProvider = provider;
 }
 
+export function isEmailDeliveryConfigured(): boolean {
+    if (customTestProvider) return true;
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    const mailFrom = process.env.MAIL_FROM?.trim();
+    return Boolean(apiKey && mailFrom);
+}
+
 export function hashSecretToken(rawValue: string): string {
     return crypto.createHash('sha256').update(String(rawValue), 'utf8').digest('hex');
 }

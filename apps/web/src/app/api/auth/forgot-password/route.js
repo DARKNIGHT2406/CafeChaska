@@ -3,8 +3,9 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { ensureSchema, getSql } from '@/lib/db';
 import { recordCafeAudit } from '@/lib/auditLog';
-import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
+import { hashSecretToken, isEmailDeliveryConfigured, sendAndLogEmail } from '@/lib/emailProvider';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -30,6 +31,16 @@ function resolveResetBaseUrl(request) {
 
 export async function POST(request) {
     try {
+        if (!isEmailDeliveryConfigured()) {
+            return NextResponse.json(
+                {
+                    message: 'Password reset emails are unavailable because server email delivery (RESEND_API_KEY / MAIL_FROM) is not configured. Ask a platform administrator for a temporary password.',
+                    code: 'EMAIL_NOT_CONFIGURED',
+                },
+                { status: 503 }
+            );
+        }
+
         await ensureSchema();
         const sql = getSql();
         const ip = getClientIp(request);
@@ -119,7 +130,7 @@ export async function POST(request) {
 
         return NextResponse.json({ message: GENERIC_MESSAGE });
     } catch (err) {
-        console.error('Forgot password error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/auth/forgot-password', message: 'Forgot password error' });
         return NextResponse.json({ message: GENERIC_MESSAGE });
     }
 }

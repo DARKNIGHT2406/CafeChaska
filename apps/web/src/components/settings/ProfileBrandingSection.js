@@ -3,14 +3,16 @@
 import { useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Store, Trash2, Upload } from 'lucide-react';
 import CafeBrandLogo from '@/components/CafeBrandLogo';
-import { MAX_CAFE_NAME_LENGTH, validateCafeName } from '@/lib/cafeValidation';
+import { MAX_CAFE_ADDRESS_LENGTH, MAX_CAFE_NAME_LENGTH, validateCafeAddress, validateCafeName } from '@/lib/cafeValidation';
 import { prepareCompressedLogo, uploadLogoAsset } from '@/lib/logoUpload';
 
 export default function ProfileBrandingSection({ cafeSlug, cafe, loading, onUpdateCafeProfile }) {
     const currentName = cafe?.name || cafeSlug;
+    const currentAddress = cafe?.address || '';
     const currentLogoUrl = cafe?.logoUrl || null;
 
     const [draftName, setDraftName] = useState(null);
+    const [draftAddress, setDraftAddress] = useState(null);
     const [draftLogoUrl, setDraftLogoUrl] = useState(undefined);
     const [pendingLogo, setPendingLogo] = useState(null);
     const [logoProcessing, setLogoProcessing] = useState(false);
@@ -22,9 +24,12 @@ export default function ProfileBrandingSection({ cafeSlug, cafe, loading, onUpda
     const inputValue = draftName !== null ? draftName : currentName;
     const trimmedInput = inputValue.trim();
     const isNameUnchanged = trimmedInput === currentName.trim();
+    const addressValue = draftAddress !== null ? draftAddress : currentAddress;
+    const trimmedAddress = addressValue.trim();
+    const isAddressChanged = draftAddress !== null && trimmedAddress !== currentAddress.trim();
     const previewLogoUrl = draftLogoUrl !== undefined ? (draftLogoUrl || null) : currentLogoUrl;
     const isLogoChanged = draftLogoUrl !== undefined && (previewLogoUrl || null) !== currentLogoUrl;
-    const isDisabled = loading || saving || logoProcessing || trimmedInput.length === 0 || (isNameUnchanged && !isLogoChanged);
+    const isDisabled = loading || saving || logoProcessing || trimmedInput.length === 0 || (isNameUnchanged && !isAddressChanged && !isLogoChanged);
 
     const handleLogoFileChange = async (e) => {
         const file = e.target.files?.[0];
@@ -62,6 +67,11 @@ export default function ProfileBrandingSection({ cafeSlug, cafe, loading, onUpda
             setToast({ type: 'error', message: check.error });
             return;
         }
+        const addrCheck = validateCafeAddress(addressValue);
+        if (!addrCheck.valid) {
+            setToast({ type: 'error', message: addrCheck.error });
+            return;
+        }
 
         setSaving(true);
         try {
@@ -79,9 +89,11 @@ export default function ProfileBrandingSection({ cafeSlug, cafe, loading, onUpda
 
             const updated = await onUpdateCafeProfile({
                 name: check.name,
+                ...(isAddressChanged ? { address: addrCheck.address } : {}),
                 ...(isLogoChanged ? { logoUrl: finalLogoUrl } : {}),
             });
             setDraftName(null);
+            setDraftAddress(null);
             setDraftLogoUrl(undefined);
             setPendingLogo(null);
             setToast({
@@ -222,6 +234,30 @@ export default function ProfileBrandingSection({ cafeSlug, cafe, loading, onUpda
                             </div>
 
                             <div>
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <label htmlFor="cafe-address" className="block text-sm font-semibold text-dark/80">
+                                        Cafe Address <span className="font-normal text-dark/50">(shown on printed bills)</span>
+                                    </label>
+                                    <span className="text-xs text-dark/45">
+                                        {addressValue.length}/{MAX_CAFE_ADDRESS_LENGTH}
+                                    </span>
+                                </div>
+                                <input
+                                    id="cafe-address"
+                                    type="text"
+                                    maxLength={MAX_CAFE_ADDRESS_LENGTH}
+                                    value={addressValue}
+                                    disabled={loading || saving}
+                                    onChange={(e) => {
+                                        setDraftAddress(e.target.value);
+                                        if (toast) setToast(null);
+                                    }}
+                                    placeholder="e.g. 12 MG Road, Indiranagar, Bengaluru"
+                                    className="w-full px-4 py-3 rounded-xl border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none transition-all bg-cream/25 text-dark text-sm disabled:opacity-60"
+                                />
+                            </div>
+
+                            <div>
                                 <label htmlFor="cafe-code" className="block text-sm font-semibold text-dark/80 mb-1.5">
                                     Cafe Code / Route Identifier
                                 </label>
@@ -241,12 +277,13 @@ export default function ProfileBrandingSection({ cafeSlug, cafe, loading, onUpda
                     </div>
 
                     <div className="pt-2 flex items-center justify-end gap-3">
-                        {(!isNameUnchanged || isLogoChanged) && (
+                        {(!isNameUnchanged || isAddressChanged || isLogoChanged) && (
                             <button
                                 type="button"
                                 disabled={saving || logoProcessing}
                                 onClick={() => {
                                     setDraftName(null);
+                                    setDraftAddress(null);
                                     setDraftLogoUrl(undefined);
                                     setPendingLogo(null);
                                     setLogoError('');

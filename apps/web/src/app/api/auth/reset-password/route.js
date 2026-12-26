@@ -6,6 +6,7 @@ import { recordCafeAudit } from '@/lib/auditLog';
 import { constantTimeHexEqual, hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { validateNewPassword } from '@/lib/passwordPolicy';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -96,6 +97,11 @@ export async function POST(request) {
             RETURNING COALESCE(token_version, 1) AS token_version
         `;
         const nextVersion = Number(updatedUser[0]?.token_version || 2);
+        await sql`
+            UPDATE cafe_users
+            SET temp_password_expires_at = NULL
+            WHERE id = ${row.user_id} AND cafe_id = ${row.cafe_id}
+        `.catch(() => {});
 
         await sql`
             UPDATE cafes
@@ -140,7 +146,7 @@ export async function POST(request) {
 
         return NextResponse.json({ message: 'Password reset successful. Please sign in with your new password.' });
     } catch (err) {
-        console.error('Reset password error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/auth/reset-password', message: 'Reset password error' });
         return NextResponse.json({ message: 'Failed to reset password' }, { status: 500 });
     }
 }

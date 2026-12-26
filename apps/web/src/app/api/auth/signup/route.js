@@ -9,6 +9,7 @@ import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { validateNewPassword } from '@/lib/passwordPolicy';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
+import { captureServerError, logError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -88,7 +89,7 @@ async function verifyCaptchaIfConfigured(token, ip) {
 
     const verifyUrl = process.env.CAPTCHA_VERIFY_URL?.trim() || '';
     if (!verifyUrl || !isValidCaptchaVerifyUrl(verifyUrl)) {
-        console.error('CAPTCHA_SECRET_KEY is set but CAPTCHA_VERIFY_URL is missing or invalid; failing closed');
+        logError({ route: '/api/auth/signup', code: 'CAPTCHA_MISCONFIGURED', message: 'CAPTCHA_SECRET_KEY is set without valid CAPTCHA_VERIFY_URL' });
         return { ok: false, status: 503, message: 'Verification service is misconfigured' };
     }
 
@@ -201,10 +202,10 @@ export async function POST(request) {
         await sql.transaction((tx) => [
             tx`
                 INSERT INTO cafes (
-                    id, slug, name, password, theme, token_version, owner_email, owner_phone, owner_email_verified_at
+                    id, slug, name, password, theme, token_version, owner_email, owner_phone, owner_email_verified_at, order_code_enabled
                 )
                 VALUES (
-                    ${cafeId}, ${cafeSlug}, ${cleanCafeName}, ${passwordHash}, 'japandi', 1, ${cleanEmail}, ${cleanPhone}, NULL
+                    ${cafeId}, ${cafeSlug}, ${cleanCafeName}, ${passwordHash}, 'japandi', 1, ${cleanEmail}, ${cleanPhone}, NULL, true
                 )
             `,
             tx`
@@ -264,7 +265,7 @@ export async function POST(request) {
             `,
         ]);
 
-        await sendAndLogEmail(sql, {
+        const mailRes = await sendAndLogEmail(sql, {
             to: cleanEmail,
             cafeSlug,
             template: 'welcome_and_verify',
@@ -279,7 +280,7 @@ export async function POST(request) {
         );
         const response = NextResponse.json(
             {
-                cafe: { id: cafeId, slug: cafeSlug, name: cleanCafeName, theme: 'japandi' },
+                cafe: { id: cafeId, slug: cafeSlug, name: cleanCafeName, theme: 'japandi', orderCodeEnabled: true },
                 user: {
                     id: ownerUserId,
                     name: cleanOwnerName,
@@ -290,6 +291,7 @@ export async function POST(request) {
                     role: 'owner',
                 },
                 verificationRequired: true,
+                emailDelivered: Boolean(mailRes?.ok),
             },
             { status: 201 }
         );
@@ -301,7 +303,7 @@ export async function POST(request) {
                 { status: 409 }
             );
         }
-        console.error('Public signup error:', err?.code || 'unknown');
+        captureServerError({ err, route: '/api/auth/signup', message: 'Public signup error' });
         return NextResponse.json({ message: 'Failed to create cafe account' }, { status: 500 });
     }
 }

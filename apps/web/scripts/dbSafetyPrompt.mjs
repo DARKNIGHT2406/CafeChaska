@@ -1,5 +1,7 @@
 import readline from 'node:readline/promises';
 
+export const VALID_APP_ENV_LABELS = ['production', 'staging', 'development'];
+
 export function parseTargetDatabaseInfo(dbUrl) {
     try {
         const parsed = new URL(String(dbUrl || ''));
@@ -15,17 +17,58 @@ export function parseTargetDatabaseInfo(dbUrl) {
     }
 }
 
-function getArgConfirmHost(argv) {
+export function getCliFlagValue(argv, flagName) {
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
-        if (arg.startsWith('--confirm-host=')) {
-            return arg.slice('--confirm-host='.length).trim();
+        if (arg.startsWith(`${flagName}=`)) {
+            return arg.slice(flagName.length + 1).trim();
         }
-        if (arg === '--confirm-host' && argv[i + 1]) {
+        if (arg === flagName && argv[i + 1]) {
             return String(argv[i + 1]).trim();
         }
     }
     return '';
+}
+
+export function assertAppEnvLabel({
+    appEnvLabel = process.env.APP_ENV_LABEL,
+    vercelEnv = process.env.VERCEL_ENV,
+    expectedTarget = '',
+    operationType = 'script',
+} = {}) {
+    const label = String(appEnvLabel || '').trim().toLowerCase();
+    if (!VALID_APP_ENV_LABELS.includes(label)) {
+        throw new Error(
+            `Aborted ${operationType}: APP_ENV_LABEL is required and must be one of ${VALID_APP_ENV_LABELS.join(', ')}.`
+        );
+    }
+
+    const vEnv = String(vercelEnv || '').trim().toLowerCase();
+    if (vEnv === 'production' && label !== 'production') {
+        throw new Error(
+            `Aborted ${operationType}: APP_ENV_LABEL="${label}" cannot be used when VERCEL_ENV="production".`
+        );
+    }
+    if (label === 'production' && (vEnv === 'preview' || vEnv === 'development')) {
+        throw new Error(
+            `Aborted ${operationType}: APP_ENV_LABEL="production" cannot be used when VERCEL_ENV="${vEnv}".`
+        );
+    }
+
+    if (expectedTarget) {
+        const target = String(expectedTarget).trim().toLowerCase();
+        if (label !== target) {
+            throw new Error(
+                `Aborted ${operationType}: APP_ENV_LABEL="${label}" does not match expected target "${target}".`
+            );
+        }
+    }
+
+    if (operationType === 'seed' && (label === 'production' || vEnv === 'production')) {
+        throw new Error('Aborted seed: seed scripts must NEVER run against production.');
+    }
+
+    return label;
 }
 
 export async function confirmDatabaseWrite({
@@ -38,7 +81,7 @@ export async function confirmDatabaseWrite({
     const { host, database } = parseTargetDatabaseInfo(dbUrl);
     console.log(`Target database host: ${host} (database: ${database})`);
 
-    const suppliedFlagHost = getArgConfirmHost(argv);
+    const suppliedFlagHost = getCliFlagValue(argv, '--confirm-host');
     if (suppliedFlagHost) {
         if (suppliedFlagHost !== host) {
             throw new Error(`Aborted ${actionLabel}: --confirm-host="${suppliedFlagHost}" does not match target host "${host}"`);

@@ -139,4 +139,48 @@ describe('Ticket 4: Printable Bill / Tax Invoice layout and formatters', () => {
         expect(html).not.toContain('<img');
         expect(html).toContain('90.00');
     });
+
+    it('renders compact KOT receipt with 58mm/80mm/A4 options, address, only core bill fields, and full long orders without truncation', () => {
+        const longItems = Array.from({ length: 40 }, (_, i) => ({
+            itemId: `item-${i + 1}`,
+            name: `Signature Dish ${i + 1}`,
+            quantity: 1,
+            price: 25,
+        }));
+        const html = renderToStaticMarkup(
+            React.createElement(PrintableBillModal, {
+                order: {
+                    id: 'ord-long-40',
+                    cafeId: 'THERMAL1',
+                    tableNumber: 'T7',
+                    customerName: 'HiddenCustomerName',
+                    paymentMethod: 'upi',
+                    paymentStatus: 'paid',
+                    paymentReference: 'CC99999',
+                    gstInvoiceNumber: 'INV-2627-00040',
+                    totalAmount: 1000,
+                    createdAt: '2026-12-20T14:30:00.000Z',
+                    items: longItems,
+                },
+                cafeName: 'Thermal Kitchen',
+                cafeContact: '42 Church Street, Bengaluru',
+                tableNumber: 'Table 7',
+                onClose: () => {},
+            })
+        );
+
+        expect(html).toContain('58mm');
+        expect(html).toContain('80mm');
+        expect(html).toContain('data-paper-size="80mm"');
+        expect(html).toContain('Thermal Kitchen');
+        expect(html).toContain('42 Church Street, Bengaluru');
+        expect(html).toContain('INV-2627-00040');
+        expect(html).toContain('Table 7');
+        expect(html).toContain('PAID (UPI Online)');
+        expect(html).toContain('Signature Dish 1');
+        expect(html).toContain('Signature Dish 40');
+        expect(html).toContain('1000.00');
+        expect(html).not.toContain('HiddenCustomerName');
+        expect(html).not.toContain('Thank you for dining');
+    });
 });

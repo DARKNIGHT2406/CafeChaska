@@ -102,6 +102,36 @@ export function buildUpiUri({
     return `upi://pay?${query}`;
 }
 
+export type ClientDevicePlatform = 'android' | 'ios' | 'desktop';
+
+export function detectClientDevicePlatform(userAgent = '', maxTouchPoints = 0): ClientDevicePlatform {
+    const ua = String(userAgent || '').toLowerCase();
+    if (/android/.test(ua)) return 'android';
+    if (/iphone|ipod|ipad/.test(ua)) return 'ios';
+    if (/macintosh/.test(ua) && Number(maxTouchPoints) > 1) return 'ios';
+    return 'desktop';
+}
+
+export function buildUpiAppUris(upiUri: unknown): {
+    upiUri: string;
+    gpayUri: string | null;
+    phonepeUri: string | null;
+    paytmUri: string | null;
+} {
+    const raw = typeof upiUri === 'string' ? upiUri.trim() : '';
+    const prefix = 'upi://pay?';
+    if (!raw.startsWith(prefix)) {
+        return { upiUri: raw, gpayUri: null, phonepeUri: null, paytmUri: null };
+    }
+    const query = raw.slice(prefix.length);
+    return {
+        upiUri: raw,
+        gpayUri: `tez://upi/pay?${query}`,
+        phonepeUri: `phonepe://pay?${query}`,
+        paytmUri: `paytmmp://pay?${query}`,
+    };
+}
+
 export async function buildUpiPaymentPayload({
     upiId,
     payeeName,

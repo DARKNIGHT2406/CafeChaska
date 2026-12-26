@@ -6,8 +6,9 @@ import { recordCafeAudit } from '@/lib/auditLog';
 import { isBillingEnabled } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { getClientIp } from '@/lib/rateLimit';
-import { getRazorpayTransport } from '@/lib/razorpay';
+import { getRazorpayTransport, RazorpayGatewayError, resolveRazorpayPlanId } from '@/lib/razorpay';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
@@ -47,15 +48,16 @@ export async function POST(request) {
         }
 
         const plan = planRows[0];
-        if (!plan.razorpay_plan_id) {
+        const razorpayPlanId = resolveRazorpayPlanId(plan.code, plan.razorpay_plan_id);
+        if (!razorpayPlanId) {
             return NextResponse.json(
-                { message: 'Razorpay plan ID is not yet configured for this plan' },
+                { message: `Razorpay plan ID is not yet configured for plan "${plan.code}". Set plans.razorpay_plan_id or RAZORPAY_PLAN_ID_${plan.code.toUpperCase()}.` },
                 { status: 503 }
             );
         }
 
         const rzpSub = await getRazorpayTransport().createSubscription({
-            planId: plan.razorpay_plan_id,
+            planId: razorpayPlanId,
             totalCount: 120,
             cafeSlug: auth.cafe.slug,
             planCode: plan.code,
@@ -96,7 +98,11 @@ export async function POST(request) {
             planCode: plan.code,
         });
     } catch (err) {
-        console.error('Billing subscribe error:', err?.message || err?.code || 'unknown');
+        if (err instanceof RazorpayGatewayError) {
+            captureServerError({ err, route: '/api/billing/subscribe', message: 'Razorpay subscribe gateway error' });
+            return NextResponse.json({ message: err.message, code: err.code }, { status: err.status });
+        }
+        captureServerError({ err, route: '/api/billing/subscribe', message: 'Billing subscribe error' });
         return NextResponse.json({ message: 'Failed to initiate subscription checkout' }, { status: 500 });
     }
 }

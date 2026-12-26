@@ -1,10 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 import { formatBillIstDateTime, getBillPaymentSummary, roundMoneyText } from '@/lib/billFormatters';
+
+const subscribeNoop = () => () => {};
+const getIsBrowser = () => typeof document !== 'undefined';
+const getIsServer = () => false;
 
 export default function PrintableBillModal({
     order,
@@ -21,8 +26,9 @@ export default function PrintableBillModal({
     const gstEnabled = Boolean(order?.gstBreakdown?.enabled);
     const cafeId = order?.cafeId || '';
     const [fetchedInvoice, setFetchedInvoice] = useState({ orderId: '', invoiceNumber: '' });
-    const [paperSize, setPaperSize] = useState('thermal'); // 'thermal' (80mm) | 'a4'
+    const [paperSize, setPaperSize] = useState('80mm'); // '80mm' | '58mm' | 'a4'
     const [logoFailed, setLogoFailed] = useState(false);
+    const isBrowser = useSyncExternalStore(subscribeNoop, getIsBrowser, getIsServer);
 
     useEffect(() => {
         if (!orderId || !gstEnabled || existingInvoice) {
@@ -80,31 +86,46 @@ export default function PrintableBillModal({
         : Math.round((Number(order.totalAmount) - itemsSubtotal) * 100) / 100;
     const showLogo = Boolean(cafeLogoUrl && !logoFailed);
 
-    return (
+    const is58mm = paperSize === '58mm';
+    const isA4 = paperSize === 'a4';
+    const sheetWidthClass = isA4
+        ? 'max-w-[680px] p-5 sm:p-6 text-xs'
+        : is58mm
+            ? 'max-w-[230px] p-2.5 text-[10px]'
+            : 'max-w-[304px] p-3.5 text-[11px]';
+
+    const modalContent = (
         <div
             className="fixed inset-0 z-50 bg-dark/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 print:static print:inset-auto print:block print:bg-transparent print:backdrop-blur-none print:p-0"
             role="dialog"
             aria-modal="true"
             aria-label="Printable Bill"
         >
-            <div className={`bg-white rounded-3xl shadow-2xl border border-wood/15 w-full ${paperSize === 'a4' ? 'max-w-lg' : 'max-w-sm'} overflow-hidden flex flex-col max-h-[92vh] print:max-h-none print:max-w-none print:shadow-none print:border-0 print:rounded-none print:overflow-visible`}>
+            <div className={`bg-white rounded-3xl shadow-2xl border border-wood/15 w-full ${isA4 ? 'max-w-lg' : 'max-w-sm'} overflow-hidden flex flex-col max-h-[92vh] print:max-h-none print:max-w-none print:shadow-none print:border-0 print:rounded-none print:overflow-visible`}>
                 <div className="px-5 py-3.5 border-b border-wood/10 flex items-center justify-between gap-2 shrink-0 print:hidden">
                     <h2 className="text-sm font-bold text-dark">
                         {gst ? 'Tax Invoice' : 'Bill / Receipt'}
                     </h2>
                     <div className="flex items-center gap-2">
-                        <div className="inline-flex rounded-lg border border-wood/20 p-0.5 text-[11px] bg-cream/40">
+                        <div className="inline-flex rounded-lg border border-wood/20 p-0.5 text-[11px] bg-cream/40" role="group" aria-label="Paper width">
                             <button
                                 type="button"
-                                onClick={() => setPaperSize('thermal')}
-                                className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${paperSize === 'thermal' ? 'bg-wood text-cream' : 'text-dark/70'}`}
+                                onClick={() => setPaperSize('58mm')}
+                                className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${is58mm ? 'bg-wood text-cream' : 'text-dark/70'}`}
+                            >
+                                58mm
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setPaperSize('80mm')}
+                                className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${paperSize === '80mm' ? 'bg-wood text-cream' : 'text-dark/70'}`}
                             >
                                 80mm
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setPaperSize('a4')}
-                                className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${paperSize === 'a4' ? 'bg-wood text-cream' : 'text-dark/70'}`}
+                                className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${isA4 ? 'bg-wood text-cream' : 'text-dark/70'}`}
                             >
                                 A4
                             </button>
@@ -124,136 +145,127 @@ export default function PrintableBillModal({
                     <div
                         id="printable-bill-sheet"
                         data-paper-size={paperSize}
-                        className={`p-5 sm:p-6 space-y-4 font-mono text-xs text-dark bg-white mx-auto ${paperSize === 'a4' ? 'max-w-[680px]' : 'max-w-[360px]'}`}
+                        className={`space-y-2.5 font-mono text-dark bg-white mx-auto leading-snug ${sheetWidthClass}`}
                     >
-                        <header className="text-center border-b border-dashed border-dark/30 pb-3.5 space-y-1.5">
+                        <header className="text-center border-b border-dashed border-dark/40 pb-2 space-y-1">
                             {showLogo && (
-                                <div className="flex justify-center pb-1">
+                                <div className="flex justify-center pb-0.5 print:hidden">
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
                                     <img
                                         src={cafeLogoUrl}
                                         alt={`${displayCafe} logo`}
                                         onError={() => setLogoFailed(true)}
-                                        className="w-12 h-12 rounded-xl object-cover border border-dark/10"
+                                        className="w-10 h-10 rounded-lg object-cover border border-dark/10"
                                     />
                                 </div>
                             )}
-                            <p className="text-base font-extrabold tracking-tight uppercase break-words">{displayCafe}</p>
+                            <p className={`font-extrabold tracking-tight uppercase break-words ${is58mm ? 'text-xs' : 'text-sm'}`}>
+                                {displayCafe}
+                            </p>
                             {cafeContact ? (
-                                <p className="text-[10px] text-dark/70 break-words">{cafeContact}</p>
+                                <p className="text-[10px] text-dark/80 break-words leading-tight">{cafeContact}</p>
                             ) : null}
                             {gst?.gstin ? (
-                                <p className="text-[11px] font-semibold">GSTIN: {gst.gstin}</p>
+                                <p className="text-[10px] font-semibold">GSTIN: {gst.gstin}</p>
                             ) : null}
-                            <p className="inline-block text-[11px] font-bold uppercase tracking-widest border border-dark/30 px-2.5 py-0.5 rounded">
+                            <p className="text-[10px] font-bold uppercase tracking-widest pt-0.5">
                                 {gst ? 'TAX INVOICE' : 'BILL / RECEIPT'}
                             </p>
                         </header>
 
-                        <section aria-label="Invoice Metadata" className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] border-b border-dashed border-dark/30 pb-3">
+                        <section aria-label="Invoice Metadata" className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] border-b border-dashed border-dark/40 pb-2">
                             {invoiceNumber ? (
                                 <>
                                     <span className="text-dark/70">Invoice No</span>
-                                    <span className="text-right font-bold">{invoiceNumber}</span>
+                                    <span className="text-right font-bold break-all">{invoiceNumber}</span>
                                 </>
                             ) : null}
-                            <span className="text-dark/70">Order ID</span>
-                            <span className="text-right font-bold">#{order.id?.slice(0, 8).toUpperCase()}</span>
-                            {order.paymentReference ? (
-                                <>
-                                    <span className="text-dark/70">Order Ref</span>
-                                    <span className="text-right font-semibold">{order.paymentReference}</span>
-                                </>
-                            ) : null}
+                            <span className="text-dark/70">Date</span>
+                            <span className="text-right">{formatBillIstDateTime(order.createdAt)}</span>
                             <span className="text-dark/70">Table</span>
                             <span className="text-right font-bold">{displayTable}</span>
-                            <span className="text-dark/70">Customer</span>
-                            <span className="text-right truncate">{order.customerName || 'Guest'}</span>
-                            <span className="text-dark/70">Date &amp; Time</span>
-                            <span className="text-right">{formatBillIstDateTime(order.createdAt)}</span>
                             <span className="text-dark/70">Payment</span>
                             <span className="text-right font-bold">
                                 {paymentSummary.statusLabel} ({paymentSummary.methodLabel})
                             </span>
                         </section>
 
-                        <table className="w-full text-[11px] table-fixed border-collapse">
+                        <table className={`w-full table-fixed border-collapse ${is58mm ? 'text-[9.5px]' : 'text-[10.5px]'}`}>
                             <thead>
-                                <tr className="border-b border-dark/30 text-left">
-                                    <th className="py-1.5 pr-2 font-bold w-[46%]">Item</th>
-                                    <th className="py-1.5 px-1 text-right font-bold w-[12%]">Qty</th>
-                                    <th className="py-1.5 px-1 text-right font-bold w-[20%]">Rate (₹)</th>
-                                    <th className="py-1.5 pl-1 text-right font-bold w-[22%]">Total (₹)</th>
+                                <tr className="border-b border-dark/40 text-left">
+                                    <th className={`py-1 pr-1 font-bold ${is58mm ? 'w-[42%]' : 'w-[46%]'}`}>Item</th>
+                                    <th className={`py-1 px-0.5 text-right font-bold ${is58mm ? 'w-[14%]' : 'w-[12%]'}`}>Qty</th>
+                                    <th className="py-1 px-0.5 text-right font-bold w-[20%]">Rate (₹)</th>
+                                    <th className={`py-1 pl-0.5 text-right font-bold ${is58mm ? 'w-[24%]' : 'w-[22%]'}`}>Total (₹)</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-dark/10">
+                            <tbody className="divide-y divide-dark/15">
                                 {items.map((item, idx) => {
                                     const qty = Number(item.quantity) || 0;
                                     const unitPrice = Number(item.price) || 0;
                                     const lineTotal = unitPrice * qty;
                                     return (
                                         <tr key={`${item.itemId || idx}-${idx}`} className="align-top">
-                                            <td className="py-1.5 pr-2 break-words">
+                                            <td className="py-1 pr-1 break-words">
                                                 <span className="font-semibold text-dark">{item.name}</span>
                                                 {item.variant ? (
-                                                    <span className="block text-[10px] text-dark/65">{item.variant}</span>
+                                                    <span className="block text-[9px] text-dark/70">{item.variant}</span>
                                                 ) : null}
                                                 {item.notes ? (
-                                                    <span className="block text-[10px] text-dark/55 italic">{item.notes}</span>
+                                                    <span className="block text-[9px] text-dark/60 italic">{item.notes}</span>
                                                 ) : null}
                                             </td>
-                                            <td className="py-1.5 px-1 text-right tabular-nums">{qty}</td>
-                                            <td className="py-1.5 px-1 text-right tabular-nums">{roundMoneyText(unitPrice)}</td>
-                                            <td className="py-1.5 pl-1 text-right tabular-nums font-semibold">{roundMoneyText(lineTotal)}</td>
+                                            <td className="py-1 px-0.5 text-right tabular-nums">{qty}</td>
+                                            <td className="py-1 px-0.5 text-right tabular-nums">{roundMoneyText(unitPrice)}</td>
+                                            <td className="py-1 pl-0.5 text-right tabular-nums font-semibold">{roundMoneyText(lineTotal)}</td>
                                         </tr>
                                     );
                                 })}
                             </tbody>
                         </table>
 
-                        <section aria-label="Totals Breakdown" className="border-t border-dashed border-dark/30 pt-3 flex justify-end">
-                            <div className="w-full max-w-[240px] space-y-1 text-[11px]">
+                        <section aria-label="Totals Breakdown" className="border-t border-dashed border-dark/40 pt-2">
+                            <div className="w-full space-y-0.5 text-[10px]">
                                 <div className="flex justify-between text-dark/80">
                                     <span>{gst ? 'Taxable Subtotal' : 'Subtotal'}</span>
                                     <span className="tabular-nums">₹{roundMoneyText(subtotalValue)}</span>
                                 </div>
                                 {gst && (
                                     <>
-                                        <div className="flex justify-between text-dark/75">
+                                        <div className="flex justify-between text-dark/80">
                                             <span>CGST ({gst.cgstRate}%)</span>
                                             <span className="tabular-nums">₹{roundMoneyText(gst.cgstAmount)}</span>
                                         </div>
-                                        <div className="flex justify-between text-dark/75">
+                                        <div className="flex justify-between text-dark/80">
                                             <span>SGST ({gst.sgstRate}%)</span>
                                             <span className="tabular-nums">₹{roundMoneyText(gst.sgstAmount)}</span>
                                         </div>
                                     </>
                                 )}
                                 {Math.abs(roundingDelta) >= 0.005 && (
-                                    <div className="flex justify-between text-dark/70">
+                                    <div className="flex justify-between text-dark/75">
                                         <span>Rounding</span>
                                         <span className="tabular-nums">
                                             {roundingDelta > 0 ? '+' : ''}₹{roundMoneyText(roundingDelta)}
                                         </span>
                                     </div>
                                 )}
-                                <div className="flex justify-between text-sm font-extrabold pt-1.5 border-t border-dark/30 text-dark">
-                                    <span>GRAND TOTAL</span>
+                                <div className="flex justify-between text-xs font-extrabold pt-1 mt-0.5 border-t border-dark/40 text-dark">
+                                    <span>TOTAL</span>
                                     <span className="tabular-nums">₹{roundMoneyText(order.totalAmount)}</span>
                                 </div>
                             </div>
                         </section>
 
-                        <footer className="text-center text-[10px] text-dark/65 pt-2.5 border-t border-dashed border-dark/25 space-y-1">
-                            {gst && (
-                                <p>Prices are inclusive of {gst.rate}% GST ({gst.cgstRate}% CGST + {gst.sgstRate}% SGST).</p>
-                            )}
-                            <p className="font-semibold text-dark/80">Thank you for dining with us! Please visit again.</p>
-                        </footer>
+                        {gst && (
+                            <footer className="text-center text-[9px] text-dark/70 pt-1.5 border-t border-dashed border-dark/30">
+                                <p>Incl. {gst.rate}% GST ({gst.cgstRate}% CGST + {gst.sgstRate}% SGST)</p>
+                            </footer>
+                        )}
                     </div>
                 </div>
 
-                <div className="px-5 py-4 bg-cream/40 border-t border-wood/10 flex gap-2 shrink-0 print:hidden">
+                <div className="px-5 py-3.5 bg-cream/40 border-t border-wood/10 flex gap-2 shrink-0 print:hidden">
                     <button
                         type="button"
                         onClick={() => window.print()}
@@ -273,4 +285,10 @@ export default function PrintableBillModal({
             </div>
         </div>
     );
+
+    if (isBrowser && typeof document !== 'undefined' && document.body) {
+        return createPortal(<div id="printable-bill-portal">{modalContent}</div>, document.body);
+    }
+
+    return modalContent;
 }

@@ -87,7 +87,7 @@ export default function CustomerOrderPage({ params }) {
 
     return (
         <div className="min-h-screen bg-cream pb-32 font-sans selection:bg-wood/20">
-            <div className="sticky top-0 z-20 bg-cream/80 backdrop-blur-md px-4 py-3 flex justify-between items-center border-b border-wood/5">
+            <div className="sticky top-0 z-20 min-h-[61px] bg-cream/80 backdrop-blur-md px-4 py-3 flex justify-between items-center border-b border-wood/5">
                 <div className="flex items-center gap-3 min-w-0">
                     <CafeBrandLogo
                         logoUrl={tableInfo?.cafeLogoUrl}
@@ -118,7 +118,7 @@ export default function CustomerOrderPage({ params }) {
                 )}
             </div>
 
-            <div className="sticky top-[53px] z-10 bg-cream pt-2 pb-4 px-4 flex gap-3 overflow-x-auto scrollbar-hide mask-gradient-right">
+            <div className="sticky top-[61px] z-10 bg-cream pt-2 pb-4 px-4 flex gap-3 overflow-x-auto scrollbar-hide mask-gradient-right">
                 <button
                     type="button"
                     aria-pressed={activeCategory === 'all'}

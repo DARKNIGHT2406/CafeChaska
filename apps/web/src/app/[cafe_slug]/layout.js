@@ -54,6 +54,9 @@ export default async function CafeLayout({ children, params }) {
     if (pathname.includes('/dashboard') && !hasPermission(session.user.role, PERMISSIONS.DASHBOARD_VIEW)) {
         redirect(getDefaultRouteForRole(cafe_slug, session.user.role));
     }
+    if (pathname.includes('/inventory') && !hasPermission(session.user.role, PERMISSIONS.INVENTORY_MANAGE)) {
+        redirect(getDefaultRouteForRole(cafe_slug, session.user.role));
+    }
 
     return (
         <CafeProvider

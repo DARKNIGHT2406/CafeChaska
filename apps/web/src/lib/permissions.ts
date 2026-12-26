@@ -19,6 +19,7 @@ export const PERMISSIONS = {
     PASSWORD_OWNER_CHANGE: 'password:owner',
     TEAM_MANAGE: 'team:manage',
     BILLING_MANAGE: 'billing:manage',
+    INVENTORY_MANAGE: 'inventory:manage',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -36,6 +37,7 @@ const ROLE_PERMISSION_MAP: Record<CafeRole, ReadonlySet<Permission>> = {
         PERMISSIONS.TABLES_MANAGE,
         PERMISSIONS.UPLOAD_MEDIA,
         PERMISSIONS.DASHBOARD_VIEW,
+        PERMISSIONS.INVENTORY_MANAGE,
     ]),
     staff: new Set<Permission>([
         PERMISSIONS.ORDERS_VIEW,

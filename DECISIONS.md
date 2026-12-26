@@ -194,3 +194,11 @@ This document records security, schema, and product decisions made while impleme
 
 ## 24. Launch Fixes Phase 5 — Unwanted / Removable Features Catalog
 - **Zero Files Deleted:** Audited `apps/web/src`, `apps/web/public`, and `apps/web/scripts` and documented 8 candidate cleanup items in [REMOVABLE-FEATURES.md](file:///C:/Users/shivanshu.purohit/.gemini/antigravity/scratch/CafeChaska/docs/REMOVABLE-FEATURES.md) with verified call-site checks and removal risk ratings (`Low` to `High`) for founder sign-off prior to any deletion.
+
+
+---
+
+## 25. Launch Fixes Phase 6 — Daily Per-Cafe Inventory Module
+- **Additive Schema (`011_daily_inventory.sql`):** Added `daily_inventory` scoped strictly per `cafe_id` and `entry_date` (`NUMERIC(12, 3)` quantities with `CHECK >= 0`, `used_stock`, `closing_over_available` anomaly boolean, and unique index `(cafe_id, entry_date, item_key)`).
+- **Server RBAC (`PERMISSIONS.INVENTORY_MANAGE`):** Restricted strictly to **`owner`** and **`manager`** roles across `GET/POST /api/inventory/[cafeId]`, `GET /api/inventory/[cafeId]/export`, `Sidebar.js`, and `[cafe_slug]/layout.js` (`staff` receives HTTP `403` and route redirect).
+- **Carry-Forward & Anomaly Rules (`src/lib/inventory.ts`):** Next day's `openingStock` automatically defaults to the latest prior `closingStock` per item, `purchasedStock` defaults to `0`, negative numbers are rejected (`400`), `used = opening + purchased - closing`, `closing > opening + purchased` flags cleanly for review, and CSV exports sanitize formula prefixes (`=`, `+`, `-`, `@`). Customer orders never auto-deduct inventory in this version.

@@ -118,6 +118,9 @@ export default function Sidebar({ cafeSlug }) {
         ...(can(PERMISSIONS.TABLES_VIEW)
             ? [{ name: 'Tables', href: `/${cafeSlug}/table-management`, icon: '🪑' }]
             : []),
+        ...(can(PERMISSIONS.INVENTORY_MANAGE)
+            ? [{ name: 'Inventory', href: `/${cafeSlug}/inventory`, icon: '📦' }]
+            : []),
         ...(can(PERMISSIONS.SETTINGS_MANAGE)
             ? [{ name: 'Settings', href: `/${cafeSlug}/settings`, icon: '⚙️' }]
             : []),

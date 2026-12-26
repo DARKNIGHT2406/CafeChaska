@@ -90,3 +90,28 @@ At that point, publish order IDs from `POST /api/orders`, `claim-payment`, and `
 
 - `apps/web/next.config.mjs` currently sets `Strict-Transport-Security: max-age=15552000` (`180` days) without `includeSubDomains` or `preload`.
 - **When to raise it:** Keep `max-age=15552000` while custom domains, subdomains, or staging hosts are still being provisioned. Only increase `max-age` to `31536000`–`63072000` (1–2 years) and add `includeSubDomains` after verifying valid TLS/HTTPS across **every** apex and subdomain on your primary domain so browsers never get locked out of a non-HTTPS subdomain.
+
+---
+
+## 8. "1,000 Concurrent Users" Audit & Multi-Endpoint Local Benchmark
+
+### Does a 1,000-User Cap Exist in Code?
+- **No hardcoded 1,000-user limit exists anywhere in `apps/web/src`.**
+- **Actual Code Bounds Verified:**
+  - `GET /api/menu-items/[id]` & `GET /api/categories/[id]` are already edge-cached (`Cache-Control: public, s-maxage=30, stale-while-revalidate=60` via `src/lib/menuCache.ts`), capped at `500` items/cafe.
+  - `GET /api/orders/[cafeId]/stream` already uses two-phase polling (`pollSseOrderEvents` in `src/lib/sseCursor.ts`) backed by `008_orders_stream_index.sql` (`idx_orders_cafe_updated_id_asc`). Customer QR views do **not** open SSE connections; only authenticated cafe admin tabs do.
+  - `POST /api/orders` enforces persistent per-table (`30` orders / `5 min`, configurable via `ORDER_RATE_LIMIT_TABLE_MAX`) and per-cafe-IP (`40` orders / `5 min`) burst limits. In a venue where dozens of diners share a single cafe Wi-Fi NAT IP, `40 orders / 5 min` per IP will throttle first before 1,000 global users.
+- **Actual Hosting & Database Plan Bounds (External to Code):**
+  - **Vercel:** Hobby plan limits serverless function concurrency/executions/duration; Pro with Fluid Compute supports higher concurrency (`maxDuration = 60` on SSE). Each visible admin tab holds 1 streaming function slot open (`45s` cycles).
+  - **Neon Postgres:** Queries use `@neondatabase/serverless` HTTP fetch (no persistent TCP pool exhaustion), bounded instead by active Compute Units (`0.25–2 CU` on Free/Launch plans) and concurrent HTTP SQL proxy throughput during uncached bursts (`POST /api/orders`, `GET /api/tables/[id]/[tableId]`, `4.5s` SSE polls).
+
+### Measured (Local HTTP + PGlite Benchmark: `scripts/load-test-local.mjs`)
+Executed locally against a `127.0.0.1` loopback HTTP server backed by in-process PGlite (`270` requests, concurrency `25`, **NOT production Neon/Vercel capacity**):
+- **Total / Throughput / Errors:** `270` requests in `1.4s` (`193.13 req/s`), **`0` errors**
+- **Menu Reads (`120`):** `p50 = 118.99 ms`, `p95 = 263.8 ms`, `max = 274.51 ms`
+- **Table QR Lookups (`80`):** `p50 = 118.77 ms`, `p95 = 147.97 ms`, `max = 150.9 ms`
+- **Two-Phase SSE Pre-Checks (`40`):** `p50 = 86.71 ms`, `p95 = 93.18 ms`, `max = 93.18 ms`
+- **Order Inserts (`30`):** `p50 = 59.67 ms`, `p95 = 93.42 ms`, `max = 93.46 ms`
+
+### Estimated Production Capacity Notes
+- Because customer QR menu/category reads cache at Vercel's CDN edge for `30s` (`s-maxage=30`), `1,000` diners scanning menus simultaneously primarily consume CDN edge bandwidth rather than Neon DB compute; database load scales mostly with concurrent uncached `GET /api/tables/...`, checkout `POST /api/orders`, and open staff SSE tabs (`4.5s` poll interval). Exact production capacity should be validated on a Neon staging branch sized to your target CU + Vercel Pro Fluid Compute.

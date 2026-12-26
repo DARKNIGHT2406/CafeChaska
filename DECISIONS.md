@@ -213,3 +213,12 @@ This document records security, schema, and product decisions made while impleme
   - `menu_item_recipes`: unique `(cafe_id, menu_item_id, ingredient_id)` mapping with `quantity_per_unit > 0` in the ingredient's `base_unit`.
   - `stock_ledger`: append-only ledger (`purchase`, `order_deduct`, `order_cancel_reversal`, `wastage`, `physical_adjustment`) with a partial unique index on `(cafe_id, reason, ref_id)` for order deductions/reversals (`ref_id = <orderId>:<ingredientId>`) so duplicate order events can never double-deduct.
 - **Unit Normalization (`src/lib/recipeInventory.ts`):** Converts `kg -> g` (×1000), `l`/`litre -> ml` (×1000), and `dozen -> pcs` (×12), rejecting incompatible dimensions or non-positive quantities.
+
+
+---
+
+## 27. Recipe-Based Auto-Inventory Deduction — Phase 2 Admin UI, SOP Mapping & Stock Ledger
+- **Strict Owner/Manager RBAC:** All routes (`/api/inventory/[cafeId]/ingredients`, `/ingredients/[ingredientId]`, `/recipes`) enforce `verifySameOrigin` + `requireAuth(..., PERMISSIONS.INVENTORY_MANAGE)` (`staff` gets HTTP `403`, cross-cafe IDs blocked).
+- **Ledger-Backed Stock Changes:** Every ingredient opening balance (`> 0`), purchase bill (`kg/g`, `l/ml`, `dozen/pcs` normalized via `convertToBaseUnit`), wastage entry, and physical stock count writes an append-only row to `stock_ledger` with signed `change_qty` and `balance_after` in the same database transaction.
+- **Physical Count Variance:** Reconciling actual count computes `variance = actual - theoretical` (`shortage` | `excess` | `matched`) and records a `physical_adjustment` ledger row cleanly.
+- **SOP Deletion Integrity:** Ingredients referenced by `menu_item_recipes` cannot be deleted (`409`) until removed from all SOP mappings.

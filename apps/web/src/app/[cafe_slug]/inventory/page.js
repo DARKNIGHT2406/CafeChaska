@@ -3,6 +3,7 @@
 import { use, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, Download, Package, PlusCircle, RefreshCw } from 'lucide-react';
+import RecipeStockPanel from '@/components/inventory/RecipeStockPanel';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
@@ -18,6 +19,7 @@ export default function DailyInventoryPage({ params }) {
     const displayCafeName = cafe?.name || cafe_slug;
 
     const [selectedDate, setSelectedDate] = useState(() => getTodayIstDate());
+    const [viewMode, setViewMode] = useState('manual'); // 'manual' | 'recipe'
     const [entries, setEntries] = useState([]);
     const [suggestedItems, setSuggestedItems] = useState([]);
     const [history, setHistory] = useState([]);
@@ -207,23 +209,56 @@ export default function DailyInventoryPage({ params }) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
-                    <input
-                        type="date"
-                        aria-label="Inventory date"
-                        value={selectedDate}
-                        onChange={(e) => {
-                            if (e.target.value) setSelectedDate(e.target.value);
-                        }}
-                        className="px-3.5 py-2 rounded-xl border border-wood/20 bg-white text-sm font-medium text-dark focus:border-wood focus:outline-none"
-                    />
-                    <a
-                        href={`${API_URL}/api/inventory/${cafe_slug}/export`}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-wood text-cream text-xs font-bold hover:opacity-90"
-                    >
-                        <Download size={14} /> Export CSV
-                    </a>
+                    {viewMode === 'manual' && (
+                        <>
+                            <input
+                                type="date"
+                                aria-label="Inventory date"
+                                value={selectedDate}
+                                onChange={(e) => {
+                                    if (e.target.value) setSelectedDate(e.target.value);
+                                }}
+                                className="px-3.5 py-2 rounded-xl border border-wood/20 bg-white text-sm font-medium text-dark focus:border-wood focus:outline-none"
+                            />
+                            <a
+                                href={`${API_URL}/api/inventory/${cafe_slug}/export`}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-wood text-cream text-xs font-bold hover:opacity-90"
+                            >
+                                <Download size={14} /> Export CSV
+                            </a>
+                        </>
+                    )}
                 </div>
             </header>
+
+            <div className="inline-flex rounded-xl border border-wood/20 bg-white p-1 gap-1">
+                <button
+                    type="button"
+                    onClick={() => setViewMode('manual')}
+                    className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors ${
+                        viewMode === 'manual' ? 'bg-wood text-cream' : 'text-dark/70 hover:bg-cream'
+                    }`}
+                >
+                    Daily Stock Register
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setViewMode('recipe')}
+                    className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors ${
+                        viewMode === 'recipe' ? 'bg-wood text-cream' : 'text-dark/70 hover:bg-cream'
+                    }`}
+                >
+                    Recipe (SOP) &amp; Auto Stock
+                </button>
+            </div>
+
+            {viewMode === 'recipe' ? (
+                <RecipeStockPanel
+                    cafeSlug={cafe_slug}
+                    recipeInventoryEnabled={Boolean(cafe?.recipeInventoryEnabled)}
+                />
+            ) : (
+                <>
 
             {error && (
                 <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
@@ -496,6 +531,8 @@ export default function DailyInventoryPage({ params }) {
                     </tbody>
                 </table>
             </section>
+                </>
+            )}
         </div>
     );
 }

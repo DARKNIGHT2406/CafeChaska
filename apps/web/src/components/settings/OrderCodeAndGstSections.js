@@ -22,6 +22,8 @@ export default function OrderCodeAndGstSections({
     const [draftGstRate, setDraftGstRate] = useState(null);
     const [gstSaving, setGstSaving] = useState(false);
     const [gstToast, setGstToast] = useState(null);
+    const [recipeSaving, setRecipeSaving] = useState(false);
+    const [recipeToast, setRecipeToast] = useState(null);
 
     const gstEnabledInput = draftGstEnabled !== null ? draftGstEnabled : Boolean(cafe?.gstEnabled);
     const gstinInput = draftGstin !== null ? draftGstin : (cafe?.gstin || '');
@@ -58,6 +60,39 @@ export default function OrderCodeAndGstSections({
             });
         } finally {
             setOrderCodeSaving(false);
+        }
+    };
+
+    const handleToggleRecipeInventory = async () => {
+        if (recipeSaving) return;
+        const nextEnabled = !cafe?.recipeInventoryEnabled;
+        setRecipeSaving(true);
+        setRecipeToast(null);
+        try {
+            const res = await fetch(`${API_URL}/api/cafe/settings`, {
+                method: 'PATCH',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
+                body: JSON.stringify({ cafeId: cafeSlug, recipeInventoryEnabled: nextEnabled }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.message || 'Failed to update recipe inventory setting');
+            }
+            await onRefreshCafe();
+            setRecipeToast({
+                type: 'success',
+                message: nextEnabled
+                    ? 'Recipe-based auto-deduction enabled. Configure ingredients & SOPs in Inventory.'
+                    : 'Recipe-based auto-deduction disabled (manual daily register remains available).',
+            });
+        } catch (err) {
+            setRecipeToast({
+                type: 'error',
+                message: err.message || 'Failed to update recipe inventory setting',
+            });
+        } finally {
+            setRecipeSaving(false);
         }
     };
 
@@ -278,6 +313,47 @@ export default function OrderCodeAndGstSections({
                         </button>
                     </div>
                 </form>
+            </section>
+
+            <section className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-wood/10">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                        <h2 className="text-xl font-bold text-dark">Recipe (SOP) Auto-Inventory Deduction</h2>
+                        <p className="text-xs text-dark/55 mt-0.5">
+                            Optional: automatically deduct raw material stock using menu SOP recipes when orders are paid/completed. Leave OFF for manual daily stock only.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(cafe?.recipeInventoryEnabled)}
+                        disabled={loading || recipeSaving}
+                        onClick={handleToggleRecipeInventory}
+                        className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                            cafe?.recipeInventoryEnabled
+                                ? 'bg-green-600 text-white border-green-600'
+                                : 'bg-cream text-dark border-wood/20 hover:bg-wood hover:text-cream'
+                        }`}
+                    >
+                        {recipeSaving
+                            ? 'Updating...'
+                            : cafe?.recipeInventoryEnabled
+                                ? 'Enabled (Auto-Deduct ON)'
+                                : 'Enable Auto-Deduction'}
+                    </button>
+                </div>
+                {recipeToast && (
+                    <div
+                        role="status"
+                        className={`mt-4 px-4 py-2.5 rounded-xl border text-xs font-medium ${
+                            recipeToast.type === 'success'
+                                ? 'bg-green-50 border-green-200 text-green-800'
+                                : 'bg-red-50 border-red-200 text-red-700'
+                        }`}
+                    >
+                        {recipeToast.message}
+                    </div>
+                )}
             </section>
         </>
     );

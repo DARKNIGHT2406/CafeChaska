@@ -49,15 +49,6 @@ const nextConfig = {
             },
         ];
     },
-    async redirects() {
-        return [
-            {
-                source: '/',
-                destination: '/login',
-                permanent: true,
-            },
-        ];
-    },
 };
 
 const hasSentryAuthToken = Boolean(process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_AUTH_TOKEN.trim());

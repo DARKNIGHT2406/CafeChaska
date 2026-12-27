@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, BookOpen, Boxes, Plus, Scale, ShoppingBag, Trash2 } from 'lucide-react';
+import { AlertTriangle, BookOpen, Boxes, Plus, RefreshCw, Scale, ShoppingBag, Trash2 } from 'lucide-react';
 import { API_URL } from '@/config';
 import { getAuthHeaders } from '@/lib/cafeAuth';
 import { COMPATIBLE_INPUT_UNITS, RECIPE_BASE_UNITS } from '@/lib/recipeInventory';
@@ -11,6 +11,8 @@ export default function RecipeStockPanel({ cafeSlug, recipeInventoryEnabled }) {
     const [subTab, setSubTab] = useState('stock'); // 'stock' | 'recipes' | 'ledger'
     const [ingredients, setIngredients] = useState([]);
     const [ledger, setLedger] = useState([]);
+    const [syncFailures, setSyncFailures] = useState([]);
+    const [retryingFailureId, setRetryingFailureId] = useState('');
     const [menuItems, setMenuItems] = useState([]);
     const [recipes, setRecipes] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -60,6 +62,7 @@ export default function RecipeStockPanel({ cafeSlug, recipeInventoryEnabled }) {
 
         setIngredients(ings);
         setLedger(Array.isArray(ingJson.ledger) ? ingJson.ledger : []);
+        setSyncFailures(Array.isArray(ingJson.syncFailures) ? ingJson.syncFailures : []);
         setMenuItems(items);
         setRecipes(recs);
         return { ings, items, recs };
@@ -229,8 +232,69 @@ export default function RecipeStockPanel({ cafeSlug, recipeInventoryEnabled }) {
         }
     };
 
+    const handleRetrySyncFailure = async (failure) => {
+        setRetryingFailureId(failure.id);
+        setError('');
+        setStatusMsg('');
+        try {
+            const res = await fetch(`${API_URL}/api/inventory/${cafeSlug}/sync-failures/${failure.id}/retry`, {
+                method: 'POST',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'include',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || 'Retry failed');
+            setStatusMsg(data.message || `Recovered stock sync for order #${failure.orderId.slice(0, 8).toUpperCase()}.`);
+            await fetchAllRecipeData();
+        } catch (err) {
+            setError(err.message || 'Failed to retry stock sync');
+        } finally {
+            setRetryingFailureId('');
+        }
+    };
+
     return (
         <div className="space-y-6">
+            {syncFailures.length > 0 && (
+                <div role="alert" className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-red-900 font-bold text-sm">
+                        <AlertTriangle size={16} className="text-red-600 shrink-0" />
+                        <span>
+                            {syncFailures.length} failed recipe stock sync{syncFailures.length === 1 ? '' : 's'} need{syncFailures.length === 1 ? 's' : ''} retry
+                        </span>
+                    </div>
+                    <p className="text-xs text-red-800/85">
+                        Orders were not blocked, but automatic stock {syncFailures[0]?.operation === 'reverse' ? 'reversal' : 'deduction'} hit an error. Retry safely below (idempotent — never double-deducts).
+                    </p>
+                    <div className="space-y-2">
+                        {syncFailures.map((failure) => (
+                            <div
+                                key={failure.id}
+                                className="flex flex-wrap items-center justify-between gap-2 bg-white border border-red-200/80 rounded-xl px-3 py-2 text-xs"
+                            >
+                                <div className="space-y-0.5">
+                                    <p className="font-semibold text-dark">
+                                        Order #{failure.orderId.slice(0, 8).toUpperCase()} •{' '}
+                                        <span className="font-mono uppercase">{failure.operation}</span> • Attempt #{failure.attempts}
+                                    </p>
+                                    {failure.errorMessage && (
+                                        <p className="text-[11px] text-red-700">{failure.errorMessage}</p>
+                                    )}
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={busy || retryingFailureId === failure.id}
+                                    onClick={() => handleRetrySyncFailure(failure)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700 disabled:opacity-50"
+                                >
+                                    <RefreshCw size={12} className={retryingFailureId === failure.id ? 'animate-spin' : ''} />
+                                    {retryingFailureId === failure.id ? 'Retrying...' : 'Retry Sync'}
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
             <div className={`px-4 py-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
                 recipeInventoryEnabled
                     ? 'bg-green-50 border-green-200 text-green-900'

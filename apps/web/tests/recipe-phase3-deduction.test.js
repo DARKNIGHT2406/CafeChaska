@@ -23,6 +23,7 @@ const { PATCH: patchSettingsRoute } = await import('@/app/api/cafe/settings/rout
 const { GET: listIngredientsRoute, POST: createIngredientRoute } = await import('@/app/api/inventory/[cafeId]/ingredients/route.js');
 const { POST: adjustIngredientRoute } = await import('@/app/api/inventory/[cafeId]/ingredients/[ingredientId]/route.js');
 const { PUT: putRecipeRoute } = await import('@/app/api/inventory/[cafeId]/recipes/route.js');
+const { POST: retrySyncFailureRoute } = await import('@/app/api/inventory/[cafeId]/sync-failures/[failureId]/retry/route.js');
 const { POST: createOrderRoute } = await import('@/app/api/orders/route.js');
 const { PATCH: updateOrderStatusRoute } = await import('@/app/api/orders/[cafeId]/[orderId]/status/route.js');
 
@@ -601,5 +602,146 @@ describe('Recipe Inventory Phase 3: Order Auto-Deduction, Idempotency & Cancel R
         } finally {
             activeSql = savedSql;
         }
+    });
+
+    it('records failed deduction/reversal without failing order updates and allows idempotent owner/manager retry', async () => {
+        const orderRes = await createOrderRoute(
+            makeReq('http://localhost:3000/api/orders', {
+                method: 'POST',
+                ip: '203.0.113.50',
+                body: {
+                    cafeId: 'CAFE_R3_ON',
+                    tableId: 'tbl-r3-on-1',
+                    items: [{ itemId: 'item-r3-esp', quantity: 1 }],
+                    paymentMethod: 'counter',
+                },
+            })
+        );
+        expect(orderRes.status).toBe(201);
+        const order = await orderRes.json();
+
+        // 1. Force transaction failure during stock deduction
+        const origTx = activeSql.transaction;
+        activeSql.transaction = async () => {
+            const err = new Error('Simulated transient stock transaction failure');
+            err.code = '40001';
+            throw err;
+        };
+        try {
+            const payRes = await updateOrderStatusRoute(
+                makeReq(`http://localhost:3000/api/orders/CAFE_R3_ON/${order.id}/status`, {
+                    method: 'PATCH',
+                    token: ownerOnToken,
+                    body: { paymentStatus: 'paid' },
+                }),
+                { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', orderId: order.id }) }
+            );
+            // Order status update MUST NOT fail because of stock failure
+            expect(payRes.status).toBe(200);
+            expect((await payRes.json()).paymentStatus).toBe('paid');
+        } finally {
+            activeSql.transaction = origTx;
+        }
+
+        let invRes = await listIngredientsRoute(
+            makeReq('http://localhost:3000/api/inventory/CAFE_R3_ON/ingredients', { token: managerOnToken }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON' }) }
+        );
+        expect(invRes.status).toBe(200);
+        let invBody = await invRes.json();
+        const deductFail = invBody.syncFailures.find((f) => f.orderId === order.id && f.operation === 'deduct');
+        expect(deductFail).toBeTruthy();
+        expect(deductFail.status).toBe('pending');
+
+        // Staff is forbidden (403) from retrying sync failures
+        const staffRetry = await retrySyncFailureRoute(
+            makeReq(`http://localhost:3000/api/inventory/CAFE_R3_ON/sync-failures/${deductFail.id}/retry`, {
+                method: 'POST',
+                token: staffOnToken,
+            }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', failureId: deductFail.id }) }
+        );
+        expect(staffRetry.status).toBe(403);
+
+        // Manager retries -> deducts stock cleanly and marks failure resolved
+        const mgrRetry = await retrySyncFailureRoute(
+            makeReq(`http://localhost:3000/api/inventory/CAFE_R3_ON/sync-failures/${deductFail.id}/retry`, {
+                method: 'POST',
+                token: managerOnToken,
+            }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', failureId: deductFail.id }) }
+        );
+        expect(mgrRetry.status).toBe(200);
+        const mgrRetryBody = await mgrRetry.json();
+        expect(mgrRetryBody.resolved).toBe(true);
+        expect(mgrRetryBody.result.affectedIngredients).toBe(2);
+
+        // Repeat retry is idempotent (0 deductions)
+        const repeatRetry = await retrySyncFailureRoute(
+            makeReq(`http://localhost:3000/api/inventory/CAFE_R3_ON/sync-failures/${deductFail.id}/retry`, {
+                method: 'POST',
+                token: managerOnToken,
+            }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', failureId: deductFail.id }) }
+        );
+        expect(repeatRetry.status).toBe(200);
+        expect((await repeatRetry.json()).result.affectedIngredients).toBe(0);
+
+        invRes = await listIngredientsRoute(
+            makeReq('http://localhost:3000/api/inventory/CAFE_R3_ON/ingredients', { token: ownerOnToken }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON' }) }
+        );
+        invBody = await invRes.json();
+        expect(invBody.syncFailures.filter((f) => f.orderId === order.id)).toHaveLength(0);
+        expect(invBody.ingredients.find((i) => i.id === beansId).currentStock).toBe(1874);
+        expect(invBody.ingredients.find((i) => i.id === cupsId).currentStock).toBe(5);
+
+        // 2. Force transaction failure during cancel reversal -> order cancel still succeeds
+        activeSql.transaction = async () => {
+            const err = new Error('Simulated transient cancel reversal failure');
+            err.code = '40001';
+            throw err;
+        };
+        try {
+            const cancelRes = await updateOrderStatusRoute(
+                makeReq(`http://localhost:3000/api/orders/CAFE_R3_ON/${order.id}/status`, {
+                    method: 'PATCH',
+                    token: ownerOnToken,
+                    body: { status: 'cancelled' },
+                }),
+                { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', orderId: order.id }) }
+            );
+            expect(cancelRes.status).toBe(200);
+            expect((await cancelRes.json()).status).toBe('cancelled');
+        } finally {
+            activeSql.transaction = origTx;
+        }
+
+        invRes = await listIngredientsRoute(
+            makeReq('http://localhost:3000/api/inventory/CAFE_R3_ON/ingredients', { token: ownerOnToken }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON' }) }
+        );
+        invBody = await invRes.json();
+        const revFail = invBody.syncFailures.find((f) => f.orderId === order.id && f.operation === 'reverse');
+        expect(revFail).toBeTruthy();
+
+        const retryRev = await retrySyncFailureRoute(
+            makeReq(`http://localhost:3000/api/inventory/CAFE_R3_ON/sync-failures/${revFail.id}/retry`, {
+                method: 'POST',
+                token: ownerOnToken,
+            }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON', failureId: revFail.id }) }
+        );
+        expect(retryRev.status).toBe(200);
+        expect((await retryRev.json()).resolved).toBe(true);
+
+        invRes = await listIngredientsRoute(
+            makeReq('http://localhost:3000/api/inventory/CAFE_R3_ON/ingredients', { token: ownerOnToken }),
+            { params: Promise.resolve({ cafeId: 'CAFE_R3_ON' }) }
+        );
+        invBody = await invRes.json();
+        expect(invBody.ingredients.find((i) => i.id === beansId).currentStock).toBe(1892);
+        expect(invBody.ingredients.find((i) => i.id === cupsId).currentStock).toBe(6);
+        expect(invBody.syncFailures).toHaveLength(0);
     });
 });

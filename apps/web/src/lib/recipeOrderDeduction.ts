@@ -1,10 +1,84 @@
 import crypto from 'node:crypto';
+import { mapOrder } from '@/lib/db';
 import { formatOrderLedgerRefId, roundQty } from '@/lib/recipeInventory';
 import { captureServerError } from '@/lib/logger';
 
 function isMissingRecipeSchemaError(err: unknown): boolean {
     const code = (err as { code?: string })?.code;
     return code === '42P01' || code === '42703';
+}
+
+function sanitizeSyncErrorMessage(err: unknown): string {
+    const raw = (err as { message?: string })?.message || 'Recipe stock sync failed';
+    return String(raw).replace(/[<>\r\n]+/g, ' ').trim().slice(0, 220) || 'Recipe stock sync failed';
+}
+
+async function recordRecipeSyncFailure({
+    sql,
+    cafeSlug,
+    orderId,
+    operation,
+    err,
+}: {
+    sql: any;
+    cafeSlug: string;
+    orderId: string;
+    operation: 'deduct' | 'reverse';
+    err: unknown;
+}) {
+    if (!orderId) return false;
+    const errorCode = String((err as { code?: string })?.code || 'unknown').slice(0, 40);
+    const errorMessage = sanitizeSyncErrorMessage(err);
+    try {
+        await sql`
+            INSERT INTO recipe_sync_failures (
+                id, cafe_id, order_id, operation, status, error_code, error_message, attempts, last_attempt_at
+            )
+            VALUES (
+                ${crypto.randomUUID()}, ${cafeSlug}, ${orderId}, ${operation}, 'pending', ${errorCode}, ${errorMessage}, 1, NOW()
+            )
+            ON CONFLICT (cafe_id, order_id, operation) DO UPDATE SET
+                status = 'pending',
+                error_code = ${errorCode},
+                error_message = ${errorMessage},
+                attempts = recipe_sync_failures.attempts + 1,
+                last_attempt_at = NOW(),
+                resolved_at = NULL,
+                resolved_by = ''
+        `;
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+async function resolveRecipeSyncFailure({
+    sql,
+    cafeSlug,
+    orderId,
+    operation,
+    actor = 'system',
+}: {
+    sql: any;
+    cafeSlug: string;
+    orderId: string;
+    operation: 'deduct' | 'reverse';
+    actor?: string;
+}) {
+    if (!orderId) return;
+    const cleanActor = String(actor || 'system').slice(0, 80);
+    try {
+        await sql`
+            UPDATE recipe_sync_failures
+            SET status = 'resolved', resolved_at = NOW(), resolved_by = ${cleanActor}
+            WHERE cafe_id = ${cafeSlug}
+              AND order_id = ${orderId}
+              AND operation = ${operation}
+              AND status = 'pending'
+        `;
+    } catch {
+        // Ignore when migration 013 is not yet applied
+    }
 }
 
 /**
@@ -142,6 +216,8 @@ export async function deductOrderIngredients({
         `;
         const insertedCount = Number(countRows?.[0]?.cnt || 0);
 
+        await resolveRecipeSyncFailure({ sql, cafeSlug, orderId: order.id, operation: 'deduct', actor: cleanActor });
+
         return {
             applied: insertedCount > 0,
             ...(insertedCount === 0 ? { reason: 'already_deducted' } : {}),
@@ -149,6 +225,7 @@ export async function deductOrderIngredients({
         };
     } catch (err) {
         captureServerError({ err, route: 'recipeOrderDeduction:deduct', cafeSlug, message: 'Recipe auto-deduction error' });
+        await recordRecipeSyncFailure({ sql, cafeSlug, orderId: order?.id || '', operation: 'deduct', err });
         return { applied: false, reason: 'unexpected_error' };
     }
 }
@@ -167,7 +244,7 @@ export async function reverseOrderIngredientDeduction({
     cafeSlug: string;
     orderId: string;
     actor?: string;
-}): Promise<{ reversed: boolean; reversedIngredients?: number }> {
+}): Promise<{ reversed: boolean; reversedIngredients?: number; reason?: string }> {
     try {
         let deductedRows;
         try {
@@ -187,6 +264,7 @@ export async function reverseOrderIngredientDeduction({
         }
 
         if (!deductedRows || deductedRows.length === 0) {
+            await resolveRecipeSyncFailure({ sql, cafeSlug, orderId, operation: 'reverse', actor });
             return { reversed: false, reversedIngredients: 0 };
         }
 
@@ -242,11 +320,101 @@ export async function reverseOrderIngredientDeduction({
             : [{ cnt: 0 }];
         const insertedCount = Number(countRows?.[0]?.cnt || 0);
 
+        await resolveRecipeSyncFailure({ sql, cafeSlug, orderId, operation: 'reverse', actor: cleanActor });
+
         return { reversed: insertedCount > 0, reversedIngredients: insertedCount };
     } catch (err) {
         captureServerError({ err, route: 'recipeOrderDeduction:reverse', cafeSlug, message: 'Recipe cancel reversal error' });
-        return { reversed: false };
+        await recordRecipeSyncFailure({ sql, cafeSlug, orderId, operation: 'reverse', err });
+        return { reversed: false, reason: 'unexpected_error' };
     }
+}
+
+export async function retryFailedRecipeSync({
+    sql,
+    cafeSlug,
+    failureId,
+    actor = 'owner',
+}: {
+    sql: any;
+    cafeSlug: string;
+    failureId: string;
+    actor?: string;
+}): Promise<{
+    found: boolean;
+    resolved: boolean;
+    operation?: 'deduct' | 'reverse';
+    reason?: string;
+    affectedIngredients?: number;
+}> {
+    const cleanActor = String(actor || 'owner').slice(0, 80);
+    const rows = await sql`
+        SELECT id, cafe_id, order_id, operation, status
+        FROM recipe_sync_failures
+        WHERE id = ${failureId} AND cafe_id = ${cafeSlug}
+        LIMIT 1
+    `;
+    if (!rows || rows.length === 0) {
+        return { found: false, resolved: false };
+    }
+    const row = rows[0];
+    const operation = row.operation === 'reverse' ? 'reverse' : 'deduct';
+    if (row.status === 'resolved') {
+        return { found: true, resolved: true, operation, reason: 'already_resolved', affectedIngredients: 0 };
+    }
+
+    const orderRows = await sql`
+        SELECT *
+        FROM orders
+        WHERE id = ${row.order_id} AND cafe_id = ${cafeSlug}
+        LIMIT 1
+    `;
+    if (!orderRows || orderRows.length === 0) {
+        await resolveRecipeSyncFailure({ sql, cafeSlug, orderId: row.order_id, operation, actor: cleanActor });
+        return { found: true, resolved: true, operation, reason: 'order_not_found', affectedIngredients: 0 };
+    }
+    const order = mapOrder(orderRows[0]);
+
+    if (operation === 'reverse') {
+        const res = await reverseOrderIngredientDeduction({ sql, cafeSlug, orderId: order.id, actor: cleanActor });
+        const failed = (res as { reason?: string }).reason === 'unexpected_error';
+        return {
+            found: true,
+            resolved: !failed,
+            operation,
+            reason: failed ? 'retry_failed' : res.reversed ? 'reversed' : 'nothing_to_reverse',
+            affectedIngredients: Number(res.reversedIngredients || 0),
+        };
+    }
+
+    // If the order was cancelled after a failed deduct, skip deduct and run reversal safely instead.
+    if (order.status === 'cancelled') {
+        const rev = await reverseOrderIngredientDeduction({ sql, cafeSlug, orderId: order.id, actor: cleanActor });
+        const revFailed = (rev as { reason?: string }).reason === 'unexpected_error';
+        if (!revFailed) {
+            await resolveRecipeSyncFailure({ sql, cafeSlug, orderId: order.id, operation: 'deduct', actor: cleanActor });
+        }
+        return {
+            found: true,
+            resolved: !revFailed,
+            operation,
+            reason: revFailed ? 'retry_failed' : 'order_cancelled',
+            affectedIngredients: Number(rev.reversedIngredients || 0),
+        };
+    }
+
+    const res = await deductOrderIngredients({ sql, cafeSlug, order, actor: cleanActor });
+    const failed = res.reason === 'unexpected_error' || res.reason === 'schema_not_migrated';
+    if (!failed) {
+        await resolveRecipeSyncFailure({ sql, cafeSlug, orderId: order.id, operation: 'deduct', actor: cleanActor });
+    }
+    return {
+        found: true,
+        resolved: !failed,
+        operation,
+        reason: failed ? res.reason || 'retry_failed' : res.applied ? 'deducted' : res.reason || 'no_op',
+        affectedIngredients: Number(res.deductedIngredients || 0),
+    };
 }
 
 export async function syncRecipeInventoryOnOrderUpdate({

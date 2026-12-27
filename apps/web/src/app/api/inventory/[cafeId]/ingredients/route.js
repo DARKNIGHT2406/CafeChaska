@@ -63,7 +63,7 @@ export async function GET(request, context) {
         await ensureSchema();
         const sql = getSql();
 
-        const [ingRows, ledgerRows] = await Promise.all([
+        const [ingRows, ledgerRows, failureRows] = await Promise.all([
             sql`
                 SELECT id, cafe_id, name, base_unit, current_stock, low_stock_threshold, updated_at
                 FROM ingredients
@@ -80,12 +80,32 @@ export async function GET(request, context) {
                 ORDER BY l.created_at DESC
                 LIMIT 100
             `,
+            sql`
+                SELECT id, cafe_id, order_id, operation, status, error_code, error_message, attempts, last_attempt_at
+                FROM recipe_sync_failures
+                WHERE cafe_id = ${cafeId} AND status = 'pending'
+                ORDER BY last_attempt_at DESC
+                LIMIT 50
+            `.catch((err) => {
+                if (err?.code === '42P01') return [];
+                throw err;
+            }),
         ]);
 
         return NextResponse.json(
             {
                 ingredients: ingRows.map(mapIngredient),
                 ledger: ledgerRows.map(mapLedgerRow),
+                syncFailures: (failureRows || []).map((f) => ({
+                    id: String(f.id),
+                    orderId: String(f.order_id),
+                    operation: String(f.operation),
+                    status: String(f.status),
+                    errorCode: String(f.error_code || ''),
+                    errorMessage: String(f.error_message || ''),
+                    attempts: Number(f.attempts || 1),
+                    lastAttemptAt: f.last_attempt_at || null,
+                })),
             },
             { headers: { 'Cache-Control': 'no-store' } }
         );

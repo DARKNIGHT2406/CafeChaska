@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDbState, createMockSql, seedTestCafe, buildRealDbModuleExports } from './helpers/mockDb.js';
 import { buildUpiUri, buildUpiPaymentPayload } from '@/lib/upi';
@@ -94,5 +96,32 @@ describe('NPCI UPI URI format, public table UPI metadata, and origin handling', 
         expect(isActionablePending({ paymentMethod: 'upi', paymentStatus: 'claimed', status: 'pending' })).toBe(true);
         expect(isActionablePending({ paymentMethod: 'upi', paymentStatus: 'pending', status: 'pending' })).toBe(false);
         expect(isActionablePending({ paymentMethod: 'upi', paymentStatus: 'claimed', status: 'cancelled' })).toBe(false);
+    });
+
+    it('guides owners to use a business/merchant UPI ID and prioritizes QR + Copy UPI ID before deep-links', () => {
+        const settingsSrc = fs.readFileSync(
+            path.join(process.cwd(), 'src/components/settings/UpiSettingsSection.js'),
+            'utf8'
+        );
+        expect(settingsSrc).toMatch(/Business \/ Merchant UPI ID/i);
+        expect(settingsSrc).toMatch(/Payment received/i);
+
+        const orderViewSrc = fs.readFileSync(
+            path.join(process.cwd(), 'src/components/scan/OrderStatusView.js'),
+            'utf8'
+        );
+        const qrIdx = orderViewSrc.indexOf('upiPayload.qrCodeData');
+        const copyUpiIdx = orderViewSrc.indexOf('Copy UPI ID');
+        const openUpiIdx = orderViewSrc.indexOf('Open UPI app');
+        expect(qrIdx).toBeGreaterThan(-1);
+        expect(copyUpiIdx).toBeGreaterThan(qrIdx);
+        expect(openUpiIdx).toBeGreaterThan(copyUpiIdx);
+
+        const claimSrc = fs.readFileSync(
+            path.join(process.cwd(), 'src/app/api/orders/public/[orderId]/claim-payment/route.js'),
+            'utf8'
+        );
+        expect(claimSrc).toContain("payment_status = 'claimed'");
+        expect(claimSrc).not.toContain("payment_status = 'paid'");
     });
 });

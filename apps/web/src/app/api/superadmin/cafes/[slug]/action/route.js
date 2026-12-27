@@ -7,7 +7,12 @@ import { recordCafeAudit } from '@/lib/auditLog';
 import { generateRandomTempPassword } from '@/lib/cafeProvisioning';
 import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { recordPlatformAudit, requirePlatformAdmin } from '@/lib/platformAuth';
-import { getClientIp } from '@/lib/rateLimit';
+import {
+    checkPersistentRateLimit,
+    clearPersistentRateLimit,
+    getClientIp,
+    incrementPersistentRateLimit,
+} from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
 
@@ -199,6 +204,25 @@ export async function POST(request, context) {
                 message: "One-time password reset link sent to the owner's verified email.",
             };
         } else if (input.action === 'issue_temp_password') {
+            const reauthAdminLimit = {
+                keyPrefix: 'superadmin-reauth-admin',
+                identifier: String(auth.admin.id),
+                includeIp: false,
+                maxRequests: 5,
+                windowMs: 15 * 60_000,
+            };
+            const reauthIpLimit = {
+                keyPrefix: 'superadmin-reauth-ip',
+                identifier: '',
+                includeIp: true,
+                maxRequests: 15,
+                windowMs: 15 * 60_000,
+            };
+            const reauthLimited =
+                (await checkPersistentRateLimit(sql, request, reauthAdminLimit)) ||
+                (await checkPersistentRateLimit(sql, request, reauthIpLimit));
+            if (reauthLimited) return reauthLimited;
+
             const adminRows = await sql`
                 SELECT id, password_hash, is_active
                 FROM platform_admins
@@ -212,19 +236,25 @@ export async function POST(request, context) {
                 (await bcrypt.compare(input.adminPassword, adminRow.password_hash))
             );
             if (!reauthOk) {
-                await recordPlatformAudit(sql, {
-                    adminId: auth.admin.id,
-                    adminEmail: auth.admin.email,
-                    action: 'platform_issue_temp_password_reauth_failed',
-                    targetCafeSlug: slug,
-                    ip,
-                    details: 'invalid_platform_password',
-                });
+                await Promise.all([
+                    incrementPersistentRateLimit(sql, request, reauthAdminLimit),
+                    incrementPersistentRateLimit(sql, request, reauthIpLimit),
+                    recordPlatformAudit(sql, {
+                        adminId: auth.admin.id,
+                        adminEmail: auth.admin.email,
+                        action: 'platform_issue_temp_password_reauth_failed',
+                        targetCafeSlug: slug,
+                        ip,
+                        details: 'invalid_platform_password',
+                    }),
+                ]);
                 return NextResponse.json(
                     { message: 'Re-authentication failed: invalid platform administrator password' },
                     { status: 401 }
                 );
             }
+
+            await clearPersistentRateLimit(sql, request, reauthAdminLimit);
 
             // Ensure owner row exists in cafe_users for legacy cafes before setting temporary password
             await sql`

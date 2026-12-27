@@ -220,14 +220,6 @@ export default function HomePage() {
                     </p>
 
                     <LegalFooter className="!py-0" />
-
-                    <Link
-                        href="/superadmin/login"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-wood/25 bg-white/80 text-xs font-semibold text-dark/75 hover:text-wood hover:border-wood transition-colors"
-                    >
-                        <ShieldCheck size={13} />
-                        Admin Login
-                    </Link>
                 </div>
             </footer>
         </div>

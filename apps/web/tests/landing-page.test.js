@@ -15,7 +15,7 @@ describe('Public Landing Page (/) & Routing Config', () => {
         expect(nextRootRedirect).toBeUndefined();
     });
 
-    it('renders CafeChaska landing page at / with primary /login button and footer /superadmin/login link', () => {
+    it('renders CafeChaska landing page at / with primary /login button and zero public /superadmin/login links', () => {
         const pageSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/page.js'), 'utf8');
 
         // Primary CTA & header point to /login
@@ -25,19 +25,21 @@ describe('Public Landing Page (/) & Routing Config', () => {
         // Secondary self-serve signup link
         expect(pageSrc).toContain('href="/signup"');
 
-        // Footer Admin Login button points to /superadmin/login
-        expect(pageSrc).toContain('href="/superadmin/login"');
-        expect(pageSrc).toContain('Admin Login');
+        // Public landing page must not advertise /superadmin/login
+        expect(pageSrc).not.toContain('/superadmin/login');
+        expect(pageSrc).not.toContain('Admin Login');
 
         // Static landing page must not perform database queries
         expect(pageSrc).not.toContain('getSql');
         expect(pageSrc).not.toContain('ensureSchema');
     });
 
-    it('includes an Admin Login link on /login pointing to /superadmin/login without altering cafe sign-in form', () => {
+    it('keeps /login focused on cafe sign-in without public /superadmin/login links while /superadmin/login exists', () => {
         const loginSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/login/page.js'), 'utf8');
-        expect(loginSrc).toContain('href="/superadmin/login"');
-        expect(loginSrc).toContain('Admin Login');
+        expect(loginSrc).not.toContain('/superadmin/login');
+        expect(loginSrc).not.toContain('Admin Login');
         expect(loginSrc).toContain('/api/auth/login');
+
+        expect(fs.existsSync(path.join(process.cwd(), 'src/app/superadmin/login/page.js'))).toBe(true);
     });
 });

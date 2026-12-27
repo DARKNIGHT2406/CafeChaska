@@ -34,10 +34,10 @@ describe('Public Landing Page (/) & Routing Config', () => {
         expect(pageSrc).not.toContain('ensureSchema');
     });
 
-    it('keeps /login focused on cafe sign-in without public /superadmin/login links while /superadmin/login exists', () => {
+    it('keeps /login focused on cafe sign-in with a subtle Admin Login link to /superadmin/login', () => {
         const loginSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/login/page.js'), 'utf8');
-        expect(loginSrc).not.toContain('/superadmin/login');
-        expect(loginSrc).not.toContain('Admin Login');
+        expect(loginSrc).toContain('href="/superadmin/login"');
+        expect(loginSrc).toContain('Admin Login');
         expect(loginSrc).toContain('/api/auth/login');
 
         expect(fs.existsSync(path.join(process.cwd(), 'src/app/superadmin/login/page.js'))).toBe(true);

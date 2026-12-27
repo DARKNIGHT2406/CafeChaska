@@ -293,4 +293,29 @@ describe('Launch Fixes Phase 3: Super-Admin Add Cafe, >250 paging & account reco
         expect(expiredLogin.status).toBe(401);
         expect((await expiredLogin.json()).code).toBe('TEMP_PASSWORD_EXPIRED');
     }, 20000);
+
+    it('rate-limits failed platform administrator re-authentication in issue_temp_password across IPs', async () => {
+        for (let i = 0; i < 5; i++) {
+            const failRes = await superCafeAction(
+                makeReq('http://localhost:3000/api/superadmin/cafes/ROASTERY-CLUB/action', {
+                    cookie: platformCookie,
+                    ip: `203.0.113.${210 + i}`,
+                    body: { action: 'issue_temp_password', adminPassword: `WrongAdminPass-${i}`, ttlHours: 12 },
+                }),
+                { params: Promise.resolve({ slug: 'ROASTERY-CLUB' }) }
+            );
+            expect(failRes.status).toBe(401);
+        }
+
+        // 6th attempt must be blocked with 429 even from a different IP or with the valid password
+        const blockedRes = await superCafeAction(
+            makeReq('http://localhost:3000/api/superadmin/cafes/ROASTERY-CLUB/action', {
+                cookie: platformCookie,
+                ip: '203.0.113.250',
+                body: { action: 'issue_temp_password', adminPassword: 'SuperAdminReauth123!', ttlHours: 12 },
+            }),
+            { params: Promise.resolve({ slug: 'ROASTERY-CLUB' }) }
+        );
+        expect(blockedRes.status).toBe(429);
+    }, 20000);
 });

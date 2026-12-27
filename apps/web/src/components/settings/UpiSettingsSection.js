@@ -76,8 +76,8 @@ export default function UpiSettingsSection({ cafeSlug, cafe, previewUpi, onPrevi
                     </div>
                     <div>
                         <h2 className="text-xl font-bold text-dark">UPI Online Payments</h2>
-                        <p className="text-xs text-dark/50">
-                            Configure your UPI ID to let QR customers pay online. Leave UPI ID blank to accept counter payments only.
+                        <p className="text-xs text-dark/55">
+                            Enter a <strong>Business / Merchant UPI ID</strong> so customers can scan QR or copy your UPI ID and submit their 12-digit UTR. Staff must verify and click &ldquo;Payment received&rdquo; before any order is marked paid.
                         </p>
                     </div>
                 </div>
@@ -114,17 +114,20 @@ export default function UpiSettingsSection({ cafeSlug, cafe, previewUpi, onPrevi
                 <form onSubmit={handleUpiSubmit} className="md:col-span-2 space-y-4">
                     <div>
                         <label htmlFor="upi-id" className="block text-sm font-semibold text-dark/80 mb-1.5">
-                            UPI ID (VPA)
+                            Merchant / Business UPI ID (VPA)
                         </label>
                         <input
                             id="upi-id"
                             type="text"
-                            placeholder="e.g. yourcafe@okaxis (leave blank to disable)"
+                            placeholder="e.g. mycafe@okbizaxis or merchant@paytm (blank to disable)"
                             value={upiIdInput}
                             disabled={upiSaving}
                             onChange={(e) => setDraftUpiId(e.target.value)}
                             className="w-full px-4 py-3 rounded-xl border border-wood/20 focus:border-wood focus:ring-1 focus:ring-wood focus:outline-none bg-cream/25 text-dark font-mono text-sm"
                         />
+                        <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2 leading-snug">
+                            <strong>Use a Business / Merchant UPI ID</strong> (Google Pay for Business, PhonePe Business, Paytm for Business, or bank merchant VPA). Personal savings UPI IDs are often blocked by bank risk policies during mobile checkout. Leave blank to accept counter payments only.
+                        </p>
                     </div>
 
                     <div>

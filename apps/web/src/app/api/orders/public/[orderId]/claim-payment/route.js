@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 import { ensureSchema, expireStaleUpiOrders, getSql, mapOrder } from '@/lib/db';
 import { recordPaymentAudit, verifyOrderToken } from '@/lib/paymentAudit';
-import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import {
+    checkPersistentRateLimit,
+    enforcePersistentRateLimit,
+    getClientIp,
+    incrementPersistentRateLimit,
+} from '@/lib/rateLimit';
 import { isValidUtr, LATE_UTR_GRACE_MINUTES, normalizeUtr } from '@/lib/upi';
 import { captureServerError } from '@/lib/logger';
 
@@ -12,28 +17,32 @@ export async function POST(request, context) {
         const { orderId } = await context.params;
         const body = await request.json().catch(() => ({}));
         const token = request.headers.get('x-order-token') || body.token || '';
-        if (!token) {
-            return NextResponse.json({ message: 'Order access token is required' }, { status: 401 });
-        }
 
         await ensureSchema();
         const sql = getSql();
 
-        const limited =
-            (await enforcePersistentRateLimit(sql, request, {
-                keyPrefix: 'utr-claim-order',
-                identifier: orderId,
-                includeIp: false,
-                maxRequests: 10,
-                windowMs: 15 * 60_000,
-            })) ||
-            (await enforcePersistentRateLimit(sql, request, {
-                keyPrefix: 'utr-claim-ip',
-                includeIp: true,
-                maxRequests: 25,
-                windowMs: 15 * 60_000,
-            }));
-        if (limited) return limited;
+        const invalidIpLimitOpts = {
+            keyPrefix: 'utr-claim-invalid-ip',
+            includeIp: true,
+            maxRequests: 25,
+            windowMs: 15 * 60_000,
+        };
+        const invalidIpLimited = await checkPersistentRateLimit(sql, request, invalidIpLimitOpts);
+        if (invalidIpLimited) return invalidIpLimited;
+
+        if (!token) {
+            await incrementPersistentRateLimit(sql, request, invalidIpLimitOpts);
+            return NextResponse.json({ message: 'Order access token is required' }, { status: 401 });
+        }
+
+        const orderLimited = await enforcePersistentRateLimit(sql, request, {
+            keyPrefix: 'utr-claim-order',
+            identifier: orderId,
+            includeIp: false,
+            maxRequests: 10,
+            windowMs: 15 * 60_000,
+        });
+        if (orderLimited) return orderLimited;
 
         const rows = await sql`
             SELECT *
@@ -42,13 +51,24 @@ export async function POST(request, context) {
             LIMIT 1
         `;
         if (rows.length === 0) {
+            await incrementPersistentRateLimit(sql, request, invalidIpLimitOpts);
             return NextResponse.json({ message: 'Order not found' }, { status: 404 });
         }
 
         let orderRow = rows[0];
         if (!verifyOrderToken(token, orderRow.payment_token_hash)) {
+            await incrementPersistentRateLimit(sql, request, invalidIpLimitOpts);
             return NextResponse.json({ message: 'Invalid order access token' }, { status: 403 });
         }
+
+        const cafeIpLimited = await enforcePersistentRateLimit(sql, request, {
+            keyPrefix: 'utr-claim-ip',
+            identifier: orderRow.cafe_id,
+            includeIp: true,
+            maxRequests: 150,
+            windowMs: 15 * 60_000,
+        });
+        if (cafeIpLimited) return cafeIpLimited;
 
         await expireStaleUpiOrders(sql, orderRow.cafe_id);
         const freshRows = await sql`

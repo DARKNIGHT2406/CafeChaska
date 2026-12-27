@@ -109,7 +109,7 @@ export async function POST(request) {
             (await enforcePersistentRateLimit(sql, request, {
                 keyPrefix: 'order-create-ip',
                 identifier: cafeId,
-                maxRequests: 40,
+                maxRequests: 150,
                 windowMs: 5 * 60_000,
             }));
         if (limited) return limited;

@@ -176,6 +176,15 @@ export default function LoginPage() {
                     )}
                 </div>
 
+                <div className="mt-3 text-center">
+                    <Link
+                        href="/superadmin/login"
+                        className="text-[11px] text-dark/40 hover:text-dark/70 hover:underline transition-colors"
+                    >
+                        Admin Login
+                    </Link>
+                </div>
+
                 <LegalFooter className="mt-4 pt-3 border-t border-wood/10 pb-0" />
             </div>
         </div>

@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { ensureSchema, getSql, mapTable } from '@/lib/db';
 import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
+import { getCafeQrQuota } from '@/lib/qrQuota';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
 
@@ -66,12 +67,22 @@ export async function GET(request, context) {
 
         await ensureSchema();
         const sql = getSql();
-        const rows = await sql`
-            SELECT * FROM cafe_tables
-            WHERE cafe_id = ${auth.cafe.slug}
-            ORDER BY table_number ASC
-        `;
-        return NextResponse.json(rows.map(mapTable));
+        const [rows, quota] = await Promise.all([
+            sql`
+                SELECT * FROM cafe_tables
+                WHERE cafe_id = ${auth.cafe.slug}
+                ORDER BY table_number ASC
+            `,
+            getCafeQrQuota(sql, auth.cafe.slug),
+        ]);
+        return NextResponse.json(rows.map(mapTable), {
+            headers: {
+                'X-QR-Used': String(rows.length),
+                'X-QR-Base-Limit': String(quota.baseQrLimit),
+                'X-QR-Extra-Quota': String(quota.extraQrQuota),
+                'X-QR-Limit': String(quota.effectiveQrLimit),
+            },
+        });
     } catch (err) {
         captureServerError({ err, route: '/api/tables/[id]', message: 'List tables error' });
         return NextResponse.json({ message: 'Failed to load tables' }, { status: 500 });
@@ -109,16 +120,58 @@ export async function POST(request, context) {
             return NextResponse.json({ message: 'Table number already exists' }, { status: 400 });
         }
 
+        const quota = await getCafeQrQuota(sql, targetCafeId);
+        const countBeforeRows = await sql`
+            SELECT COUNT(*)::int AS cnt
+            FROM cafe_tables
+            WHERE cafe_id = ${targetCafeId}
+        `;
+        const currentCount = Number(countBeforeRows[0]?.cnt || 0);
+        if (currentCount >= quota.effectiveQrLimit) {
+            return NextResponse.json(
+                {
+                    message: `QR table limit reached (${currentCount}/${quota.effectiveQrLimit}). Contact CafeChaska support to add extra QR quota.`,
+                    code: 'QR_QUOTA_EXCEEDED',
+                    used: currentCount,
+                    limit: quota.effectiveQrLimit,
+                },
+                { status: 403 }
+            );
+        }
+
         const id = crypto.randomUUID();
         const frontendUrl = resolveFrontendUrl(request);
         const scanUrl = `${frontendUrl}/scan/${targetCafeId}/${id}`;
         const qrCodeData = await QRCode.toDataURL(scanUrl);
 
+        // Enforce quota atomically on insert so concurrent requests cannot exceed effective_qr_limit.
         const rows = await sql`
             INSERT INTO cafe_tables (id, table_number, cafe_id, qr_code_data)
-            VALUES (${id}, ${trimmed}, ${targetCafeId}, ${qrCodeData})
+            SELECT ${id}, ${trimmed}, ${targetCafeId}, ${qrCodeData}
+            WHERE (
+                SELECT COUNT(*)::int
+                FROM cafe_tables
+                WHERE cafe_id = ${targetCafeId}
+            ) < ${quota.effectiveQrLimit}
             RETURNING *
         `;
+        if (rows.length === 0) {
+            const afterRows = await sql`
+                SELECT COUNT(*)::int AS cnt
+                FROM cafe_tables
+                WHERE cafe_id = ${targetCafeId}
+            `;
+            const usedAfter = Number(afterRows[0]?.cnt || quota.effectiveQrLimit);
+            return NextResponse.json(
+                {
+                    message: `QR table limit reached (${usedAfter}/${quota.effectiveQrLimit}). Contact CafeChaska support to add extra QR quota.`,
+                    code: 'QR_QUOTA_EXCEEDED',
+                    used: usedAfter,
+                    limit: quota.effectiveQrLimit,
+                },
+                { status: 403 }
+            );
+        }
         return NextResponse.json(mapTable(rows[0]), { status: 201 });
     } catch (err) {
         captureServerError({ err, route: '/api/tables/[id]', message: 'Create table error' });

@@ -13,6 +13,7 @@ export default function TableManagement({ params }) {
     const [submitting, setSubmitting] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [qrLimit, setQrLimit] = useState(null);
 
     const fetchTables = useCallback(async () => {
         try {
@@ -24,6 +25,8 @@ export default function TableManagement({ params }) {
                 const err = await res.json().catch(() => ({}));
                 throw new Error(err.message || 'Failed to fetch tables');
             }
+            const headerLimit = Number(res.headers.get('x-qr-limit'));
+            if (Number.isFinite(headerLimit) && headerLimit > 0) setQrLimit(headerLimit);
             const data = await res.json();
             setTables(Array.isArray(data) ? data : []);
             setError('');
@@ -47,8 +50,10 @@ export default function TableManagement({ params }) {
                     const err = await res.json().catch(() => ({}));
                     throw new Error(err.message || 'Failed to fetch tables');
                 }
+                const headerLimit = Number(res.headers.get('x-qr-limit'));
                 const data = await res.json();
                 if (active) {
+                    if (Number.isFinite(headerLimit) && headerLimit > 0) setQrLimit(headerLimit);
                     setTables(Array.isArray(data) ? data : []);
                     setError('');
                     setLoading(false);
@@ -125,7 +130,20 @@ export default function TableManagement({ params }) {
 
     return (
         <div className="p-4 md:p-8 max-w-6xl mx-auto">
-            <h1 className="text-4xl font-bold text-wood mb-2">Table Management</h1>
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-2">
+                <h1 className="text-4xl font-bold text-wood">Table Management</h1>
+                {qrLimit !== null && (
+                    <span
+                        className={`text-xs font-semibold px-3 py-1.5 rounded-full border ${
+                            tables.length >= qrLimit
+                                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                : 'bg-white border-wood/15 text-dark/75'
+                        }`}
+                    >
+                        QR Tables: {tables.length} / {qrLimit} used
+                    </span>
+                )}
+            </div>
             <p className="text-wood/60 mb-8">Manage tables and generate specific QR codes for ordering.</p>
 
             {/* Add Table Form */}

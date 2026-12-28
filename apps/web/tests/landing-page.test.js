@@ -25,8 +25,8 @@ describe('Public Landing Page (/) & Routing Config', () => {
         // Secondary self-serve signup link
         expect(pageSrc).toContain('href="/signup"');
 
-        // Public landing page must not advertise /superadmin/login
-        expect(pageSrc).not.toContain('/superadmin/login');
+        // Public landing page must not advertise /superadmin
+        expect(pageSrc).not.toContain('/superadmin');
         expect(pageSrc).not.toContain('Admin Login');
 
         // Static landing page must not perform database queries
@@ -34,10 +34,10 @@ describe('Public Landing Page (/) & Routing Config', () => {
         expect(pageSrc).not.toContain('ensureSchema');
     });
 
-    it('keeps /login focused on cafe sign-in with a subtle Admin Login link to /superadmin/login', () => {
+    it('keeps /login focused on cafe sign-in without any /superadmin links while /superadmin/login exists', () => {
         const loginSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/login/page.js'), 'utf8');
-        expect(loginSrc).toContain('href="/superadmin/login"');
-        expect(loginSrc).toContain('Admin Login');
+        expect(loginSrc).not.toContain('/superadmin');
+        expect(loginSrc).not.toContain('Admin Login');
         expect(loginSrc).toContain('/api/auth/login');
 
         expect(fs.existsSync(path.join(process.cwd(), 'src/app/superadmin/login/page.js'))).toBe(true);

@@ -23,18 +23,53 @@ export default async function SuperAdminProtectedLayout({ children }) {
         <div className="min-h-screen bg-cream font-sans text-dark">
             <header className="bg-white border-b border-wood/15 px-6 py-4">
                 <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
                         <Link href="/superadmin" className="text-lg font-bold text-wood">
                             CafeChaska Platform Admin
                         </Link>
                         <span className="text-xs px-2.5 py-0.5 rounded-full bg-cream border border-wood/15 text-dark/70">
                             {admin.email}
                         </span>
+                        <Link
+                            href="/superadmin/security"
+                            className={`text-xs font-medium px-2.5 py-0.5 rounded-full border transition-colors ${
+                                admin.totpEnabled
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                    : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                            }`}
+                        >
+                            {admin.totpEnabled ? '2FA Enabled' : '2FA Off — Enroll'}
+                        </Link>
                     </div>
-                    <SuperAdminLogoutButton />
+                    <div className="flex items-center gap-4">
+                        <Link href="/superadmin/security" className="text-xs font-medium text-wood hover:underline">
+                            Security &amp; 2FA
+                        </Link>
+                        <SuperAdminLogoutButton />
+                    </div>
                 </div>
             </header>
-            <main className="max-w-6xl mx-auto px-6 py-8">{children}</main>
+            <main className="max-w-6xl mx-auto px-6 py-8">
+                {!admin.totpEnabled && (
+                    <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <strong className="font-semibold">Protect your Super-Admin account with 2FA.</strong>{' '}
+                            {admin.totpSchemaReady
+                                ? 'Enroll an Authenticator app now before managing live cafes.'
+                                : 'Run database migration 014 to activate two-factor authentication enrollment.'}
+                        </div>
+                        {admin.totpSchemaReady && (
+                            <Link
+                                href="/superadmin/security"
+                                className="inline-flex items-center px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-semibold hover:opacity-90"
+                            >
+                                Set Up 2FA →
+                            </Link>
+                        )}
+                    </div>
+                )}
+                {children}
+            </main>
         </div>
     );
 }

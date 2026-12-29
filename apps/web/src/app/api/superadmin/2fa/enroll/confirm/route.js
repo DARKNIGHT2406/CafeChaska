@@ -206,6 +206,7 @@ export async function POST(request) {
             id: auth.admin.id,
             email: auth.admin.email,
             name: auth.admin.name,
+            role: auth.admin.role,
             tokenVersion: Number(updatedAdmin.token_version),
         });
 

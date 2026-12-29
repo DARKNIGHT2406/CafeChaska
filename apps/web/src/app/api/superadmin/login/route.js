@@ -7,6 +7,7 @@ import {
     attachPlatformPending2faCookie,
     clearPlatformCookie,
     getPlatformJwtSecret,
+    normalizePlatformRole,
     recordPlatformAudit,
     recordStrictPlatformAudit,
     signPlatformPending2faToken,
@@ -40,6 +41,7 @@ async function selectAdminForLogin(sql, email) {
                 name,
                 password_hash,
                 is_active,
+                COALESCE(role, 'super_admin') AS role,
                 COALESCE(token_version, 1) AS token_version,
                 COALESCE(totp_enabled, false) AS totp_enabled,
                 totp_secret_enc
@@ -50,14 +52,33 @@ async function selectAdminForLogin(sql, email) {
         return { admin: rows[0] || null, totpSchemaReady: true };
     } catch (err) {
         if (err?.code !== '42703') throw err;
-        // Pre-migration 014 fallback so superadmin login keeps working before `014` runs in prod.
-        const rows = await sql`
-            SELECT id, email, name, password_hash, is_active, COALESCE(token_version, 1) AS token_version
-            FROM platform_admins
-            WHERE LOWER(email) = ${email}
-            LIMIT 1
-        `;
-        return { admin: rows[0] || null, totpSchemaReady: false };
+        try {
+            const rows = await sql`
+                SELECT
+                    id,
+                    email,
+                    name,
+                    password_hash,
+                    is_active,
+                    COALESCE(token_version, 1) AS token_version,
+                    COALESCE(totp_enabled, false) AS totp_enabled,
+                    totp_secret_enc
+                FROM platform_admins
+                WHERE LOWER(email) = ${email}
+                LIMIT 1
+            `;
+            return { admin: rows[0] || null, totpSchemaReady: true };
+        } catch (err2) {
+            if (err2?.code !== '42703') throw err2;
+            // Pre-migration 014 fallback so superadmin login keeps working before `014`/`016` run.
+            const rows = await sql`
+                SELECT id, email, name, password_hash, is_active, COALESCE(token_version, 1) AS token_version
+                FROM platform_admins
+                WHERE LOWER(email) = ${email}
+                LIMIT 1
+            `;
+            return { admin: rows[0] || null, totpSchemaReady: false };
+        }
     }
 }
 
@@ -174,10 +195,12 @@ export async function POST(request) {
             }),
         ]);
 
+        const adminRole = normalizePlatformRole(admin.role);
         const token = signPlatformToken({
             id: admin.id,
             email: admin.email,
             name: admin.name,
+            role: adminRole,
             tokenVersion: Number(admin.token_version),
         });
 
@@ -187,6 +210,7 @@ export async function POST(request) {
                 id: admin.id,
                 email: admin.email,
                 name: admin.name,
+                role: adminRole,
                 totpEnabled: false,
                 totpSchemaReady,
             },

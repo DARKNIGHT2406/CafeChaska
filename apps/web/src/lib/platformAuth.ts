@@ -11,6 +11,12 @@ const PLATFORM_2FA_PENDING_TTL = '5m';
 const PURPOSE_SESSION = 'superadmin_session';
 const PURPOSE_2FA_PENDING = 'superadmin_2fa_pending';
 
+export type PlatformRole = 'super_admin' | 'support';
+
+export function normalizePlatformRole(raw: unknown): PlatformRole {
+    return raw === 'support' ? 'support' : 'super_admin';
+}
+
 export function getPlatformJwtSecret(): string {
     const secret = process.env.PLATFORM_JWT_SECRET;
     if (!secret || secret.trim().length < 16) {
@@ -23,9 +29,11 @@ export function signPlatformToken(admin: {
     id: string;
     email: string;
     name: string;
+    role?: PlatformRole;
     tokenVersion?: number;
 }): string {
     const tokenVersion = Number.isInteger(admin.tokenVersion) ? Number(admin.tokenVersion) : 1;
+    const role = normalizePlatformRole(admin.role);
     return jwt.sign(
         {
             scope: 'platform',
@@ -33,6 +41,7 @@ export function signPlatformToken(admin: {
             adminId: admin.id,
             email: admin.email,
             name: admin.name,
+            role,
             tokenVersion,
         },
         getPlatformJwtSecret(),
@@ -178,6 +187,7 @@ async function verifyLivePlatformAdmin(token: string) {
     const sql = getSql();
 
     let totpSchemaReady = true;
+    let roleSchemaReady = true;
     let rows;
     try {
         rows = await sql`
@@ -188,7 +198,8 @@ async function verifyLivePlatformAdmin(token: string) {
                 is_active,
                 COALESCE(token_version, 1) AS token_version,
                 COALESCE(totp_enabled, false) AS totp_enabled,
-                totp_enabled_at
+                totp_enabled_at,
+                COALESCE(role, 'super_admin') AS role
             FROM platform_admins
             WHERE id = ${decoded.adminId}
             LIMIT 1
@@ -196,13 +207,33 @@ async function verifyLivePlatformAdmin(token: string) {
     } catch (err: unknown) {
         const pgErr = err as { code?: string };
         if (pgErr?.code !== '42703') throw err;
-        totpSchemaReady = false;
-        rows = await sql`
-            SELECT id, email, name, is_active, COALESCE(token_version, 1) AS token_version
-            FROM platform_admins
-            WHERE id = ${decoded.adminId}
-            LIMIT 1
-        `;
+        roleSchemaReady = false;
+        try {
+            // Pre-migration 016 fallback (014 applied, no role column yet -> treat existing admins as super_admin)
+            rows = await sql`
+                SELECT
+                    id,
+                    email,
+                    name,
+                    is_active,
+                    COALESCE(token_version, 1) AS token_version,
+                    COALESCE(totp_enabled, false) AS totp_enabled,
+                    totp_enabled_at
+                FROM platform_admins
+                WHERE id = ${decoded.adminId}
+                LIMIT 1
+            `;
+        } catch (err2: unknown) {
+            const pgErr2 = err2 as { code?: string };
+            if (pgErr2?.code !== '42703') throw err2;
+            totpSchemaReady = false;
+            rows = await sql`
+                SELECT id, email, name, is_active, COALESCE(token_version, 1) AS token_version
+                FROM platform_admins
+                WHERE id = ${decoded.adminId}
+                LIMIT 1
+            `;
+        }
     }
 
     if (rows.length === 0) {
@@ -228,6 +259,8 @@ async function verifyLivePlatformAdmin(token: string) {
             id: String(admin.id),
             email: String(admin.email),
             name: String(admin.name || 'Platform Admin'),
+            role: normalizePlatformRole(admin.role),
+            roleSchemaReady,
             tokenVersion: Number(admin.token_version),
             totpEnabled,
             totpEnabledAt: admin.totp_enabled_at || null,
@@ -236,7 +269,10 @@ async function verifyLivePlatformAdmin(token: string) {
     };
 }
 
-export async function requirePlatformAdmin(request: Request) {
+export async function requirePlatformAdmin(
+    request: Request,
+    options?: { allowedRoles?: readonly PlatformRole[] }
+) {
     try {
         getPlatformJwtSecret();
     } catch {
@@ -249,7 +285,19 @@ export async function requirePlatformAdmin(request: Request) {
     }
 
     try {
-        return await verifyLivePlatformAdmin(token);
+        const result = await verifyLivePlatformAdmin(token);
+        if (result.errorResponse || !result.admin) {
+            return result;
+        }
+        if (options?.allowedRoles && !options.allowedRoles.includes(result.admin.role)) {
+            return {
+                errorResponse: NextResponse.json(
+                    { message: 'Forbidden: super_admin role is required for this action' },
+                    { status: 403 }
+                ),
+            };
+        }
+        return result;
     } catch (err: unknown) {
         const msg = err instanceof Error ? err.name : '';
         if (msg === 'JsonWebTokenError' || msg === 'TokenExpiredError' || msg === 'NotBeforeError') {
@@ -257,6 +305,10 @@ export async function requirePlatformAdmin(request: Request) {
         }
         return { errorResponse: NextResponse.json({ message: 'Platform authentication service unavailable' }, { status: 503 }) };
     }
+}
+
+export function requireSuperAdmin(request: Request) {
+    return requirePlatformAdmin(request, { allowedRoles: ['super_admin'] });
 }
 
 export async function requirePlatformPending2fa(request: Request) {
@@ -285,20 +337,41 @@ export async function requirePlatformPending2fa(request: Request) {
         const tokenVersion = Number.isInteger(decoded?.tokenVersion) ? Number(decoded.tokenVersion) : 1;
         await ensureSchema();
         const sql = getSql();
-        const rows = await sql`
-            SELECT
-                id,
-                email,
-                name,
-                is_active,
-                COALESCE(token_version, 1) AS token_version,
-                COALESCE(totp_enabled, false) AS totp_enabled,
-                totp_secret_enc,
-                totp_last_used_step
-            FROM platform_admins
-            WHERE id = ${decoded.adminId}
-            LIMIT 1
-        `;
+        let rows;
+        try {
+            rows = await sql`
+                SELECT
+                    id,
+                    email,
+                    name,
+                    COALESCE(role, 'super_admin') AS role,
+                    is_active,
+                    COALESCE(token_version, 1) AS token_version,
+                    COALESCE(totp_enabled, false) AS totp_enabled,
+                    totp_secret_enc,
+                    totp_last_used_step
+                FROM platform_admins
+                WHERE id = ${decoded.adminId}
+                LIMIT 1
+            `;
+        } catch (err: unknown) {
+            const pgErr = err as { code?: string };
+            if (pgErr?.code !== '42703') throw err;
+            rows = await sql`
+                SELECT
+                    id,
+                    email,
+                    name,
+                    is_active,
+                    COALESCE(token_version, 1) AS token_version,
+                    COALESCE(totp_enabled, false) AS totp_enabled,
+                    totp_secret_enc,
+                    totp_last_used_step
+                FROM platform_admins
+                WHERE id = ${decoded.adminId}
+                LIMIT 1
+            `;
+        }
         if (rows.length === 0) {
             return { errorResponse: NextResponse.json({ message: 'Platform account not found' }, { status: 401 }) };
         }
@@ -315,6 +388,7 @@ export async function requirePlatformPending2fa(request: Request) {
                 id: String(row.id),
                 email: String(row.email),
                 name: String(row.name || 'Platform Admin'),
+                role: normalizePlatformRole(row.role),
                 tokenVersion: Number(row.token_version),
                 totpSecretEnc: String(row.totp_secret_enc),
                 totpLastUsedStep: row.totp_last_used_step !== null && row.totp_last_used_step !== undefined

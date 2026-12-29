@@ -92,7 +92,7 @@ export async function POST(request, context) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requirePlatformAdmin(request);
+        const auth = await requirePlatformAdmin(request, { allowedRoles: ['super_admin'] });
         if (auth.errorResponse) return auth.errorResponse;
 
         const { slug } = await context.params;
@@ -224,6 +224,12 @@ export async function PATCH(request, context) {
         const target = userRows[0];
 
         if (input.action === 'set_active') {
+            if (auth.admin.role !== 'super_admin') {
+                return NextResponse.json(
+                    { message: 'Forbidden: super_admin role is required to activate or deactivate employees' },
+                    { status: 403 }
+                );
+            }
             if (target.role === 'owner' && input.isActive === false) {
                 return NextResponse.json(
                     { message: 'Owner account cannot be deactivated here; use Suspend Cafe instead.' },

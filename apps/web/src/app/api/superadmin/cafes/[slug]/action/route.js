@@ -124,6 +124,12 @@ export async function POST(request, context) {
                 message: "One-time password reset link sent to the owner's verified email.",
             };
         } else if (input.action === 'issue_temp_password') {
+            if (auth.admin.role !== 'super_admin') {
+                return NextResponse.json(
+                    { message: 'Forbidden: super_admin role is required to issue temporary owner passwords' },
+                    { status: 403 }
+                );
+            }
             const reauthAdminLimit = {
                 keyPrefix: 'superadmin-reauth-admin',
                 identifier: String(auth.admin.id),

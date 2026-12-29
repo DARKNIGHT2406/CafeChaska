@@ -19,10 +19,9 @@ import {
     verifyTotpCode,
 } from '@/lib/platformTotp';
 import {
-    checkPersistentRateLimit,
     clearPersistentRateLimit,
+    enforcePersistentRateLimit,
     getClientIp,
-    incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
@@ -50,18 +49,6 @@ export async function POST(request) {
         }
 
         const body = await request.json().catch(() => ({}));
-        const parsed = Verify2faSchema.safeParse(body);
-        if (!parsed.success) {
-            return NextResponse.json(
-                { message: parsed.error.issues[0]?.message || 'Verification code is required' },
-                { status: 400 }
-            );
-        }
-
-        const rawCode = parsed.data.code;
-        const normalizedTotp = normalizeTotpCode(rawCode);
-        const isTotpInput = /^\d{6}$/.test(normalizedTotp);
-        const isBackupInput = !isTotpInput && isBackupCodeFormat(rawCode);
         const ip = getClientIp(request);
 
         await ensureSchema();
@@ -82,23 +69,33 @@ export async function POST(request) {
             windowMs: 15 * 60_000,
         };
 
+        // Atomically consume an attempt BEFORE parsing/checking code or touching secrets.
         const limitErr =
-            (await checkPersistentRateLimit(sql, request, adminLimit)) ||
-            (await checkPersistentRateLimit(sql, request, ipLimit));
+            (await enforcePersistentRateLimit(sql, request, adminLimit)) ||
+            (await enforcePersistentRateLimit(sql, request, ipLimit));
         if (limitErr) return limitErr;
 
+        const parsed = Verify2faSchema.safeParse(body);
+        if (!parsed.success) {
+            return NextResponse.json(
+                { message: parsed.error.issues[0]?.message || 'Verification code is required' },
+                { status: 400 }
+            );
+        }
+
+        const rawCode = parsed.data.code;
+        const normalizedTotp = normalizeTotpCode(rawCode);
+        const isTotpInput = /^\d{6}$/.test(normalizedTotp);
+        const isBackupInput = !isTotpInput && isBackupCodeFormat(rawCode);
+
         if (!isTotpInput && !isBackupInput) {
-            await Promise.all([
-                incrementPersistentRateLimit(sql, request, adminLimit),
-                incrementPersistentRateLimit(sql, request, ipLimit),
-                recordStrictPlatformAudit(sql, {
-                    adminId: admin.id,
-                    adminEmail: admin.email,
-                    action: '2fa_login_failed',
-                    ip,
-                    details: 'invalid_code_format',
-                }).catch(() => {}),
-            ]);
+            await recordStrictPlatformAudit(sql, {
+                adminId: admin.id,
+                adminEmail: admin.email,
+                action: '2fa_login_failed',
+                ip,
+                details: 'invalid_code_format',
+            }).catch(() => {});
             return NextResponse.json(
                 { message: 'Enter a 6-digit authenticator code or 10-character backup code' },
                 { status: 400 }
@@ -133,17 +130,13 @@ export async function POST(request) {
             });
 
             if (!verification.valid || typeof verification.timeStep !== 'number') {
-                await Promise.all([
-                    incrementPersistentRateLimit(sql, request, adminLimit),
-                    incrementPersistentRateLimit(sql, request, ipLimit),
-                    recordStrictPlatformAudit(sql, {
-                        adminId: admin.id,
-                        adminEmail: admin.email,
-                        action: '2fa_login_failed',
-                        ip,
-                        details: verification.reason === 'replayed' ? 'totp_replayed' : 'invalid_totp',
-                    }),
-                ]);
+                await recordStrictPlatformAudit(sql, {
+                    adminId: admin.id,
+                    adminEmail: admin.email,
+                    action: '2fa_login_failed',
+                    ip,
+                    details: verification.reason === 'replayed' ? 'totp_replayed' : 'invalid_totp',
+                });
                 return NextResponse.json({ message: 'Invalid or already-used verification code' }, { status: 401 });
             }
 
@@ -182,17 +175,13 @@ export async function POST(request) {
             `;
 
             if (verifiedRows.length === 0) {
-                await Promise.all([
-                    incrementPersistentRateLimit(sql, request, adminLimit),
-                    incrementPersistentRateLimit(sql, request, ipLimit),
-                    recordStrictPlatformAudit(sql, {
-                        adminId: admin.id,
-                        adminEmail: admin.email,
-                        action: '2fa_login_failed',
-                        ip,
-                        details: 'totp_replayed_concurrent',
-                    }),
-                ]);
+                await recordStrictPlatformAudit(sql, {
+                    adminId: admin.id,
+                    adminEmail: admin.email,
+                    action: '2fa_login_failed',
+                    ip,
+                    details: 'totp_replayed_concurrent',
+                });
                 return NextResponse.json({ message: 'Verification code already used. Wait for the next code.' }, { status: 401 });
             }
         } else {
@@ -237,17 +226,13 @@ export async function POST(request) {
             `;
 
             if (consumedRows.length === 0) {
-                await Promise.all([
-                    incrementPersistentRateLimit(sql, request, adminLimit),
-                    incrementPersistentRateLimit(sql, request, ipLimit),
-                    recordStrictPlatformAudit(sql, {
-                        adminId: admin.id,
-                        adminEmail: admin.email,
-                        action: '2fa_login_failed',
-                        ip,
-                        details: 'invalid_or_used_backup_code',
-                    }),
-                ]);
+                await recordStrictPlatformAudit(sql, {
+                    adminId: admin.id,
+                    adminEmail: admin.email,
+                    action: '2fa_login_failed',
+                    ip,
+                    details: 'invalid_or_used_backup_code',
+                });
                 return NextResponse.json({ message: 'Invalid or already-used backup code' }, { status: 401 });
             }
         }

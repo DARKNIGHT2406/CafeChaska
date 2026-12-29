@@ -606,5 +606,70 @@ describe('Phase 1A: Super-Admin TOTP 2FA, backup codes, pre-migration compat & i
             expect(resetAudit.rows[0].before_state).toEqual({ totpEnabled: true, tokenVersion: 2 });
             expect(resetAudit.rows[0].after_state).toEqual({ totpEnabled: false, tokenVersion: 3 });
         });
+
+        it('atomically blocks 40 parallel wrong 2FA codes so at most 5 are evaluated and the rest get 429', async () => {
+            const { secret } = await enrollAdmin({ stepOffsetSeconds: -30 });
+
+            const step1Res = await superLogin(
+                makeReq('http://localhost:3000/api/superadmin/login', {
+                    body: { email: ADMIN_EMAIL, password: ADMIN_PASS },
+                    ip: '198.51.100.120',
+                })
+            );
+            expect(step1Res.status).toBe(200);
+            const pendingToken = extractCookie(step1Res, PLATFORM_2FA_PENDING_COOKIE);
+            const wrongCode = generateSync({ secret, epoch: Math.floor(Date.now() / 1000) - 600 });
+
+            const responses = await Promise.all(
+                Array.from({ length: 40 }, (_, i) =>
+                    verify2fa(
+                        makeReq('http://localhost:3000/api/superadmin/2fa/verify', {
+                            cookie: `${PLATFORM_2FA_PENDING_COOKIE}=${pendingToken}`,
+                            body: { code: wrongCode },
+                            ip: `198.51.101.${(i % 20) + 1}`,
+                        })
+                    )
+                )
+            );
+
+            const evaluatedCount = responses.filter((r) => r.status === 401).length;
+            const rateLimitedCount = responses.filter((r) => r.status === 429).length;
+            expect(evaluatedCount).toBeLessThanOrEqual(5);
+            expect(evaluatedCount).toBe(5);
+            expect(rateLimitedCount).toBe(35);
+
+            const failAudits = await pg.query(
+                `SELECT COUNT(*)::int AS cnt FROM platform_audit_logs WHERE admin_id = $1 AND action = '2fa_login_failed'`,
+                [adminId]
+            );
+            expect(failAudits.rows[0].cnt).toBeLessThanOrEqual(5);
+            expect(failAudits.rows[0].cnt).toBe(5);
+        });
+
+        it('atomically blocks 40 parallel wrong passwords on superadmin login so at most 5 are evaluated and the rest get 429', async () => {
+            const responses = await Promise.all(
+                Array.from({ length: 40 }, () =>
+                    superLogin(
+                        makeReq('http://localhost:3000/api/superadmin/login', {
+                            body: { email: ADMIN_EMAIL, password: 'WrongParallelPassword123!' },
+                            ip: '198.51.102.50',
+                        })
+                    )
+                )
+            );
+
+            const evaluatedCount = responses.filter((r) => r.status === 401).length;
+            const rateLimitedCount = responses.filter((r) => r.status === 429).length;
+            expect(evaluatedCount).toBeLessThanOrEqual(5);
+            expect(evaluatedCount).toBe(5);
+            expect(rateLimitedCount).toBe(35);
+
+            const failAudits = await pg.query(
+                `SELECT COUNT(*)::int AS cnt FROM platform_audit_logs WHERE admin_id = $1 AND action = 'platform_login_failed'`,
+                [adminId]
+            );
+            expect(failAudits.rows[0].cnt).toBeLessThanOrEqual(5);
+            expect(failAudits.rows[0].cnt).toBe(5);
+        });
     });
 });

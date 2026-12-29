@@ -14,10 +14,9 @@ import {
 } from '@/lib/platformAuth';
 import { isTotpEncryptionConfigured } from '@/lib/platformTotp';
 import {
-    checkPersistentRateLimit,
     clearPersistentRateLimit,
+    enforcePersistentRateLimit,
     getClientIp,
-    incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { captureServerError } from '@/lib/logger';
 
@@ -98,9 +97,10 @@ export async function POST(request) {
             windowMs: 15 * 60_000,
         };
 
+        // Atomically consume a login attempt BEFORE fetching admin record or comparing bcrypt hashes.
         const limitErr =
-            (await checkPersistentRateLimit(sql, request, emailIpLimit)) ||
-            (await checkPersistentRateLimit(sql, request, ipLimit));
+            (await enforcePersistentRateLimit(sql, request, emailIpLimit)) ||
+            (await enforcePersistentRateLimit(sql, request, ipLimit));
         if (limitErr) return limitErr;
 
         const { admin, totpSchemaReady } = await selectAdminForLogin(sql, email);
@@ -108,17 +108,13 @@ export async function POST(request) {
         const passwordOk = await bcrypt.compare(password, hashToCheck);
 
         if (!admin || admin.is_active === false || !passwordOk) {
-            await Promise.all([
-                incrementPersistentRateLimit(sql, request, emailIpLimit),
-                incrementPersistentRateLimit(sql, request, ipLimit),
-                recordPlatformAudit(sql, {
-                    adminId: admin?.id || '',
-                    adminEmail: email,
-                    action: 'platform_login_failed',
-                    ip,
-                    details: admin?.is_active === false ? 'inactive' : 'invalid_credentials',
-                }),
-            ]);
+            await recordPlatformAudit(sql, {
+                adminId: admin?.id || '',
+                adminEmail: email,
+                action: 'platform_login_failed',
+                ip,
+                details: admin?.is_active === false ? 'inactive' : 'invalid_credentials',
+            });
             return NextResponse.json({ message: INVALID_MESSAGE }, { status: 401 });
         }
 

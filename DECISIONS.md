@@ -258,3 +258,14 @@ This document records security, schema, and product decisions made while impleme
 
 
 
+---
+
+## 31. Super-Admin Phase 1C — Atomic Optimistic Revert, Global Audit Logs & IST Dashboard (`feat/superadmin-revert-dashboard`)
+- **Branch Base Note:** Branched from `origin/feat/superadmin-cafe-controls` (PR #15, stacked on PR #14 `feat/superadmin-2fa`) and merged `origin/main` (PR #13 `fix/hide-admin-entry`), because `feat/superadmin-2fa` and `feat/superadmin-cafe-controls` are still open PRs and Phase 1C builds directly on Migration `014`, `015`, `platform_audit_logs` diff snapshots, and `before_state`/`after_state`. PR #16 targets `main` and must be merged only after PR #14 and PR #15.
+- **No-Mutation Computed Revert Tracking (`GET /api/superadmin/logs`):** Computed `is_reverted` and `reverted_by_log_id` dynamically via scalar subquery `(SELECT r.id FROM platform_audit_logs r WHERE r.reverts_log_id = l.id ...)` instead of updating original rows, respecting the Migration `014` append-only immutability trigger.
+- **Single-CTE Atomic Optimistic Revert (`POST /api/superadmin/logs/[id]/revert`, `src/lib/superadminRevert.ts`):**
+  - Restricts automatic revert strictly to `platform_update_qr_quota`, `platform_update_cafe_metadata`, `platform_suspend_cafe`, `platform_reactivate_cafe`, `platform_change_plan`, and `platform_extend_trial` when `before_state`, `after_state`, and `target_cafe_slug` are all present; rejects `revert`, auth/2FA, and user/reset-link actions with `400`.
+  - Executes the already-reverted check (`reverts_log_id`), `FOR UPDATE` row lock on `cafes`, optimistic equality check against `after_state`, state restoration (including deleting `subscriptions` when restoring a legacy cafe with `hadSubscriptionRow === false`), and append of the new `action = 'revert'` audit entry inside **one atomic writable CTE**, returning `409 Conflict` under stale state or concurrent double-revert attempts.
+- **IST KPIs & Revenue Precision (`GET /api/superadmin/dashboard`):** Aggregates `orders` with `AT TIME ZONE 'Asia/Kolkata'` boundaries and computes integer paise in PostgreSQL (`COALESCE(SUM(ROUND(total_amount * 100)) FILTER (...), 0)::bigint`) so UI rendering uses integer division (`formatInrFromPaise`) without float drift. Splits active paid cafes (`active`) cleanly from grandfathered cafes without a subscription row (`legacy`) so counts sum deterministically to `total`.
+- **Dashboard vs Directory Routing:** Promoted `/superadmin` to the Platform KPI Dashboard + Alerts (`past_due` & trials expiring within 3 days) + Recent Activity Feed, and placed the Registered Cafes directory + onboarding form at `/superadmin/cafes` (`src/components/superadmin/SuperAdminCafesDirectory.js`), adding `Dashboard`, `Cafes`, and `Audit Logs` (`/superadmin/logs`) to the protected super-admin navigation bar.
+

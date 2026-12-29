@@ -103,6 +103,8 @@ export default function CafeReportsTab({ slug, onNotify }) {
                         className="w-full px-3 py-2 rounded-lg border border-wood/20 text-xs bg-white"
                     >
                         <option value="orders">Orders Ledger</option>
+                        <option value="day_wise">Day-Wise Revenue &amp; GST (IST)</option>
+                        <option value="item_wise">Item-Wise Sales (Paid Orders)</option>
                         <option value="gst">GST Daily Summary (IST)</option>
                         <option value="qr_utilization">QR Table Utilization</option>
                     </select>
@@ -204,6 +206,47 @@ export default function CafeReportsTab({ slug, onNotify }) {
                 </div>
             )}
 
+            {report && activeType === 'day_wise' && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">
+                        <p className="text-[11px] text-dark/60">Active IST Days</p>
+                        <p className="text-lg font-bold text-dark mt-1">{summary.daysCount || 0}</p>
+                        <p className="text-[10px] text-dark/55">Paid orders: {summary.totalPaidOrders || 0}</p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">
+                        <p className="text-[11px] text-dark/60">Paid Revenue</p>
+                        <p className="text-lg font-bold text-wood mt-1">{formatInrFromPaise(summary.totalPaidRevenuePaise)}</p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">
+                        <p className="text-[11px] text-dark/60">CGST / SGST Split</p>
+                        <p className="text-xs font-bold text-dark mt-1">
+                            {formatInrFromPaise(summary.totalCgstPaise)} / {formatInrFromPaise(summary.totalSgstPaise)}
+                        </p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">
+                        <p className="text-[11px] text-dark/60">Taxable Value</p>
+                        <p className="text-lg font-bold text-dark mt-1">{formatInrFromPaise(summary.totalTaxablePaise)}</p>
+                    </div>
+                </div>
+            )}
+
+            {report && activeType === 'item_wise' && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">
+                        <p className="text-[11px] text-dark/60">Distinct Paid Items</p>
+                        <p className="text-lg font-bold text-dark mt-1">{summary.distinctItems || 0}</p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">
+                        <p className="text-[11px] text-dark/60">Total Quantity Sold</p>
+                        <p className="text-lg font-bold text-dark mt-1">{summary.totalQtySold || 0}</p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">
+                        <p className="text-[11px] text-dark/60">Gross Item Revenue</p>
+                        <p className="text-lg font-bold text-wood mt-1">{formatInrFromPaise(summary.totalGrossRevenuePaise)}</p>
+                    </div>
+                </div>
+            )}
+
             {report && activeType === 'qr_utilization' && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">
@@ -257,6 +300,56 @@ export default function CafeReportsTab({ slug, onNotify }) {
                                     </td>
                                     <td className="py-2.5 px-4 font-semibold">{formatInrFromPaise(r.amountPaise)}</td>
                                     <td className="py-2.5 px-4 text-dark/70">{formatInrFromPaise(r.gstPaise)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                ) : activeType === 'day_wise' ? (
+                    <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                            <tr className="bg-cream/60 border-b border-wood/15 text-[11px] uppercase text-dark/65">
+                                <th className="py-2.5 px-4 font-bold">Date (IST)</th>
+                                <th className="py-2.5 px-4 font-bold">Paid Orders</th>
+                                <th className="py-2.5 px-4 font-bold">Taxable Value</th>
+                                <th className="py-2.5 px-4 font-bold">CGST</th>
+                                <th className="py-2.5 px-4 font-bold">SGST</th>
+                                <th className="py-2.5 px-4 font-bold">Total GST</th>
+                                <th className="py-2.5 px-4 font-bold">Paid Revenue</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-wood/10">
+                            {rows.map((r) => (
+                                <tr key={r.istDate}>
+                                    <td className="py-2.5 px-4 font-mono">{r.istDate}</td>
+                                    <td className="py-2.5 px-4">{r.orderCount}</td>
+                                    <td className="py-2.5 px-4">{formatInrFromPaise(r.taxableValuePaise)}</td>
+                                    <td className="py-2.5 px-4">{formatInrFromPaise(r.cgstPaise)}</td>
+                                    <td className="py-2.5 px-4">{formatInrFromPaise(r.sgstPaise)}</td>
+                                    <td className="py-2.5 px-4">{formatInrFromPaise(r.gstPaise)}</td>
+                                    <td className="py-2.5 px-4 font-semibold">{formatInrFromPaise(r.paidRevenuePaise)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                ) : activeType === 'item_wise' ? (
+                    <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                            <tr className="bg-cream/60 border-b border-wood/15 text-[11px] uppercase text-dark/65">
+                                <th className="py-2.5 px-4 font-bold">Item Name</th>
+                                <th className="py-2.5 px-4 font-bold">Variant</th>
+                                <th className="py-2.5 px-4 font-bold">Paid Orders</th>
+                                <th className="py-2.5 px-4 font-bold">Qty Sold</th>
+                                <th className="py-2.5 px-4 font-bold">Gross Revenue</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-wood/10">
+                            {rows.map((r, idx) => (
+                                <tr key={`${r.itemName}-${r.variant}-${idx}`}>
+                                    <td className="py-2.5 px-4 font-semibold">{r.itemName}</td>
+                                    <td className="py-2.5 px-4 text-dark/65">{r.variant || '—'}</td>
+                                    <td className="py-2.5 px-4">{r.orderCount}</td>
+                                    <td className="py-2.5 px-4">{r.qtySold}</td>
+                                    <td className="py-2.5 px-4 font-semibold">{formatInrFromPaise(r.grossRevenuePaise)}</td>
                                 </tr>
                             ))}
                         </tbody>

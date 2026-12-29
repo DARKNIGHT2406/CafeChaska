@@ -306,7 +306,7 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
                 expect((await readCall()).status).toBe(200);
             }
 
-            // Support role ALLOWED to send verified owner / employee password reset links
+            // Support role ALLOWED to send verified owner / employee password reset links (and NEVER receives raw token/URL)
             const ownerResetRes = await superCafeAction(
                 makeReq('http://localhost:3000/api/superadmin/cafes/aroma-cafe/action', {
                     cookie: supportCookie,
@@ -315,6 +315,15 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
                 { params: Promise.resolve({ slug: 'aroma-cafe' }) }
             );
             expect(ownerResetRes.status).toBe(200);
+            const ownerResetJson = await ownerResetRes.json();
+            expect(Object.keys(ownerResetJson).sort()).toEqual([
+                'expiresInMinutes',
+                'message',
+                'ok',
+                'sentToVerifiedEmail',
+            ]);
+            const ownerResetText = JSON.stringify(ownerResetJson);
+            expect(ownerResetText).not.toMatch(/reset-password|token=|https?:\/\//i);
 
             const empResetRes = await superPatchCafeUser(
                 makeReq('http://localhost:3000/api/superadmin/cafes/aroma-cafe/users', {
@@ -325,6 +334,15 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
                 { params: Promise.resolve({ slug: 'aroma-cafe' }) }
             );
             expect(empResetRes.status).toBe(200);
+            const empResetJson = await empResetRes.json();
+            expect(Object.keys(empResetJson).sort()).toEqual([
+                'expiresInMinutes',
+                'message',
+                'ok',
+                'sentToVerifiedEmail',
+            ]);
+            const empResetText = JSON.stringify(empResetJson);
+            expect(empResetText).not.toMatch(/reset-password|token=|https?:\/\//i);
             expect(sentEmails).toHaveLength(2);
 
             // Support role BLOCKED (403) on all mutating / privilege endpoints
@@ -577,38 +595,55 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
             expect(rawJson).not.toContain('secret-hash-never-leak');
         });
 
-        it('generates accurate orders, gst, and qr_utilization reports in preview, JSON download, and formula-safe CSV', async () => {
+        it('generates accurate orders, day_wise, item_wise, gst, and qr_utilization reports (paid-only financial totals, IST boundaries, formula-safe CSV)', async () => {
             await pg.query(
                 `INSERT INTO cafe_tables (id, table_number, cafe_id) VALUES
                     ('tbl-1', 'T-1', 'aroma-cafe'),
                     ('tbl-2', 'T-2', 'aroma-cafe')`
             );
 
-            // Seed one formula-injection payload in table_number / order id and GST breakdown in IST today
+            // Seed IST boundary timestamps explicitly:
+            // - todayIst 00:05 IST -> inside todayIst
+            // - yesterdayIst 23:55 IST (18:25 UTC on previous UTC date!) -> belongs to yesterdayIst, NOT todayIst
+            const nowMs = Date.now();
+            const todayIst = new Date(nowMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+            const yesterdayIst = new Date(nowMs - 24 * 60 * 60 * 1000).toLocaleDateString('en-CA', {
+                timeZone: 'Asia/Kolkata',
+            });
+            const todayBoundaryUtc = `${todayIst}T00:05:00.000+05:30`;
+            const yesterdayBoundaryUtc = `${yesterdayIst}T23:55:00.000+05:30`;
+
             const gstPayload = JSON.stringify({
                 enabled: true,
                 mode: 'inclusive',
                 gstin: '29ABCDE1234F1Z5',
                 rate: 5,
                 totalTax: 10.0,
+                cgstAmount: 5.0,
+                sgstAmount: 5.0,
                 taxableAmount: 200.0,
                 grandTotal: 210.0,
             });
+            const items1 = JSON.stringify([{ itemId: 'i1', name: 'Cold Coffee', price: 105, quantity: 2 }]);
+            const items2 = JSON.stringify([{ itemId: 'i2', name: '=Masala Chai', price: 105, quantity: 1 }]);
+            const unpaidItems = JSON.stringify([{ itemId: 'i3', name: 'Unpaid Sandwich', price: 99, quantity: 4 }]);
+            const cancelledItems = JSON.stringify([{ itemId: 'i4', name: 'Cancelled Cake', price: 150, quantity: 2 }]);
+            const yesterdayItems = JSON.stringify([{ itemId: 'i1', name: 'Cold Coffee', price: 105, quantity: 1 }]);
 
             await pg.query(
                 `INSERT INTO orders (
                     id, cafe_id, table_id, table_number, items, total_amount,
                     payment_method, payment_status, gst_breakdown, gst_invoice_number, status, created_at
                  ) VALUES
-                    ('ord-r1', 'aroma-cafe', 'tbl-1', '=CMD|calc', '[]', 210.00, 'upi', 'paid', $1::jsonb, 'INV-001', 'completed', NOW()),
-                    ('ord-r2', 'aroma-cafe', 'tbl-1', 'T-1', '[]', 105.00, 'counter', 'paid', '{"totalTax":5.00}'::jsonb, 'INV-002', 'completed', NOW()),
-                    ('ord-r3', 'aroma-cafe', 'tbl-2', 'T-2', '[]', 80.00, 'counter', 'pending', NULL, '', 'pending', NOW() - INTERVAL '10 days')`,
-                [gstPayload]
+                    ('ord-r1', 'aroma-cafe', 'tbl-1', '=CMD|calc', $2::jsonb, 210.00, 'upi', 'paid', $1::jsonb, 'INV-001', 'completed', $6::timestamptz),
+                    ('ord-r2', 'aroma-cafe', 'tbl-1', 'T-1', $3::jsonb, 105.00, 'counter', 'paid', '{"totalTax":5.00,"cgstAmount":2.50,"sgstAmount":2.50}'::jsonb, 'INV-002', 'completed', $6::timestamptz),
+                    ('ord-unpaid', 'aroma-cafe', 'tbl-2', 'T-2', $4::jsonb, 396.00, 'counter', 'pending', '{"totalTax":18.86}'::jsonb, '', 'pending', $6::timestamptz),
+                    ('ord-cancelled', 'aroma-cafe', 'tbl-2', 'T-2', $5::jsonb, 300.00, 'upi', 'paid', '{"totalTax":14.29}'::jsonb, '', 'cancelled', $6::timestamptz),
+                    ('ord-yesterday-late', 'aroma-cafe', 'tbl-2', 'T-2', $7::jsonb, 105.00, 'counter', 'paid', '{"totalTax":5.00,"cgstAmount":2.50,"sgstAmount":2.50}'::jsonb, 'INV-000', 'completed', $8::timestamptz)`,
+                [gstPayload, items1, items2, unpaidItems, cancelledItems, todayBoundaryUtc, yesterdayItems, yesterdayBoundaryUtc]
             );
 
-            const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-
-            // 1. Orders CSV with formula injection sanitization + date filter
+            // 1. Orders CSV with formula injection sanitization + IST date filter + financial totals exclude cancelled/unpaid
             const ordersCsvRes = await superCafeReports(
                 makeReq(
                     `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=orders&format=csv&from=${todayIst}&to=${todayIst}`,
@@ -625,9 +660,114 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
             const ordersCsv = await ordersCsvRes.text();
             expect(ordersCsv).toContain('Order ID,Created At (IST),Table');
             expect(ordersCsv).toContain(`"'=CMD|calc"`); // Formula prefix escaped!
-            expect(ordersCsv).not.toContain('ord-r3'); // Excluded by today IST filter
+            expect(ordersCsv).not.toContain('ord-yesterday-late'); // Excluded by IST date filter despite overlapping UTC date!
 
-            // 2. GST summary JSON download
+            const ordersPreview = await (
+                await superCafeReports(
+                    makeReq(
+                        `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=orders&format=preview&from=${todayIst}&to=${todayIst}`,
+                        { method: 'GET', cookie: `${PLATFORM_COOKIE_NAME}=${supportToken}` }
+                    ),
+                    { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+                )
+            ).json();
+            expect(ordersPreview.summary).toMatchObject({
+                paidOrders: 2,
+                grossPaidRevenuePaise: 31500,
+                totalGstPaise: 1500,
+                upiPaidRevenuePaise: 21000,
+                counterPaidRevenuePaise: 10500,
+            });
+
+            // 2. Day-wise IST report: strict paid-only, excludes unpaid & cancelled, buckets yesterday 23:55 IST separately
+            const dayWiseRes = await superCafeReports(
+                makeReq(
+                    `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=day_wise&format=preview&from=${todayIst}&to=${todayIst}`,
+                    { method: 'GET', cookie: `${PLATFORM_COOKIE_NAME}=${supportToken}` }
+                ),
+                { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+            );
+            expect(dayWiseRes.status).toBe(200);
+            const dayWise = await dayWiseRes.json();
+            expect(dayWise.rows).toHaveLength(1);
+            expect(dayWise.rows[0]).toMatchObject({
+                istDate: todayIst,
+                orderCount: 2,
+                paidRevenuePaise: 31500,
+                taxableValuePaise: 30000,
+                gstPaise: 1500,
+                cgstPaise: 750,
+                sgstPaise: 750,
+            });
+            expect(dayWise.summary).toMatchObject({
+                daysCount: 1,
+                totalPaidOrders: 2,
+                totalPaidRevenuePaise: 31500,
+                totalGstPaise: 1500,
+            });
+
+            // Including both IST days produces two distinct IST day buckets
+            const twoDayRes = await (
+                await superCafeReports(
+                    makeReq(
+                        `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=day_wise&format=preview&from=${yesterdayIst}&to=${todayIst}`,
+                        { method: 'GET', cookie: `${PLATFORM_COOKIE_NAME}=${supportToken}` }
+                    ),
+                    { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+                )
+            ).json();
+            expect(twoDayRes.rows.map((r) => r.istDate)).toEqual([todayIst, yesterdayIst]);
+            expect(twoDayRes.rows[1].paidRevenuePaise).toBe(10500);
+
+            const dayWiseCsvRes = await superCafeReports(
+                makeReq(
+                    `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=day_wise&format=csv&from=${todayIst}&to=${todayIst}`,
+                    { method: 'GET', cookie: `${PLATFORM_COOKIE_NAME}=${supportToken}` }
+                ),
+                { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+            );
+            expect(dayWiseCsvRes.status).toBe(200);
+            const dayWiseCsv = await dayWiseCsvRes.text();
+            expect(dayWiseCsv).toContain('Date (IST),Paid Orders,Taxable Value (INR),CGST (INR),SGST (INR),Total GST (INR),Paid Revenue (INR)');
+            expect(dayWiseCsv).toContain(`"${todayIst}"`);
+
+            // 3. Item-wise report: strict paid-only, excludes Unpaid Sandwich & Cancelled Cake, escapes CSV formula cells
+            const itemWiseRes = await superCafeReports(
+                makeReq(
+                    `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=item_wise&format=preview&from=${todayIst}&to=${todayIst}`,
+                    { method: 'GET', cookie: `${PLATFORM_COOKIE_NAME}=${supportToken}` }
+                ),
+                { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+            );
+            expect(itemWiseRes.status).toBe(200);
+            const itemWise = await itemWiseRes.json();
+            expect(itemWise.summary).toMatchObject({
+                distinctItems: 2,
+                totalQtySold: 3,
+                totalGrossRevenuePaise: 31500,
+            });
+            expect(itemWise.rows.find((r) => r.itemName === 'Cold Coffee')).toMatchObject({
+                qtySold: 2,
+                grossRevenuePaise: 21000,
+            });
+            expect(itemWise.rows.find((r) => r.itemName === '=Masala Chai')).toMatchObject({
+                qtySold: 1,
+                grossRevenuePaise: 10500,
+            });
+            expect(itemWise.rows.some((r) => r.itemName === 'Unpaid Sandwich' || r.itemName === 'Cancelled Cake')).toBe(false);
+
+            const itemWiseCsv = await (
+                await superCafeReports(
+                    makeReq(
+                        `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=item_wise&format=csv&from=${todayIst}&to=${todayIst}`,
+                        { method: 'GET', cookie: `${PLATFORM_COOKIE_NAME}=${supportToken}` }
+                    ),
+                    { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+                )
+            ).text();
+            expect(itemWiseCsv).toContain(`"'=Masala Chai"`);
+
+            // 4. GST summary JSON download (strictly paid non-cancelled)
             const gstJsonRes = await superCafeReports(
                 makeReq(
                     `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=gst&format=json&from=${todayIst}&to=${todayIst}`,
@@ -657,10 +797,10 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
                 taxableValuePaise: 30000,
             });
 
-            // 3. QR table utilization preview
+            // 5. QR table utilization preview (paid_orders / paid_revenue_paise exclude pending/cancelled/yesterday)
             const qrRes = await superCafeReports(
                 makeReq(
-                    `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=qr_utilization&format=preview`,
+                    `http://localhost:3000/api/superadmin/cafes/aroma-cafe/reports?reportType=qr_utilization&format=preview&from=${todayIst}&to=${todayIst}`,
                     {
                         method: 'GET',
                         cookie: `${PLATFORM_COOKIE_NAME}=${supportToken}`,
@@ -673,13 +813,16 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
             expect(qrData.summary).toMatchObject({
                 tableCount: 2,
                 effectiveQrLimit: 25,
-                totalOrdersInRange: 3,
+                totalOrdersInRange: 4,
                 totalPaidRevenuePaise: 31500,
             });
             const t1 = qrData.rows.find((r) => r.tableNumber === 'T-1');
             expect(t1.totalOrders).toBe(2);
             expect(t1.paidOrders).toBe(2);
             expect(t1.paidRevenuePaise).toBe(31500);
+            const t2 = qrData.rows.find((r) => r.tableNumber === 'T-2');
+            expect(t2.paidOrders).toBe(0);
+            expect(t2.paidRevenuePaise).toBe(0);
 
             // 4. Invalid parameters return 400
             expect(

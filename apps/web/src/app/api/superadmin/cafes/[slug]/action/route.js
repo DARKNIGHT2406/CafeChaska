@@ -117,6 +117,7 @@ export async function POST(request, context) {
             }
 
             auditDetails = `ownerUserId=${owner.id};sentToVerifiedEmail=true`;
+            // Never expose raw reset tokens or reset URLs in the HTTP response (emailed only to verified address)
             resultPayload = {
                 ok: true,
                 sentToVerifiedEmail: true,

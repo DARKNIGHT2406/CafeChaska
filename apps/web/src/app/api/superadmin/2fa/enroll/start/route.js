@@ -13,10 +13,9 @@ import {
     isTotpEncryptionConfigured,
 } from '@/lib/platformTotp';
 import {
-    checkPersistentRateLimit,
     clearPersistentRateLimit,
+    enforcePersistentRateLimit,
     getClientIp,
-    incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
@@ -43,14 +42,6 @@ export async function POST(request) {
         }
 
         const body = await request.json().catch(() => ({}));
-        const parsed = EnrollStartSchema.safeParse(body);
-        if (!parsed.success) {
-            return NextResponse.json(
-                { message: parsed.error.issues[0]?.message || 'Current password is required' },
-                { status: 400 }
-            );
-        }
-
         const ip = getClientIp(request);
         await ensureSchema();
         const sql = getSql();
@@ -62,8 +53,17 @@ export async function POST(request) {
             maxRequests: 5,
             windowMs: 15 * 60_000,
         };
-        const limitErr = await checkPersistentRateLimit(sql, request, pwLimit);
+        // Atomically consume an attempt BEFORE parsing/checking password.
+        const limitErr = await enforcePersistentRateLimit(sql, request, pwLimit);
         if (limitErr) return limitErr;
+
+        const parsed = EnrollStartSchema.safeParse(body);
+        if (!parsed.success) {
+            return NextResponse.json(
+                { message: parsed.error.issues[0]?.message || 'Current password is required' },
+                { status: 400 }
+            );
+        }
 
         let rows;
         try {
@@ -90,16 +90,13 @@ export async function POST(request) {
 
         const passwordOk = await bcrypt.compare(parsed.data.currentPassword, String(adminRow.password_hash || ''));
         if (!passwordOk) {
-            await Promise.all([
-                incrementPersistentRateLimit(sql, request, pwLimit),
-                recordStrictPlatformAudit(sql, {
-                    adminId: auth.admin.id,
-                    adminEmail: auth.admin.email,
-                    action: '2fa_login_failed',
-                    ip,
-                    details: 'enroll_start_reauth_failed',
-                }).catch(() => {}),
-            ]);
+            await recordStrictPlatformAudit(sql, {
+                adminId: auth.admin.id,
+                adminEmail: auth.admin.email,
+                action: '2fa_login_failed',
+                ip,
+                details: 'enroll_start_reauth_failed',
+            }).catch(() => {});
             return NextResponse.json({ message: 'Incorrect current password' }, { status: 401 });
         }
 

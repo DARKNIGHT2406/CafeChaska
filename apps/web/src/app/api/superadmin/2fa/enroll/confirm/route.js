@@ -19,10 +19,9 @@ import {
     verifyTotpCode,
 } from '@/lib/platformTotp';
 import {
-    checkPersistentRateLimit,
     clearPersistentRateLimit,
+    enforcePersistentRateLimit,
     getClientIp,
-    incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
@@ -49,6 +48,21 @@ export async function POST(request) {
         }
 
         const body = await request.json().catch(() => ({}));
+        const ip = getClientIp(request);
+        await ensureSchema();
+        const sql = getSql();
+
+        const confirmLimit = {
+            keyPrefix: 'platform-2fa-enroll-confirm',
+            identifier: auth.admin.id,
+            includeIp: true,
+            maxRequests: 5,
+            windowMs: 15 * 60_000,
+        };
+        // Atomically consume an attempt BEFORE verifying TOTP code.
+        const limitErr = await enforcePersistentRateLimit(sql, request, confirmLimit);
+        if (limitErr) return limitErr;
+
         const parsed = EnrollConfirmSchema.safeParse(body);
         if (!parsed.success) {
             return NextResponse.json(
@@ -61,20 +75,6 @@ export async function POST(request) {
         if (!/^\d{6}$/.test(normalized)) {
             return NextResponse.json({ message: 'Please enter a valid 6-digit authenticator code' }, { status: 400 });
         }
-
-        const ip = getClientIp(request);
-        await ensureSchema();
-        const sql = getSql();
-
-        const confirmLimit = {
-            keyPrefix: 'platform-2fa-enroll-confirm',
-            identifier: auth.admin.id,
-            includeIp: true,
-            maxRequests: 5,
-            windowMs: 15 * 60_000,
-        };
-        const limitErr = await checkPersistentRateLimit(sql, request, confirmLimit);
-        if (limitErr) return limitErr;
 
         let rows;
         try {
@@ -131,16 +131,13 @@ export async function POST(request) {
 
         const verification = verifyTotpCode({ secret, code: normalized });
         if (!verification.valid || typeof verification.timeStep !== 'number') {
-            await Promise.all([
-                incrementPersistentRateLimit(sql, request, confirmLimit),
-                recordStrictPlatformAudit(sql, {
-                    adminId: auth.admin.id,
-                    adminEmail: auth.admin.email,
-                    action: '2fa_login_failed',
-                    ip,
-                    details: 'enroll_confirm_invalid_totp',
-                }).catch(() => {}),
-            ]);
+            await recordStrictPlatformAudit(sql, {
+                adminId: auth.admin.id,
+                adminEmail: auth.admin.email,
+                action: '2fa_login_failed',
+                ip,
+                details: 'enroll_confirm_invalid_totp',
+            }).catch(() => {});
             return NextResponse.json({ message: 'Invalid 6-digit verification code' }, { status: 401 });
         }
 

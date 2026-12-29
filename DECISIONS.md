@@ -246,3 +246,15 @@ This document records security, schema, and product decisions made while impleme
 - **Branch Base Note:** Branched from `origin/main` (`38673f9`) while PR #13 (`fix/hide-admin-entry`) was open; changes are strictly isolated to `/superadmin` and `014` so no conflicts occur with PR #13.
 
 
+---
+
+## 30. Super-Admin Phase 1B — Cafe Controls, Base 20 + Extra QR Quota & 6-Tab UI (`feat/superadmin-cafe-controls`)
+- **Stacked Branch Topology:** Branched from `origin/feat/superadmin-2fa` (PR #14) so Phase 1B builds cleanly on Migration `014` (`before_state`, `after_state`, append-only trigger) and `writePlatformAuditLogTx`, with its PR targeting `feat/superadmin-2fa`.
+- **Dynamic Param Preservation (`[slug]`):** Kept `[slug]` across `/api/superadmin/cafes/[slug]/*` and `/superadmin/cafes/[slug]` because `cafes.slug` is the multi-tenant key stored as `cafe_id` across `cafe_tables`, `cafe_users`, and `orders`, and Next.js App Router prohibits conflicting sibling param names. Added a clean redirect at `/superadmin/cafes` -> `/superadmin`.
+- **Additive Schema & Grandfathered >20 Table Safety (`015_cafe_qr_quota.sql`, `src/lib/qrQuota.ts`):** Added `base_qr_limit` (default `20`, `CHECK >= 1`) and `extra_qr_quota` (default `0`, `CHECK >= 0`) to `cafes`, defaulting cleanly to `20 + 0` on `42703` pre-migration. `POST /api/tables/[id]` enforces `(SELECT COUNT(*) FROM cafe_tables) < effective_qr_limit` atomically inside `INSERT ... RETURNING *` (returning HTTP `403` `QR_QUOTA_EXCEEDED`), while never disabling or hiding existing tables on cafes that already had >20 tables prior to migration `015`.
+- **Quota Visibility Without Breaking API Contract:** Exposed `X-QR-Used`, `X-QR-Base-Limit`, `X-QR-Extra-Quota`, and `X-QR-Limit` headers on `GET /api/tables/[id]` so the existing JSON array contract remains 100% intact while `table-management/page.js` displays live `used / limit` progress.
+- **Transactional Audit Snapshots:** All Phase 1B mutations (`PATCH /api/superadmin/cafes/[slug]`, `POST/PATCH /users`, `PATCH /subscription`) require a mandatory audit `reason`, reject `platform_2fa_pending` tokens, execute inside `sql.transaction` with `writePlatformAuditLogTx`, and store exact `before_state` + `after_state` JSON snapshots ready for Phase 1C Revert.
+- **6-Tab UI Scope Guard:** `/superadmin/cafes/[slug]` presents all 6 tabs cleanly (`Cafe Dashboard`, `Emp Management`, `Update Logs`, `Subscription Management`, plus read-only Phase 2 placeholders for `Payment Management` and `Report Section`), leaving Phase 1C Revert/KPIs and Phase 2 out of this PR.
+
+
+

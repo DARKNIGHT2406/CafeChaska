@@ -8,10 +8,9 @@ import { generateRandomTempPassword } from '@/lib/cafeProvisioning';
 import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { recordPlatformAudit, requirePlatformAdmin } from '@/lib/platformAuth';
 import {
-    checkPersistentRateLimit,
     clearPersistentRateLimit,
+    enforcePersistentRateLimit,
     getClientIp,
-    incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
@@ -20,22 +19,8 @@ export const runtime = 'nodejs';
 
 const BCRYPT_COST = 12;
 
+// Subscription/trial/suspend mutations belong exclusively to PATCH /api/superadmin/cafes/[slug]/subscription.
 const ActionSchema = z.discriminatedUnion('action', [
-    z.object({
-        action: z.literal('extend_trial'),
-        days: z.number().int().min(1).max(90).default(14),
-    }),
-    z.object({
-        action: z.literal('change_plan'),
-        planCode: z.string().trim().min(1).max(40),
-    }),
-    z.object({
-        action: z.literal('suspend'),
-        reason: z.string().trim().max(160).optional(),
-    }),
-    z.object({
-        action: z.literal('unsuspend'),
-    }),
     z.object({
         action: z.literal('generate_reset_link'),
     }),
@@ -74,72 +59,7 @@ export async function POST(request, context) {
         let resultPayload = { ok: true };
         let auditDetails = '';
 
-        if (input.action === 'extend_trial') {
-            await sql`
-                INSERT INTO subscriptions (id, cafe_slug, plan_code, status, trial_ends_at, updated_at)
-                VALUES (
-                    ${crypto.randomUUID()},
-                    ${slug},
-                    'starter',
-                    'trialing',
-                    NOW() + (${input.days} * INTERVAL '1 day'),
-                    NOW()
-                )
-                ON CONFLICT (cafe_slug) DO UPDATE SET
-                    status = CASE
-                        WHEN subscriptions.plan_code = 'legacy' THEN subscriptions.status
-                        WHEN subscriptions.status IN ('trialing', 'past_due', 'suspended', 'canceled') THEN 'trialing'
-                        ELSE subscriptions.status
-                    END,
-                    trial_ends_at = CASE
-                        WHEN subscriptions.trial_ends_at IS NOT NULL AND subscriptions.trial_ends_at > NOW()
-                            THEN subscriptions.trial_ends_at + (${input.days} * INTERVAL '1 day')
-                        ELSE NOW() + (${input.days} * INTERVAL '1 day')
-                    END,
-                    grace_ends_at = NULL,
-                    updated_at = NOW()
-            `;
-            auditDetails = `days=${input.days}`;
-            resultPayload = { ok: true, message: `Trial extended by ${input.days} days.` };
-        } else if (input.action === 'change_plan') {
-            const planRows = await sql`
-                SELECT code, name FROM plans WHERE code = ${input.planCode} AND is_active = true LIMIT 1
-            `;
-            if (planRows.length === 0) {
-                return NextResponse.json({ message: 'Target plan not found or inactive' }, { status: 404 });
-            }
-            await sql`
-                INSERT INTO subscriptions (id, cafe_slug, plan_code, status, updated_at)
-                VALUES (${crypto.randomUUID()}, ${slug}, ${input.planCode}, 'active', NOW())
-                ON CONFLICT (cafe_slug) DO UPDATE SET
-                    plan_code = ${input.planCode},
-                    updated_at = NOW()
-            `;
-            auditDetails = `plan=${input.planCode}`;
-            resultPayload = { ok: true, message: `Plan changed to ${planRows[0].name}.` };
-        } else if (input.action === 'suspend') {
-            const cleanReason = String(input.reason || 'Suspended by platform administrator').replace(/[<>]/g, '').trim();
-            await sql`
-                INSERT INTO subscriptions (id, cafe_slug, plan_code, status, updated_at)
-                VALUES (${crypto.randomUUID()}, ${slug}, 'starter', 'suspended', NOW())
-                ON CONFLICT (cafe_slug) DO UPDATE SET
-                    status = 'suspended',
-                    updated_at = NOW()
-            `;
-            auditDetails = `reason=${cleanReason}`;
-            resultPayload = { ok: true, message: 'Cafe subscription suspended (read-only mode).' };
-        } else if (input.action === 'unsuspend') {
-            await sql`
-                INSERT INTO subscriptions (id, cafe_slug, plan_code, status, updated_at)
-                VALUES (${crypto.randomUUID()}, ${slug}, 'starter', 'active', NOW())
-                ON CONFLICT (cafe_slug) DO UPDATE SET
-                    status = 'active',
-                    grace_ends_at = NULL,
-                    updated_at = NOW()
-            `;
-            auditDetails = 'reactivated';
-            resultPayload = { ok: true, message: 'Cafe reactivated.' };
-        } else if (input.action === 'generate_reset_link') {
+        if (input.action === 'generate_reset_link') {
             const ownerRows = await sql`
                 SELECT id, cafe_id, name, email, email_verified_at
                 FROM cafe_users
@@ -219,8 +139,8 @@ export async function POST(request, context) {
                 windowMs: 15 * 60_000,
             };
             const reauthLimited =
-                (await checkPersistentRateLimit(sql, request, reauthAdminLimit)) ||
-                (await checkPersistentRateLimit(sql, request, reauthIpLimit));
+                (await enforcePersistentRateLimit(sql, request, reauthAdminLimit)) ||
+                (await enforcePersistentRateLimit(sql, request, reauthIpLimit));
             if (reauthLimited) return reauthLimited;
 
             const adminRows = await sql`
@@ -236,18 +156,14 @@ export async function POST(request, context) {
                 (await bcrypt.compare(input.adminPassword, adminRow.password_hash))
             );
             if (!reauthOk) {
-                await Promise.all([
-                    incrementPersistentRateLimit(sql, request, reauthAdminLimit),
-                    incrementPersistentRateLimit(sql, request, reauthIpLimit),
-                    recordPlatformAudit(sql, {
-                        adminId: auth.admin.id,
-                        adminEmail: auth.admin.email,
-                        action: 'platform_issue_temp_password_reauth_failed',
-                        targetCafeSlug: slug,
-                        ip,
-                        details: 'invalid_platform_password',
-                    }),
-                ]);
+                await recordPlatformAudit(sql, {
+                    adminId: auth.admin.id,
+                    adminEmail: auth.admin.email,
+                    action: 'platform_issue_temp_password_reauth_failed',
+                    targetCafeSlug: slug,
+                    ip,
+                    details: 'invalid_platform_password',
+                });
                 return NextResponse.json(
                     { message: 'Re-authentication failed: invalid platform administrator password' },
                     { status: 401 }

@@ -24,6 +24,7 @@ const { POST: superLogin } = await import('@/app/api/superadmin/login/route.js')
 const { GET: superListCafes } = await import('@/app/api/superadmin/cafes/route.js');
 const { GET: superCafeDetail } = await import('@/app/api/superadmin/cafes/[slug]/route.js');
 const { POST: superCafeAction } = await import('@/app/api/superadmin/cafes/[slug]/action/route.js');
+const { PATCH: superCafeSubscription } = await import('@/app/api/superadmin/cafes/[slug]/subscription/route.js');
 const { POST: resetPasswordRoute } = await import('@/app/api/auth/reset-password/route.js');
 
 const migrationsDir = path.resolve(process.cwd(), 'migrations');
@@ -33,6 +34,8 @@ const sql004 = fs.readFileSync(path.join(migrationsDir, '004_owner_contact_and_r
 const sql005 = fs.readFileSync(path.join(migrationsDir, '005_plans_subscriptions_and_onboarding.sql'), 'utf8');
 const sql005b = fs.readFileSync(path.join(migrationsDir, '005b_platform_admins.sql'), 'utf8');
 const sql007 = fs.readFileSync(path.join(migrationsDir, '007_signup_and_verification_guards.sql'), 'utf8');
+const sql014 = fs.readFileSync(path.join(migrationsDir, '014_superadmin_2fa_and_audit.sql'), 'utf8');
+const sql015 = fs.readFileSync(path.join(migrationsDir, '015_cafe_qr_quota.sql'), 'utf8');
 
 function extractCookie(res, name) {
     const raw = res.headers.get('set-cookie') || '';
@@ -84,6 +87,8 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
         for (const stmt of splitSqlStatements(sql005b)) await activeSql.query(stmt);
         for (const stmt of splitSqlStatements(sql005b)) await activeSql.query(stmt); // idempotent rerun
         for (const stmt of splitSqlStatements(sql007)) await activeSql.query(stmt);
+        for (const stmt of splitSqlStatements(sql014)) await activeSql.query(stmt);
+        for (const stmt of splitSqlStatements(sql015)) await activeSql.query(stmt);
 
         setEmailProviderForTests(async (msg) => {
             sentEmails.push(msg);
@@ -188,18 +193,40 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
         expect(JSON.stringify(detailData)).not.toContain('secret@upi');
         expect(JSON.stringify(detailData)).not.toContain('Secret Customer');
 
-        // Actions: change_plan -> suspend -> unsuspend -> extend_trial -> generate_reset_link
-        const planRes = await superCafeAction(
+        // Legacy /action route rejects subscription/suspend actions; PATCH /subscription requires mandatory reason
+        const legacySuspend = await superCafeAction(
             makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/action', {
+                cookie: `platform_token=${platformToken}`,
+                body: { action: 'suspend', reason: 'Legacy test' },
+            }),
+            { params: Promise.resolve({ slug: 'CAFE_P4' }) }
+        );
+        expect(legacySuspend.status).toBe(400);
+
+        const missingReasonPlan = await superCafeSubscription(
+            makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/subscription', {
+                method: 'PATCH',
                 cookie: `platform_token=${platformToken}`,
                 body: { action: 'change_plan', planCode: 'growth' },
             }),
             { params: Promise.resolve({ slug: 'CAFE_P4' }) }
         );
+        expect(missingReasonPlan.status).toBe(400);
+
+        // Actions: change_plan -> suspend -> reactivate (via audited /subscription) -> generate_reset_link
+        const planRes = await superCafeSubscription(
+            makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/subscription', {
+                method: 'PATCH',
+                cookie: `platform_token=${platformToken}`,
+                body: { action: 'change_plan', planCode: 'growth', reason: 'Upgrading cafe for review' },
+            }),
+            { params: Promise.resolve({ slug: 'CAFE_P4' }) }
+        );
         expect(planRes.status).toBe(200);
 
-        const suspRes = await superCafeAction(
-            makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/action', {
+        const suspRes = await superCafeSubscription(
+            makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/subscription', {
+                method: 'PATCH',
                 cookie: `platform_token=${platformToken}`,
                 body: { action: 'suspend', reason: 'Billing check' },
             }),
@@ -207,10 +234,11 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
         );
         expect(suspRes.status).toBe(200);
 
-        const unsuspRes = await superCafeAction(
-            makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/action', {
+        const unsuspRes = await superCafeSubscription(
+            makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_P4/subscription', {
+                method: 'PATCH',
                 cookie: `platform_token=${platformToken}`,
-                body: { action: 'unsuspend' },
+                body: { action: 'reactivate', reason: 'Billing check cleared' },
             }),
             { params: Promise.resolve({ slug: 'CAFE_P4' }) }
         );
@@ -279,8 +307,8 @@ describe('Phase 4: Platform Super-Admin isolation, actions, audit logs & rate li
         `;
         const actions = auditRows.map((r) => r.action);
         expect(actions).toContain('platform_change_plan');
-        expect(actions).toContain('platform_suspend');
-        expect(actions).toContain('platform_unsuspend');
+        expect(actions).toContain('platform_suspend_cafe');
+        expect(actions).toContain('platform_reactivate_cafe');
         expect(actions).toContain('platform_generate_reset_link');
     });
 

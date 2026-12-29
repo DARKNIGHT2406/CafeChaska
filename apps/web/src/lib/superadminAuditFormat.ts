@@ -15,6 +15,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     platform_2fa_enabled: '2FA Enabled',
     platform_2fa_disabled: '2FA Disabled',
     platform_2fa_recovery_used: '2FA Recovery Used',
+    platform_create_admin: 'Platform Admin Created',
+    platform_update_admin: 'Platform Admin Updated',
 };
 
 export function formatAuditActionLabel(action: string): string {

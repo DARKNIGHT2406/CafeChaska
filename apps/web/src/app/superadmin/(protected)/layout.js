@@ -30,6 +30,15 @@ export default async function SuperAdminProtectedLayout({ children }) {
                         <span className="text-xs px-2.5 py-0.5 rounded-full bg-cream border border-wood/15 text-dark/70">
                             {admin.email}
                         </span>
+                        <span
+                            className={`text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
+                                admin.role === 'super_admin'
+                                    ? 'bg-wood/10 border-wood/25 text-wood'
+                                    : 'bg-blue-50 border-blue-200 text-blue-800'
+                            }`}
+                        >
+                            {admin.role === 'super_admin' ? 'Super Admin' : 'Support'}
+                        </span>
                         <Link
                             href="/superadmin/security"
                             className={`text-xs font-medium px-2.5 py-0.5 rounded-full border transition-colors ${
@@ -51,6 +60,11 @@ export default async function SuperAdminProtectedLayout({ children }) {
                         <Link href="/superadmin/logs" className="text-xs font-semibold text-dark/80 hover:text-wood transition-colors">
                             Audit Logs
                         </Link>
+                        {admin.role === 'super_admin' && (
+                            <Link href="/superadmin/users" className="text-xs font-semibold text-dark/80 hover:text-wood transition-colors">
+                                Admin Users
+                            </Link>
+                        )}
                         <Link href="/superadmin/security" className="text-xs font-medium text-wood hover:underline">
                             Security &amp; 2FA
                         </Link>

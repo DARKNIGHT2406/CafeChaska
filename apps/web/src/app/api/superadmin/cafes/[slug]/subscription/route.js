@@ -42,7 +42,7 @@ export async function PATCH(request, context) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requirePlatformAdmin(request);
+        const auth = await requirePlatformAdmin(request, { allowedRoles: ['super_admin'] });
         if (auth.errorResponse) return auth.errorResponse;
 
         const { slug } = await context.params;

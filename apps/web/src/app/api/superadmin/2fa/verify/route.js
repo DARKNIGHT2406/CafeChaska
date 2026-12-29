@@ -243,6 +243,7 @@ export async function POST(request) {
             id: admin.id,
             email: admin.email,
             name: admin.name,
+            role: admin.role,
             tokenVersion: admin.tokenVersion,
         });
 
@@ -252,6 +253,7 @@ export async function POST(request) {
                 id: admin.id,
                 email: admin.email,
                 name: admin.name,
+                role: admin.role,
                 totpEnabled: true,
             },
         });

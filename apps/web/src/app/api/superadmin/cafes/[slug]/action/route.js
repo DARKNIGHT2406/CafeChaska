@@ -60,6 +60,25 @@ export async function POST(request, context) {
         let auditDetails = '';
 
         if (input.action === 'generate_reset_link') {
+            const resetCafeLimit = {
+                keyPrefix: 'superadmin-reset-link-cafe',
+                identifier: String(slug),
+                includeIp: false,
+                maxRequests: 5,
+                windowMs: 15 * 60_000,
+            };
+            const resetIpLimit = {
+                keyPrefix: 'superadmin-reset-link-ip',
+                identifier: String(auth.admin.id),
+                includeIp: true,
+                maxRequests: 15,
+                windowMs: 15 * 60_000,
+            };
+            const resetLimited =
+                (await enforcePersistentRateLimit(sql, request, resetCafeLimit)) ||
+                (await enforcePersistentRateLimit(sql, request, resetIpLimit));
+            if (resetLimited) return resetLimited;
+
             const ownerRows = await sql`
                 SELECT id, cafe_id, name, email, email_verified_at
                 FROM cafe_users
@@ -117,6 +136,7 @@ export async function POST(request, context) {
             }
 
             auditDetails = `ownerUserId=${owner.id};sentToVerifiedEmail=true`;
+            // Never expose raw reset tokens or reset URLs in the HTTP response (emailed only to verified address)
             resultPayload = {
                 ok: true,
                 sentToVerifiedEmail: true,
@@ -124,6 +144,12 @@ export async function POST(request, context) {
                 message: "One-time password reset link sent to the owner's verified email.",
             };
         } else if (input.action === 'issue_temp_password') {
+            if (auth.admin.role !== 'super_admin') {
+                return NextResponse.json(
+                    { message: 'Forbidden: super_admin role is required to issue temporary owner passwords' },
+                    { status: 403 }
+                );
+            }
             const reauthAdminLimit = {
                 keyPrefix: 'superadmin-reauth-admin',
                 identifier: String(auth.admin.id),

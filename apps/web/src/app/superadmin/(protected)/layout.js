@@ -41,12 +41,21 @@ export default async function SuperAdminProtectedLayout({ children }) {
                             {admin.totpEnabled ? '2FA Enabled' : '2FA Off — Enroll'}
                         </Link>
                     </div>
-                    <div className="flex items-center gap-4">
+                    <nav aria-label="Superadmin primary navigation" className="flex flex-wrap items-center gap-4">
+                        <Link href="/superadmin" className="text-xs font-semibold text-dark/80 hover:text-wood transition-colors">
+                            Dashboard
+                        </Link>
+                        <Link href="/superadmin/cafes" className="text-xs font-semibold text-dark/80 hover:text-wood transition-colors">
+                            Cafes
+                        </Link>
+                        <Link href="/superadmin/logs" className="text-xs font-semibold text-dark/80 hover:text-wood transition-colors">
+                            Audit Logs
+                        </Link>
                         <Link href="/superadmin/security" className="text-xs font-medium text-wood hover:underline">
                             Security &amp; 2FA
                         </Link>
                         <SuperAdminLogoutButton />
-                    </div>
+                    </nav>
                 </div>
             </header>
             <main className="max-w-6xl mx-auto px-6 py-8">

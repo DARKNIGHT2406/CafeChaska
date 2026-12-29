@@ -111,56 +111,74 @@ export async function POST(request, context) {
         const billingErr = await requireActiveSubscriptionWrite(sql, targetCafeId);
         if (billingErr) return billingErr;
 
-        const existing = await sql`
-            SELECT id FROM cafe_tables
-            WHERE cafe_id = ${targetCafeId} AND table_number = ${trimmed}
-            LIMIT 1
-        `;
-        if (existing.length > 0) {
-            return NextResponse.json({ message: 'Table number already exists' }, { status: 400 });
-        }
-
-        const quota = await getCafeQrQuota(sql, targetCafeId);
-        const countBeforeRows = await sql`
-            SELECT COUNT(*)::int AS cnt
-            FROM cafe_tables
-            WHERE cafe_id = ${targetCafeId}
-        `;
-        const currentCount = Number(countBeforeRows[0]?.cnt || 0);
-        if (currentCount >= quota.effectiveQrLimit) {
-            return NextResponse.json(
-                {
-                    message: `QR table limit reached (${currentCount}/${quota.effectiveQrLimit}). Contact CafeChaska support to add extra QR quota.`,
-                    code: 'QR_QUOTA_EXCEEDED',
-                    used: currentCount,
-                    limit: quota.effectiveQrLimit,
-                },
-                { status: 403 }
-            );
-        }
-
         const id = crypto.randomUUID();
         const frontendUrl = resolveFrontendUrl(request);
         const scanUrl = `${frontendUrl}/scan/${targetCafeId}/${id}`;
         const qrCodeData = await QRCode.toDataURL(scanUrl);
 
-        // Enforce quota atomically on insert so concurrent requests cannot exceed effective_qr_limit.
-        const rows = await sql`
-            INSERT INTO cafe_tables (id, table_number, cafe_id, qr_code_data)
-            SELECT ${id}, ${trimmed}, ${targetCafeId}, ${qrCodeData}
-            WHERE (
-                SELECT COUNT(*)::int
-                FROM cafe_tables
-                WHERE cafe_id = ${targetCafeId}
-            ) < ${quota.effectiveQrLimit}
-            RETURNING *
-        `;
-        if (rows.length === 0) {
-            const afterRows = await sql`
-                SELECT COUNT(*)::int AS cnt
-                FROM cafe_tables
-                WHERE cafe_id = ${targetCafeId}
+        // Lock the parent cafe row inside one transaction so concurrent table creations serialize quota checks.
+        let txResults;
+        try {
+            txResults = await sql.transaction((tx) => [
+                tx`SELECT id FROM cafes WHERE slug = ${targetCafeId} FOR UPDATE`,
+                tx`
+                    INSERT INTO cafe_tables (id, table_number, cafe_id, qr_code_data)
+                    SELECT ${id}, ${trimmed}, ${targetCafeId}, ${qrCodeData}
+                    WHERE (
+                        SELECT COUNT(*)::int
+                        FROM cafe_tables
+                        WHERE cafe_id = ${targetCafeId}
+                    ) < (
+                        SELECT COALESCE(base_qr_limit, 20)::int + COALESCE(extra_qr_quota, 0)::int
+                        FROM cafes
+                        WHERE slug = ${targetCafeId}
+                    )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM cafe_tables
+                          WHERE cafe_id = ${targetCafeId} AND table_number = ${trimmed}
+                      )
+                    RETURNING *
+                `,
+            ]);
+        } catch (err) {
+            if (err?.code !== '42703') throw err;
+            // Pre-migration 015 fallback still locks the cafe row and enforces default 20 limit.
+            txResults = await sql.transaction((tx) => [
+                tx`SELECT id FROM cafes WHERE slug = ${targetCafeId} FOR UPDATE`,
+                tx`
+                    INSERT INTO cafe_tables (id, table_number, cafe_id, qr_code_data)
+                    SELECT ${id}, ${trimmed}, ${targetCafeId}, ${qrCodeData}
+                    WHERE (
+                        SELECT COUNT(*)::int
+                        FROM cafe_tables
+                        WHERE cafe_id = ${targetCafeId}
+                    ) < 20
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM cafe_tables
+                          WHERE cafe_id = ${targetCafeId} AND table_number = ${trimmed}
+                      )
+                    RETURNING *
+                `,
+            ]);
+        }
+
+        const insertedRows = txResults?.[1] || [];
+        if (insertedRows.length === 0) {
+            const dupCheck = await sql`
+                SELECT id FROM cafe_tables
+                WHERE cafe_id = ${targetCafeId} AND table_number = ${trimmed}
+                LIMIT 1
             `;
+            if (dupCheck.length > 0) {
+                return NextResponse.json({ message: 'Table number already exists' }, { status: 400 });
+            }
+
+            const [afterRows, quota] = await Promise.all([
+                sql`SELECT COUNT(*)::int AS cnt FROM cafe_tables WHERE cafe_id = ${targetCafeId}`,
+                getCafeQrQuota(sql, targetCafeId),
+            ]);
             const usedAfter = Number(afterRows[0]?.cnt || quota.effectiveQrLimit);
             return NextResponse.json(
                 {
@@ -172,7 +190,7 @@ export async function POST(request, context) {
                 { status: 403 }
             );
         }
-        return NextResponse.json(mapTable(rows[0]), { status: 201 });
+        return NextResponse.json(mapTable(insertedRows[0]), { status: 201 });
     } catch (err) {
         captureServerError({ err, route: '/api/tables/[id]', message: 'Create table error' });
         return NextResponse.json({ message: 'Failed to create table' }, { status: 500 });

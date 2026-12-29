@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { ensureSchema, getSql } from '@/lib/db';
 import { requirePlatformAdmin, writePlatformAuditLogTx } from '@/lib/platformAuth';
-import { getCafeQrQuota } from '@/lib/qrQuota';
 import { getClientIp } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
@@ -71,7 +70,9 @@ export async function PATCH(request, context) {
                 COALESCE(s.plan_code, 'legacy') AS plan_code,
                 COALESCE(s.status, 'active') AS status,
                 s.trial_ends_at,
-                s.grace_ends_at
+                s.current_period_end,
+                s.grace_ends_at,
+                COALESCE(s.cancel_at_period_end, false) AS cancel_at_period_end
             FROM cafes c
             LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
             WHERE c.slug = ${slug}
@@ -90,55 +91,107 @@ export async function PATCH(request, context) {
                 );
             }
 
-            const beforeQuota = await getCafeQrQuota(sql, slug);
-            if (!beforeQuota.quotaSchemaReady) {
+            const baseInput = input.baseQrLimit !== undefined ? input.baseQrLimit : null;
+            const extraInput = input.extraQrQuota !== undefined ? input.extraQrQuota : null;
+            const deltaInput = extraInput === null && input.deltaExtraQr !== undefined ? input.deltaExtraQr : null;
+            const auditId = crypto.randomUUID();
+
+            let resultRows;
+            try {
+                // Single atomic statement: locks cafe row FOR UPDATE, applies delta/set, and writes exact audit diff.
+                resultRows = await sql`
+                    WITH locked AS (
+                        SELECT
+                            slug,
+                            COALESCE(base_qr_limit, 20)::int AS prev_base,
+                            COALESCE(extra_qr_quota, 0)::int AS prev_extra
+                        FROM cafes
+                        WHERE slug = ${slug}
+                        FOR UPDATE
+                    ),
+                    computed AS (
+                        SELECT
+                            locked.slug,
+                            locked.prev_base,
+                            locked.prev_extra,
+                            COALESCE(${baseInput}::int, locked.prev_base) AS next_base,
+                            CASE
+                                WHEN ${extraInput}::int IS NOT NULL THEN ${extraInput}::int
+                                WHEN ${deltaInput}::int IS NOT NULL THEN locked.prev_extra + ${deltaInput}::int
+                                ELSE locked.prev_extra
+                            END AS next_extra
+                        FROM locked
+                    ),
+                    upd AS (
+                        UPDATE cafes c
+                        SET
+                            base_qr_limit = computed.next_base,
+                            extra_qr_quota = computed.next_extra
+                        FROM computed
+                        WHERE c.slug = computed.slug
+                          AND computed.next_base >= 1
+                          AND computed.next_extra >= 0
+                        RETURNING
+                            computed.prev_base,
+                            computed.prev_extra,
+                            c.base_qr_limit::int AS next_base,
+                            c.extra_qr_quota::int AS next_extra
+                    ),
+                    audit AS (
+                        INSERT INTO platform_audit_logs (
+                            id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state
+                        )
+                        SELECT
+                            ${auditId},
+                            ${auth.admin.id},
+                            ${auth.admin.email},
+                            'platform_update_qr_quota',
+                            ${slug},
+                            ${ip},
+                            ${cleanReason},
+                            jsonb_build_object(
+                                'baseQrLimit', upd.prev_base,
+                                'extraQrQuota', upd.prev_extra,
+                                'effectiveQrLimit', upd.prev_base + upd.prev_extra
+                            ),
+                            jsonb_build_object(
+                                'baseQrLimit', upd.next_base,
+                                'extraQrQuota', upd.next_extra,
+                                'effectiveQrLimit', upd.next_base + upd.next_extra
+                            )
+                        FROM upd
+                        RETURNING id
+                    )
+                    SELECT
+                        upd.next_base,
+                        upd.next_extra,
+                        audit.id AS audit_id
+                    FROM upd
+                    CROSS JOIN audit
+                `;
+            } catch (err) {
+                if (err?.code === '42703') {
+                    return NextResponse.json(
+                        { message: 'QR quota management requires database migration 015. Run npm run migrate first.' },
+                        { status: 503 }
+                    );
+                }
+                throw err;
+            }
+
+            if (!resultRows || resultRows.length === 0) {
                 return NextResponse.json(
-                    { message: 'QR quota management requires database migration 015. Run npm run migrate first.' },
-                    { status: 503 }
+                    { message: 'extraQrQuota cannot be negative and baseQrLimit must be at least 1' },
+                    { status: 400 }
                 );
             }
 
-            const nextBase = input.baseQrLimit !== undefined ? input.baseQrLimit : beforeQuota.baseQrLimit;
-            const nextExtra = input.extraQrQuota !== undefined
-                ? input.extraQrQuota
-                : input.deltaExtraQr !== undefined
-                    ? beforeQuota.extraQrQuota + input.deltaExtraQr
-                    : beforeQuota.extraQrQuota;
-
-            if (nextExtra < 0) {
-                return NextResponse.json({ message: 'extraQrQuota cannot be negative' }, { status: 400 });
-            }
-
-            const beforeState = {
-                baseQrLimit: beforeQuota.baseQrLimit,
-                extraQrQuota: beforeQuota.extraQrQuota,
-                effectiveQrLimit: beforeQuota.effectiveQrLimit,
-            };
+            const row = resultRows[0];
             const afterState = {
-                baseQrLimit: nextBase,
-                extraQrQuota: nextExtra,
-                effectiveQrLimit: nextBase + nextExtra,
+                baseQrLimit: Number(row.next_base),
+                extraQrQuota: Number(row.next_extra),
+                effectiveQrLimit: Number(row.next_base) + Number(row.next_extra),
             };
-
-            await sql.transaction((tx) => [
-                tx`
-                    UPDATE cafes
-                    SET
-                        base_qr_limit = ${nextBase},
-                        extra_qr_quota = ${nextExtra}
-                    WHERE slug = ${slug}
-                `,
-                writePlatformAuditLogTx(tx, {
-                    adminId: auth.admin.id,
-                    adminEmail: auth.admin.email,
-                    action: 'platform_update_qr_quota',
-                    targetCafeSlug: slug,
-                    ip,
-                    details: cleanReason,
-                    beforeState,
-                    afterState,
-                }),
-            ]);
 
             return NextResponse.json({
                 ok: true,
@@ -160,12 +213,14 @@ export async function PATCH(request, context) {
             const nextPlan = current.subscription_id ? String(current.plan_code) : 'starter';
 
             const beforeState = {
+                hadSubscriptionRow: Boolean(current.subscription_id),
                 planCode: String(current.plan_code),
                 status: String(current.status),
                 trialEndsAt: current.trial_ends_at || null,
                 graceEndsAt: current.grace_ends_at || null,
             };
             const afterState = {
+                hadSubscriptionRow: true,
                 planCode: nextPlan,
                 status: nextStatus,
                 trialEndsAt: nextTrialEndsAt,
@@ -173,6 +228,7 @@ export async function PATCH(request, context) {
             };
 
             await sql.transaction((tx) => [
+                tx`SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE`,
                 tx`
                     INSERT INTO subscriptions (id, cafe_slug, plan_code, status, trial_ends_at, grace_ends_at, updated_at)
                     VALUES (${crypto.randomUUID()}, ${slug}, ${nextPlan}, ${nextStatus}, ${nextTrialEndsAt}, NULL, NOW())
@@ -210,15 +266,18 @@ export async function PATCH(request, context) {
             }
 
             const beforeState = {
+                hadSubscriptionRow: Boolean(current.subscription_id),
                 planCode: String(current.plan_code),
                 status: String(current.status),
             };
             const afterState = {
+                hadSubscriptionRow: true,
                 planCode: String(input.planCode),
                 status: current.subscription_id ? String(current.status) : 'active',
             };
 
             await sql.transaction((tx) => [
+                tx`SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE`,
                 tx`
                     INSERT INTO subscriptions (id, cafe_slug, plan_code, status, updated_at)
                     VALUES (${crypto.randomUUID()}, ${slug}, ${input.planCode}, 'active', NOW())
@@ -245,48 +304,210 @@ export async function PATCH(request, context) {
             });
         }
 
-        // suspend | reactivate
-        const nextStatus = input.action === 'suspend' ? 'suspended' : 'active';
-        const targetPlan = current.subscription_id ? String(current.plan_code) : 'starter';
-        const beforeState = {
+        if (input.action === 'suspend') {
+            if (current.subscription_id && current.status === 'suspended') {
+                return NextResponse.json({ message: 'Cafe is already suspended' }, { status: 409 });
+            }
+
+            const beforeState = {
+                hadSubscriptionRow: Boolean(current.subscription_id),
+                planCode: current.subscription_id ? String(current.plan_code) : 'legacy',
+                status: current.subscription_id ? String(current.status) : 'active',
+                trialEndsAt: current.trial_ends_at || null,
+                currentPeriodEnd: current.current_period_end || null,
+                graceEndsAt: current.grace_ends_at || null,
+                cancelAtPeriodEnd: Boolean(current.cancel_at_period_end),
+            };
+            const afterState = {
+                ...beforeState,
+                hadSubscriptionRow: true,
+                status: 'suspended',
+            };
+
+            const subId = crypto.randomUUID();
+            const auditId = crypto.randomUUID();
+
+            // Single atomic CTE: lock cafe row FOR UPDATE, verify not already suspended, upsert, and audit only if transitioned.
+            const suspendedRows = await sql`
+                WITH locked AS (
+                    SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
+                ),
+                upd AS (
+                    INSERT INTO subscriptions (
+                        id, cafe_slug, plan_code, status,
+                        trial_ends_at, current_period_end, grace_ends_at, cancel_at_period_end, updated_at
+                    )
+                    SELECT
+                        ${subId}, ${slug}, ${beforeState.planCode}, 'suspended',
+                        ${beforeState.trialEndsAt}, ${beforeState.currentPeriodEnd},
+                        ${beforeState.graceEndsAt}, ${beforeState.cancelAtPeriodEnd}, NOW()
+                    FROM locked
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM subscriptions WHERE cafe_slug = ${slug} AND status = 'suspended'
+                    )
+                    ON CONFLICT (cafe_slug) DO UPDATE SET
+                        status = 'suspended',
+                        updated_at = NOW()
+                    WHERE subscriptions.status <> 'suspended'
+                    RETURNING id
+                )
+                INSERT INTO platform_audit_logs (
+                    id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state
+                )
+                SELECT
+                    ${auditId},
+                    ${auth.admin.id},
+                    ${auth.admin.email},
+                    'platform_suspend_cafe',
+                    ${slug},
+                    ${ip},
+                    ${cleanReason},
+                    ${JSON.stringify(beforeState)}::jsonb,
+                    ${JSON.stringify(afterState)}::jsonb
+                FROM upd
+                RETURNING id
+            `;
+
+            if (!suspendedRows.length) {
+                return NextResponse.json({ message: 'Cafe is already suspended' }, { status: 409 });
+            }
+
+            return NextResponse.json({
+                ok: true,
+                message: 'Cafe suspended (read-only mode; existing data preserved).',
+                subscription: afterState,
+            });
+        }
+
+        // reactivate: restore the EXACT pre-suspension plan, status, dates, or absence of subscription row.
+        if (!current.subscription_id || current.status !== 'suspended') {
+            return NextResponse.json({ message: 'Cafe is not currently suspended' }, { status: 409 });
+        }
+
+        const suspendLogRows = await sql`
+            SELECT id, before_state
+            FROM platform_audit_logs
+            WHERE target_cafe_slug = ${slug}
+              AND action = 'platform_suspend_cafe'
+            ORDER BY created_at DESC
+            LIMIT 1
+        `;
+        const suspendLog = suspendLogRows[0] || null;
+        const savedBefore = suspendLog?.before_state && typeof suspendLog.before_state === 'object'
+            ? suspendLog.before_state
+            : null;
+
+        const currentSuspendedState = {
+            hadSubscriptionRow: true,
             planCode: String(current.plan_code),
-            status: String(current.status),
+            status: 'suspended',
+            trialEndsAt: current.trial_ends_at || null,
+            currentPeriodEnd: current.current_period_end || null,
             graceEndsAt: current.grace_ends_at || null,
-        };
-        const afterState = {
-            planCode: targetPlan,
-            status: nextStatus,
-            graceEndsAt: input.action === 'suspend' ? current.grace_ends_at || null : null,
+            cancelAtPeriodEnd: Boolean(current.cancel_at_period_end),
         };
 
-        await sql.transaction((tx) => [
-            tx`
-                INSERT INTO subscriptions (id, cafe_slug, plan_code, status, grace_ends_at, updated_at)
-                VALUES (${crypto.randomUUID()}, ${slug}, ${targetPlan}, ${nextStatus}, ${afterState.graceEndsAt}, NOW())
-                ON CONFLICT (cafe_slug) DO UPDATE SET
-                    status = ${nextStatus},
-                    grace_ends_at = CASE WHEN ${nextStatus} = 'active' THEN NULL ELSE subscriptions.grace_ends_at END,
-                    updated_at = NOW()
-            `,
-            writePlatformAuditLogTx(tx, {
-                adminId: auth.admin.id,
-                adminEmail: auth.admin.email,
-                action: input.action === 'suspend' ? 'platform_suspend_cafe' : 'platform_reactivate_cafe',
-                targetCafeSlug: slug,
-                ip,
-                details: cleanReason,
-                beforeState,
-                afterState,
-            }),
-        ]);
+        const shouldDeleteRow = savedBefore
+            ? savedBefore.hadSubscriptionRow === false
+            : current.plan_code === 'legacy';
+
+        const restoredState = shouldDeleteRow
+            ? {
+                  hadSubscriptionRow: false,
+                  planCode: 'legacy',
+                  status: 'active',
+                  trialEndsAt: null,
+                  currentPeriodEnd: null,
+                  graceEndsAt: null,
+                  cancelAtPeriodEnd: false,
+              }
+            : {
+                  hadSubscriptionRow: true,
+                  planCode: String(savedBefore?.planCode || current.plan_code || 'starter'),
+                  status: savedBefore?.status && savedBefore.status !== 'suspended'
+                      ? String(savedBefore.status)
+                      : 'active',
+                  trialEndsAt: savedBefore?.trialEndsAt ?? current.trial_ends_at ?? null,
+                  currentPeriodEnd: savedBefore?.currentPeriodEnd ?? current.current_period_end ?? null,
+                  graceEndsAt: savedBefore?.graceEndsAt ?? current.grace_ends_at ?? null,
+                  cancelAtPeriodEnd: Boolean(savedBefore?.cancelAtPeriodEnd ?? current.cancel_at_period_end),
+              };
+
+        const auditId = crypto.randomUUID();
+        const reactivatedRows = shouldDeleteRow
+            ? await sql`
+                WITH locked AS (
+                    SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
+                ),
+                restored AS (
+                    DELETE FROM subscriptions
+                    WHERE cafe_slug = ${slug}
+                      AND status = 'suspended'
+                      AND EXISTS (SELECT 1 FROM locked)
+                    RETURNING id
+                )
+                INSERT INTO platform_audit_logs (
+                    id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
+                )
+                SELECT
+                    ${auditId},
+                    ${auth.admin.id},
+                    ${auth.admin.email},
+                    'platform_reactivate_cafe',
+                    ${slug},
+                    ${ip},
+                    ${cleanReason},
+                    ${JSON.stringify(currentSuspendedState)}::jsonb,
+                    ${JSON.stringify(restoredState)}::jsonb,
+                    ${suspendLog?.id || null}
+                FROM restored
+                RETURNING id
+            `
+            : await sql`
+                WITH locked AS (
+                    SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
+                ),
+                restored AS (
+                    UPDATE subscriptions
+                    SET
+                        plan_code = ${restoredState.planCode},
+                        status = ${restoredState.status},
+                        trial_ends_at = ${restoredState.trialEndsAt},
+                        current_period_end = ${restoredState.currentPeriodEnd},
+                        grace_ends_at = ${restoredState.graceEndsAt},
+                        cancel_at_period_end = ${restoredState.cancelAtPeriodEnd},
+                        updated_at = NOW()
+                    WHERE cafe_slug = ${slug}
+                      AND status = 'suspended'
+                      AND EXISTS (SELECT 1 FROM locked)
+                    RETURNING id
+                )
+                INSERT INTO platform_audit_logs (
+                    id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
+                )
+                SELECT
+                    ${auditId},
+                    ${auth.admin.id},
+                    ${auth.admin.email},
+                    'platform_reactivate_cafe',
+                    ${slug},
+                    ${ip},
+                    ${cleanReason},
+                    ${JSON.stringify(currentSuspendedState)}::jsonb,
+                    ${JSON.stringify(restoredState)}::jsonb,
+                    ${suspendLog?.id || null}
+                FROM restored
+                RETURNING id
+            `;
+
+        if (!reactivatedRows.length) {
+            return NextResponse.json({ message: 'Cafe is not currently suspended' }, { status: 409 });
+        }
 
         return NextResponse.json({
             ok: true,
-            message:
-                input.action === 'suspend'
-                    ? 'Cafe suspended (read-only mode; existing data preserved).'
-                    : 'Cafe reactivated.',
-            subscription: afterState,
+            message: `Cafe reactivated (restored ${restoredState.planCode} / ${restoredState.status}).`,
+            subscription: restoredState,
         });
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/cafes/[slug]/subscription', message: 'Platform subscription/quota error' });

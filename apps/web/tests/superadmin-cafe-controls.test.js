@@ -627,5 +627,153 @@ describe('Phase 1B: Super-Admin Cafe Controls, Base 20 + Extra QR Quota & Transa
                 ])
             );
         });
+
+        it('serializes concurrent quota delta updates and concurrent table creations under row lock, restores exact pre-suspension plan/status (including no subscription row), and clears owner_email_verified_at when contact email changes', async () => {
+            // 1. Changing contact email clears owner_email_verified_at; changing name alone preserves it
+            const detailBefore = await (
+                await superCafeDetail(
+                    makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B', {
+                        method: 'GET',
+                        cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                    }),
+                    { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+                )
+            ).json();
+            expect(detailBefore.cafe.ownerEmailVerified).toBe(true);
+
+            await superUpdateCafe(
+                makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B', {
+                    method: 'PATCH',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                    body: { name: 'Cafe One B Renamed', reason: 'Keep verified email on name-only update' },
+                }),
+                { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+            );
+            const afterNameOnly = await pg.query(
+                `SELECT owner_email_verified_at FROM cafes WHERE slug = 'CAFE_1B'`
+            );
+            expect(afterNameOnly.rows[0].owner_email_verified_at).not.toBeNull();
+
+            await superUpdateCafe(
+                makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B', {
+                    method: 'PATCH',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                    body: { ownerEmail: 'new-contact@cafe.test', reason: 'Updated contact email' },
+                }),
+                { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+            );
+            const afterEmailChange = await pg.query(
+                `SELECT owner_email, owner_email_verified_at FROM cafes WHERE slug = 'CAFE_1B'`
+            );
+            expect(afterEmailChange.rows[0].owner_email).toBe('new-contact@cafe.test');
+            expect(afterEmailChange.rows[0].owner_email_verified_at).toBeNull();
+
+            // 2. Concurrent QR quota delta updates (+10 & +10) do not lose updates
+            const [q1, q2] = await Promise.all([
+                superPatchSubscription(
+                    makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B/subscription', {
+                        method: 'PATCH',
+                        cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                        body: { action: 'update_qr_quota', deltaExtraQr: 10, reason: 'Concurrent add-on batch 1' },
+                    }),
+                    { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+                ),
+                superPatchSubscription(
+                    makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B/subscription', {
+                        method: 'PATCH',
+                        cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                        body: { action: 'update_qr_quota', deltaExtraQr: 10, reason: 'Concurrent add-on batch 2' },
+                    }),
+                    { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+                ),
+            ]);
+            expect(q1.status).toBe(200);
+            expect(q2.status).toBe(200);
+            const quotaRow = await pg.query(`SELECT extra_qr_quota FROM cafes WHERE slug = 'CAFE_1B'`);
+            expect(Number(quotaRow.rows[0].extra_qr_quota)).toBe(20);
+
+            // Reset quota back to 20 and fill 18 tables, then fire 5 parallel table creations -> strictly 2 succeed (201), 3 get 403
+            await pg.query(`UPDATE cafes SET extra_qr_quota = 0 WHERE slug = 'CAFE_1B'`);
+            for (let i = 1; i <= 18; i++) {
+                await pg.query(
+                    `INSERT INTO cafe_tables (id, table_number, cafe_id, qr_code_data) VALUES ($1, $2, 'CAFE_1B', 'qr')`,
+                    [`pre-race-${i}`, `Race-${i}`]
+                );
+            }
+            const tableRaceResults = await Promise.all(
+                [19, 20, 21, 22, 23].map((n) =>
+                    createTable(
+                        makeReq('http://localhost:3000/api/tables/CAFE_1B', {
+                            cookie: `token=${cafeToken}`,
+                            body: { tableNumber: `Parallel-${n}` },
+                        }),
+                        { params: Promise.resolve({ id: 'CAFE_1B' }) }
+                    )
+                )
+            );
+            expect(tableRaceResults.filter((r) => r.status === 201)).toHaveLength(2);
+            expect(tableRaceResults.filter((r) => r.status === 403)).toHaveLength(3);
+            const tableCountRow = await pg.query(`SELECT COUNT(*)::int AS cnt FROM cafe_tables WHERE cafe_id = 'CAFE_1B'`);
+            expect(tableCountRow.rows[0].cnt).toBe(20);
+
+            // 3A. Suspend & Reactivate restores exact pre-suspension plan/status/trialEndsAt (trialing growth cafe)
+            const futureTrialEnd = new Date(Date.now() + 9 * 24 * 60 * 60 * 1000).toISOString();
+            await pg.query(
+                `UPDATE subscriptions SET plan_code = 'growth', status = 'trialing', trial_ends_at = $1 WHERE cafe_slug = 'CAFE_1B'`,
+                [futureTrialEnd]
+            );
+            const s1 = await superPatchSubscription(
+                makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B/subscription', {
+                    method: 'PATCH',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                    body: { action: 'suspend', reason: 'Pause trialing cafe' },
+                }),
+                { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+            );
+            expect(s1.status).toBe(200);
+
+            const r1 = await superPatchSubscription(
+                makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B/subscription', {
+                    method: 'PATCH',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                    body: { action: 'reactivate', reason: 'Resume trial' },
+                }),
+                { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+            );
+            expect(r1.status).toBe(200);
+            const restoredTrialSub = await pg.query(
+                `SELECT plan_code, status, trial_ends_at FROM subscriptions WHERE cafe_slug = 'CAFE_1B'`
+            );
+            expect(restoredTrialSub.rows[0].plan_code).toBe('growth');
+            expect(restoredTrialSub.rows[0].status).toBe('trialing');
+            expect(new Date(restoredTrialSub.rows[0].trial_ends_at).toISOString()).toBe(futureTrialEnd);
+
+            // 3B. Legacy cafe with NO subscription row -> suspend inserts suspended row, reactivate deletes it again!
+            await pg.query(`DELETE FROM subscriptions WHERE cafe_slug = 'CAFE_1B'`);
+            const sLegacy = await superPatchSubscription(
+                makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B/subscription', {
+                    method: 'PATCH',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                    body: { action: 'suspend', reason: 'Pause legacy cafe without subscription row' },
+                }),
+                { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+            );
+            expect(sLegacy.status).toBe(200);
+            const suspendedLegacyRow = await pg.query(`SELECT status, plan_code FROM subscriptions WHERE cafe_slug = 'CAFE_1B'`);
+            expect(suspendedLegacyRow.rows).toHaveLength(1);
+            expect(suspendedLegacyRow.rows[0].status).toBe('suspended');
+
+            const rLegacy = await superPatchSubscription(
+                makeReq('http://localhost:3000/api/superadmin/cafes/CAFE_1B/subscription', {
+                    method: 'PATCH',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${adminToken}`,
+                    body: { action: 'reactivate', reason: 'Restore legacy state with no subscription row' },
+                }),
+                { params: Promise.resolve({ slug: 'CAFE_1B' }) }
+            );
+            expect(rLegacy.status).toBe(200);
+            const afterLegacyRestore = await pg.query(`SELECT id FROM subscriptions WHERE cafe_slug = 'CAFE_1B'`);
+            expect(afterLegacyRestore.rows).toHaveLength(0);
+        });
     });
 });

@@ -298,7 +298,10 @@ export default function SuperAdminCafeDetailPage({ params }) {
                             </div>
                             <div>
                                 <label htmlFor="edit-cafe-email" className="block text-xs font-semibold text-dark/75 mb-1">
-                                    Owner Contact Email
+                                    Cafe Contact Email{' '}
+                                    <span className={cafe.ownerEmailVerified ? 'text-emerald-700' : 'text-dark/50'}>
+                                        ({cafe.ownerEmailVerified ? 'verified' : 'unverified'})
+                                    </span>
                                 </label>
                                 <input
                                     id="edit-cafe-email"
@@ -307,10 +310,13 @@ export default function SuperAdminCafeDetailPage({ params }) {
                                     onChange={(e) => setProfileForm((p) => ({ ...p, ownerEmail: e.target.value }))}
                                     className="w-full px-3 py-2 rounded-lg border border-wood/20 text-sm"
                                 />
+                                <p className="text-[11px] text-dark/55 mt-1">
+                                    Changing contact email clears verification status until re-verified.
+                                </p>
                             </div>
                             <div>
                                 <label htmlFor="edit-cafe-phone" className="block text-xs font-semibold text-dark/75 mb-1">
-                                    Owner Contact Phone
+                                    Cafe Contact Phone
                                 </label>
                                 <input
                                     id="edit-cafe-phone"

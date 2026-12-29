@@ -29,6 +29,7 @@ async function loadCafeCoreRow(sql, slug) {
                 c.logo_url,
                 COALESCE(c.address, '') AS address,
                 COALESCE(c.owner_email, '') AS owner_email,
+                c.owner_email_verified_at,
                 COALESCE(c.owner_phone, '') AS owner_phone,
                 c.created_at,
                 COALESCE(s.plan_code, 'legacy') AS plan_code,
@@ -54,6 +55,7 @@ async function loadCafeCoreRow(sql, slug) {
                 c.logo_url,
                 '' AS address,
                 '' AS owner_email,
+                NULL AS owner_email_verified_at,
                 '' AS owner_phone,
                 c.created_at,
                 COALESCE(s.plan_code, 'legacy') AS plan_code,
@@ -147,6 +149,7 @@ export async function GET(request, context) {
                 logoUrl: c.logo_url || null,
                 address: String(c.address || ''),
                 ownerEmail: String(c.owner_email || ''),
+                ownerEmailVerified: Boolean(c.owner_email_verified_at),
                 ownerPhone: String(c.owner_phone || ''),
                 createdAt: c.created_at,
                 planCode: String(c.plan_code || 'legacy'),
@@ -286,6 +289,7 @@ export async function PATCH(request, context) {
             logoUrl: current.logo_url || null,
             address: String(current.address || ''),
             ownerEmail: String(current.owner_email || ''),
+            ownerEmailVerifiedAt: current.owner_email_verified_at || null,
             ownerPhone: String(current.owner_phone || ''),
         };
 
@@ -293,6 +297,7 @@ export async function PATCH(request, context) {
         const nextLogoUrl = Object.prototype.hasOwnProperty.call(updates, 'logoUrl') ? updates.logoUrl : beforeState.logoUrl;
         const nextAddress = updates.address !== undefined ? updates.address : beforeState.address;
         const nextOwnerEmail = updates.ownerEmail !== undefined ? updates.ownerEmail : beforeState.ownerEmail;
+        const ownerEmailChanged = updates.ownerEmail !== undefined && nextOwnerEmail !== beforeState.ownerEmail;
         const nextOwnerPhone = updates.ownerPhone !== undefined ? updates.ownerPhone : beforeState.ownerPhone;
 
         const afterState = {
@@ -300,6 +305,7 @@ export async function PATCH(request, context) {
             logoUrl: nextLogoUrl,
             address: nextAddress,
             ownerEmail: nextOwnerEmail,
+            ownerEmailVerifiedAt: ownerEmailChanged ? null : beforeState.ownerEmailVerifiedAt,
             ownerPhone: nextOwnerPhone,
         };
 
@@ -311,6 +317,7 @@ export async function PATCH(request, context) {
                     logo_url = ${nextLogoUrl},
                     address = ${nextAddress},
                     owner_email = ${nextOwnerEmail || null},
+                    owner_email_verified_at = CASE WHEN ${ownerEmailChanged} THEN NULL ELSE owner_email_verified_at END,
                     owner_phone = ${nextOwnerPhone || null}
                 WHERE slug = ${slug}
             `,

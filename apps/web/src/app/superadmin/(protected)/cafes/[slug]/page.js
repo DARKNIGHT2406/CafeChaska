@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { API_URL } from '@/config';
 import CafeEmployeesTab from '@/components/superadmin/CafeEmployeesTab';
 import CafeLogsTab from '@/components/superadmin/CafeLogsTab';
+import CafePaymentsTab from '@/components/superadmin/CafePaymentsTab';
+import CafeReportsTab from '@/components/superadmin/CafeReportsTab';
 import CafeSubscriptionTab from '@/components/superadmin/CafeSubscriptionTab';
 
 const TABS = [
@@ -392,27 +394,11 @@ export default function SuperAdminCafeDetailPage({ params }) {
             )}
 
             {activeTab === 'payments' && (
-                <section className="bg-white rounded-2xl border border-wood/15 p-8 shadow-sm text-center space-y-2">
-                    <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-cream border border-wood/20 text-wood">
-                        Coming in Phase 2
-                    </span>
-                    <h2 className="text-lg font-bold text-dark">Payment Management</h2>
-                    <p className="text-sm text-dark/65 max-w-lg mx-auto">
-                        Razorpay subscription invoices, settlement sync, and billing payout history will appear here in Phase 2.
-                    </p>
-                </section>
+                <CafePaymentsTab slug={slug} onNotify={handleNotify} />
             )}
 
             {activeTab === 'reports' && (
-                <section className="bg-white rounded-2xl border border-wood/15 p-8 shadow-sm text-center space-y-2">
-                    <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-cream border border-wood/20 text-wood">
-                        Coming in Phase 2
-                    </span>
-                    <h2 className="text-lg font-bold text-dark">Report Section</h2>
-                    <p className="text-sm text-dark/65 max-w-lg mx-auto">
-                        Scheduled CSV &amp; PDF reports for orders, GST summaries, and QR table utilization will appear here in Phase 2.
-                    </p>
-                </section>
+                <CafeReportsTab slug={slug} onNotify={handleNotify} />
             )}
         </div>
     );

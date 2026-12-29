@@ -4,15 +4,19 @@ import { z } from 'zod';
 import { ensureSchema, getSql } from '@/lib/db';
 import {
     attachPlatformCookie,
+    attachPlatformPending2faCookie,
+    clearPlatformCookie,
     getPlatformJwtSecret,
     recordPlatformAudit,
+    recordStrictPlatformAudit,
+    signPlatformPending2faToken,
     signPlatformToken,
 } from '@/lib/platformAuth';
+import { isTotpEncryptionConfigured } from '@/lib/platformTotp';
 import {
-    checkPersistentRateLimit,
     clearPersistentRateLimit,
+    enforcePersistentRateLimit,
     getClientIp,
-    incrementPersistentRateLimit,
 } from '@/lib/rateLimit';
 import { captureServerError } from '@/lib/logger';
 
@@ -26,6 +30,36 @@ const PlatformLoginSchema = z.object({
     email: z.string().trim().email().max(160),
     password: z.string().min(1).max(200),
 });
+
+async function selectAdminForLogin(sql, email) {
+    try {
+        const rows = await sql`
+            SELECT
+                id,
+                email,
+                name,
+                password_hash,
+                is_active,
+                COALESCE(token_version, 1) AS token_version,
+                COALESCE(totp_enabled, false) AS totp_enabled,
+                totp_secret_enc
+            FROM platform_admins
+            WHERE LOWER(email) = ${email}
+            LIMIT 1
+        `;
+        return { admin: rows[0] || null, totpSchemaReady: true };
+    } catch (err) {
+        if (err?.code !== '42703') throw err;
+        // Pre-migration 014 fallback so superadmin login keeps working before `014` runs in prod.
+        const rows = await sql`
+            SELECT id, email, name, password_hash, is_active, COALESCE(token_version, 1) AS token_version
+            FROM platform_admins
+            WHERE LOWER(email) = ${email}
+            LIMIT 1
+        `;
+        return { admin: rows[0] || null, totpSchemaReady: false };
+    }
+}
 
 export async function POST(request) {
     try {
@@ -63,34 +97,69 @@ export async function POST(request) {
             windowMs: 15 * 60_000,
         };
 
+        // Atomically consume a login attempt BEFORE fetching admin record or comparing bcrypt hashes.
         const limitErr =
-            (await checkPersistentRateLimit(sql, request, emailIpLimit)) ||
-            (await checkPersistentRateLimit(sql, request, ipLimit));
+            (await enforcePersistentRateLimit(sql, request, emailIpLimit)) ||
+            (await enforcePersistentRateLimit(sql, request, ipLimit));
         if (limitErr) return limitErr;
 
-        const rows = await sql`
-            SELECT id, email, name, password_hash, is_active, COALESCE(token_version, 1) AS token_version
-            FROM platform_admins
-            WHERE LOWER(email) = ${email}
-            LIMIT 1
-        `;
-        const admin = rows[0] || null;
+        const { admin, totpSchemaReady } = await selectAdminForLogin(sql, email);
         const hashToCheck = admin?.password_hash || DUMMY_BCRYPT_HASH;
         const passwordOk = await bcrypt.compare(password, hashToCheck);
 
         if (!admin || admin.is_active === false || !passwordOk) {
-            await Promise.all([
-                incrementPersistentRateLimit(sql, request, emailIpLimit),
-                incrementPersistentRateLimit(sql, request, ipLimit),
-                recordPlatformAudit(sql, {
-                    adminId: admin?.id || '',
-                    adminEmail: email,
-                    action: 'platform_login_failed',
+            await recordPlatformAudit(sql, {
+                adminId: admin?.id || '',
+                adminEmail: email,
+                action: 'platform_login_failed',
+                ip,
+                details: admin?.is_active === false ? 'inactive' : 'invalid_credentials',
+            });
+            return NextResponse.json({ message: INVALID_MESSAGE }, { status: 401 });
+        }
+
+        const totpEnabled = Boolean(admin.totp_enabled);
+
+        if (totpEnabled) {
+            // Fail closed: enrolled admins must never bypass 2FA if TOTP_ENCRYPTION_KEY or stored ciphertext is missing.
+            if (!isTotpEncryptionConfigured() || !admin.totp_secret_enc) {
+                await recordStrictPlatformAudit(sql, {
+                    adminId: admin.id,
+                    adminEmail: admin.email,
+                    action: '2fa_login_failed',
                     ip,
-                    details: admin?.is_active === false ? 'inactive' : 'invalid_credentials',
+                    details: !admin.totp_secret_enc ? 'missing_totp_secret' : 'totp_encryption_key_missing',
+                }).catch(() => {});
+                const failRes = NextResponse.json(
+                    { message: 'Two-factor authentication is unavailable. Contact platform engineering.' },
+                    { status: 503 }
+                );
+                return clearPlatformCookie(failRes, request);
+            }
+
+            await Promise.all([
+                clearPersistentRateLimit(sql, request, emailIpLimit),
+                recordPlatformAudit(sql, {
+                    adminId: admin.id,
+                    adminEmail: admin.email,
+                    action: 'platform_login_password_verified',
+                    ip,
+                    details: '2fa_required',
                 }),
             ]);
-            return NextResponse.json({ message: INVALID_MESSAGE }, { status: 401 });
+
+            const pendingToken = signPlatformPending2faToken({
+                id: admin.id,
+                email: admin.email,
+                name: admin.name,
+                tokenVersion: Number(admin.token_version),
+            });
+
+            const response = NextResponse.json({
+                requires2fa: true,
+                email: admin.email,
+            });
+            return attachPlatformPending2faCookie(response, pendingToken, request);
         }
 
         await Promise.all([
@@ -101,6 +170,7 @@ export async function POST(request) {
                 adminEmail: admin.email,
                 action: 'platform_login_success',
                 ip,
+                details: totpSchemaReady ? 'totp_not_enrolled' : 'pre_migration_014',
             }),
         ]);
 
@@ -112,7 +182,14 @@ export async function POST(request) {
         });
 
         const response = NextResponse.json({
-            admin: { id: admin.id, email: admin.email, name: admin.name },
+            requires2fa: false,
+            admin: {
+                id: admin.id,
+                email: admin.email,
+                name: admin.name,
+                totpEnabled: false,
+                totpSchemaReady,
+            },
         });
         return attachPlatformCookie(response, token, request);
     } catch (err) {

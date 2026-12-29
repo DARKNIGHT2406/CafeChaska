@@ -1,5 +1,5 @@
-import { redirect } from 'next/navigation';
+import SuperAdminCafesDirectory from '@/components/superadmin/SuperAdminCafesDirectory';
 
-export default function SuperAdminCafesIndexRedirect() {
-    redirect('/superadmin');
+export default function SuperAdminCafesPage() {
+    return <SuperAdminCafesDirectory />;
 }

@@ -144,7 +144,7 @@ export default function SuperAdminCafeDetailPage({ params }) {
     if (!detail?.cafe) {
         return (
             <div className="space-y-4">
-                <Link href="/superadmin" className="text-xs font-bold text-wood hover:underline">
+                <Link href="/superadmin/cafes" className="text-xs font-bold text-wood hover:underline">
                     Back to Cafes
                 </Link>
                 <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-xl text-sm">
@@ -171,7 +171,7 @@ export default function SuperAdminCafeDetailPage({ params }) {
                         />
                     )}
                     <div>
-                        <Link href="/superadmin" className="text-xs font-bold text-wood hover:underline">
+                        <Link href="/superadmin/cafes" className="text-xs font-bold text-wood hover:underline">
                             &larr; All Cafes
                         </Link>
                         <h1 className="text-2xl font-bold text-dark mt-0.5">{cafe.name}</h1>

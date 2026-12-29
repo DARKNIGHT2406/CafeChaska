@@ -60,6 +60,25 @@ export async function POST(request, context) {
         let auditDetails = '';
 
         if (input.action === 'generate_reset_link') {
+            const resetCafeLimit = {
+                keyPrefix: 'superadmin-reset-link-cafe',
+                identifier: String(slug),
+                includeIp: false,
+                maxRequests: 5,
+                windowMs: 15 * 60_000,
+            };
+            const resetIpLimit = {
+                keyPrefix: 'superadmin-reset-link-ip',
+                identifier: String(auth.admin.id),
+                includeIp: true,
+                maxRequests: 15,
+                windowMs: 15 * 60_000,
+            };
+            const resetLimited =
+                (await enforcePersistentRateLimit(sql, request, resetCafeLimit)) ||
+                (await enforcePersistentRateLimit(sql, request, resetIpLimit));
+            if (resetLimited) return resetLimited;
+
             const ownerRows = await sql`
                 SELECT id, cafe_id, name, email, email_verified_at
                 FROM cafe_users

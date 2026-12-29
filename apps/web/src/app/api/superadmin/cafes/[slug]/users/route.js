@@ -6,7 +6,7 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { validateNewPassword } from '@/lib/passwordPolicy';
 import { requirePlatformAdmin, writePlatformAuditLogTx } from '@/lib/platformAuth';
-import { getClientIp } from '@/lib/rateLimit';
+import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
 import { captureServerError } from '@/lib/logger';
 
@@ -287,6 +287,25 @@ export async function PATCH(request, context) {
         }
 
         // send_reset_link
+        const userResetLimit = {
+            keyPrefix: 'superadmin-user-reset-link',
+            identifier: `${slug}:${target.id}`,
+            includeIp: false,
+            maxRequests: 5,
+            windowMs: 15 * 60_000,
+        };
+        const resetIpLimit = {
+            keyPrefix: 'superadmin-reset-link-ip',
+            identifier: String(auth.admin.id),
+            includeIp: true,
+            maxRequests: 15,
+            windowMs: 15 * 60_000,
+        };
+        const resetLimited =
+            (await enforcePersistentRateLimit(sql, request, userResetLimit)) ||
+            (await enforcePersistentRateLimit(sql, request, resetIpLimit));
+        if (resetLimited) return resetLimited;
+
         if (!target.email || !target.email_verified_at) {
             return NextResponse.json(
                 { message: 'Cannot send password reset link: user has no verified email address' },

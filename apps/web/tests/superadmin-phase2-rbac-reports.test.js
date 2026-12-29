@@ -345,6 +345,26 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
             expect(empResetText).not.toMatch(/reset-password|token=|https?:\/\//i);
             expect(sentEmails).toHaveLength(2);
 
+            // Rate limit on generate_reset_link enforces persistent max 5 per cafe per 15 min
+            for (let i = 0; i < 4; i++) {
+                const extraResetRes = await superCafeAction(
+                    makeReq('http://localhost:3000/api/superadmin/cafes/aroma-cafe/action', {
+                        cookie: supportCookie,
+                        body: { action: 'generate_reset_link' },
+                    }),
+                    { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+                );
+                expect(extraResetRes.status).toBe(200);
+            }
+            const throttledResetRes = await superCafeAction(
+                makeReq('http://localhost:3000/api/superadmin/cafes/aroma-cafe/action', {
+                    cookie: supportCookie,
+                    body: { action: 'generate_reset_link' },
+                }),
+                { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+            );
+            expect(throttledResetRes.status).toBe(429);
+
             // Support role BLOCKED (403) on all mutating / privilege endpoints
             for (const blockedCall of [
                 () => superListAdmins(makeReq('http://localhost:3000/api/superadmin/users', { method: 'GET', cookie: supportCookie })),

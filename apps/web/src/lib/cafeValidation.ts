@@ -5,6 +5,40 @@ export const MAX_LOGO_DATA_URL_LENGTH = 300_000; // Covers <= 200KB compressed i
 export const MAX_LOGO_HTTPS_URL_LENGTH = 1024;
 export const ALLOWED_LOGO_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
+export const CAFE_SLUG_REGEX = /^[A-Za-z0-9-]{3,40}$/;
+export const RESERVED_CAFE_SLUGS = new Set([
+    'login',
+    'signup',
+    'forgot-password',
+    'reset-password',
+    'privacy',
+    'terms',
+    'refund-policy',
+    'contact',
+    'superadmin',
+    'demo',
+    'favicon.ico',
+    'api',
+    'scan',
+    'workers',
+    'dashboard',
+    'static',
+    '_next',
+    'robots.txt',
+    'sitemap.xml',
+    'manifest.webmanifest',
+    'health',
+    'billing',
+    'settings',
+    'admin',
+    'uploads',
+]);
+
+export function isReservedCafeSlug(slug: unknown): boolean {
+    const clean = String(slug || '').trim().toLowerCase();
+    return Boolean(clean && RESERVED_CAFE_SLUGS.has(clean));
+}
+
 const BASE64_LOGO_DATA_URL_REGEX = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const SAFE_MENU_RASTER_DATA_URL_REGEX = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
 

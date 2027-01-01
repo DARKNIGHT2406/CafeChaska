@@ -18,6 +18,7 @@ vi.mock('@/lib/db', async () => {
 
 const { setEmailProviderForTests, hashSecretToken } = await import('@/lib/emailProvider');
 const { POST: loginRoute } = await import('@/app/api/auth/login/route.js');
+const { POST: changePasswordRoute } = await import('@/app/api/auth/change-password/route.js');
 const { POST: requestCodeRoute } = await import('@/app/api/cafe/contact/request-code/route.js');
 const { POST: verifyCodeRoute } = await import('@/app/api/cafe/contact/verify-code/route.js');
 const { GET: getCafeSettingsRoute } = await import('@/app/api/cafe/settings/route.js');
@@ -306,4 +307,143 @@ describe('Phase 2: Owner email verification, forgot-password reset, anti-enumera
         }));
         expect(rateLimited.status).toBe(429);
     });
+
+    it('resolves onboarding deadlock when owner has both email_verification_required and must_change_password', async () => {
+        const prevSql = activeSql;
+        const instance = await createInMemoryPostgres();
+        activeSql = instance.sql;
+        try {
+            const sql007 = fs.readFileSync(path.join(migrationsDir, '007_signup_and_verification_guards.sql'), 'utf8');
+            const sql010 = fs.readFileSync(path.join(migrationsDir, '010_superadmin_temp_password.sql'), 'utf8');
+            for (const stmt of [
+                ...splitSqlStatements(sql001),
+                ...splitSqlStatements(sql003),
+                ...splitSqlStatements(sql004),
+                ...splitSqlStatements(sql007),
+                ...splitSqlStatements(sql010),
+            ]) {
+                await activeSql.query(stmt);
+            }
+
+            const tempPass = 'TempDualLockPass123!';
+            const tempHash = bcrypt.hashSync(tempPass, 4);
+            await activeSql`
+                INSERT INTO cafes (id, slug, name, password, owner_email, token_version)
+                VALUES ('c-dual', 'DUAL01', 'Dual Lock Cafe', ${tempHash}, 'dual@cafe.test', 1)
+            `;
+            await activeSql`
+                INSERT INTO cafe_users (
+                    id, cafe_id, name, username, email, password_hash, role,
+                    is_active, must_change_password, email_verification_required, token_version
+                )
+                VALUES (
+                    'u-dual-1', 'DUAL01', 'Dual Owner', 'owner', 'dual@cafe.test', ${tempHash}, 'owner',
+                    true, true, true, 1
+                )
+            `;
+            await activeSql`
+                INSERT INTO cafes (id, slug, name, password, owner_email, token_version)
+                VALUES ('c-dual2', 'DUAL02', 'Dual Lock Cafe 2', ${tempHash}, 'dual2@cafe.test', 1)
+            `;
+            await activeSql`
+                INSERT INTO cafe_users (
+                    id, cafe_id, name, username, email, password_hash, role,
+                    is_active, must_change_password, email_verification_required, token_version
+                )
+                VALUES (
+                    'u-dual-2', 'DUAL02', 'Dual Owner 2', 'owner', 'dual2@cafe.test', ${tempHash}, 'owner',
+                    true, true, true, 1
+                )
+            `;
+
+            // Flow A: verify email first, then change password
+            const loginA = await loginRoute(makeReq('http://localhost:3000/api/auth/login', {
+                body: { cafeId: 'DUAL01', password: tempPass },
+                ip: '198.51.104.1',
+            }));
+            expect(loginA.status).toBe(200);
+            let tokenA = extractCookieToken(loginA);
+
+            const blockedOrdersBefore = await listOrders(
+                makeReq('http://localhost:3000/api/orders/DUAL01', { method: 'GET', token: tokenA }),
+                { params: Promise.resolve({ cafeId: 'DUAL01' }) }
+            );
+            expect(blockedOrdersBefore.status).toBe(403);
+
+            const reqOtp = await requestCodeRoute(makeReq('http://localhost:3000/api/cafe/contact/request-code', {
+                token: tokenA,
+                ip: '198.51.104.2',
+                body: { email: 'dual@cafe.test' },
+            }));
+            expect(reqOtp.status).toBe(200);
+            const otpCode = sentEmails[sentEmails.length - 1].text.match(/\b(\d{6})\b/)[1];
+
+            const verifyOtp = await verifyCodeRoute(makeReq('http://localhost:3000/api/cafe/contact/verify-code', {
+                token: tokenA,
+                ip: '198.51.104.2',
+                body: { code: otpCode },
+            }));
+            expect(verifyOtp.status).toBe(200);
+
+            // Still blocked from normal APIs until temporary password is changed
+            const blockedOrdersMid = await listOrders(
+                makeReq('http://localhost:3000/api/orders/DUAL01', { method: 'GET', token: tokenA }),
+                { params: Promise.resolve({ cafeId: 'DUAL01' }) }
+            );
+            expect(blockedOrdersMid.status).toBe(403);
+
+            const changePwA = await changePasswordRoute(makeReq('http://localhost:3000/api/auth/change-password', {
+                token: tokenA,
+                ip: '198.51.104.2',
+                body: { currentPassword: tempPass, newPassword: 'FreshStrongOwnerPass123!' },
+            }));
+            expect(changePwA.status).toBe(200);
+            tokenA = extractCookieToken(changePwA);
+
+            const okOrdersA = await listOrders(
+                makeReq('http://localhost:3000/api/orders/DUAL01', { method: 'GET', token: tokenA }),
+                { params: Promise.resolve({ cafeId: 'DUAL01' }) }
+            );
+            expect(okOrdersA.status).toBe(200);
+
+            // Flow B: change password first, then verify email
+            const loginB = await loginRoute(makeReq('http://localhost:3000/api/auth/login', {
+                body: { cafeId: 'DUAL02', password: tempPass },
+                ip: '198.51.104.10',
+            }));
+            let tokenB = extractCookieToken(loginB);
+
+            const changePwB = await changePasswordRoute(makeReq('http://localhost:3000/api/auth/change-password', {
+                token: tokenB,
+                ip: '198.51.104.11',
+                body: { currentPassword: tempPass, newPassword: 'FreshStrongOwnerPass456!' },
+            }));
+            expect(changePwB.status).toBe(200);
+            tokenB = extractCookieToken(changePwB);
+
+            const reqOtpB = await requestCodeRoute(makeReq('http://localhost:3000/api/cafe/contact/request-code', {
+                token: tokenB,
+                ip: '198.51.104.11',
+                body: { email: 'dual2@cafe.test' },
+            }));
+            expect(reqOtpB.status).toBe(200);
+            const otpCodeB = sentEmails[sentEmails.length - 1].text.match(/\b(\d{6})\b/)[1];
+
+            const verifyOtpB = await verifyCodeRoute(makeReq('http://localhost:3000/api/cafe/contact/verify-code', {
+                token: tokenB,
+                ip: '198.51.104.11',
+                body: { code: otpCodeB },
+            }));
+            expect(verifyOtpB.status).toBe(200);
+
+            const okOrdersB = await listOrders(
+                makeReq('http://localhost:3000/api/orders/DUAL02', { method: 'GET', token: tokenB }),
+                { params: Promise.resolve({ cafeId: 'DUAL02' }) }
+            );
+            expect(okOrdersB.status).toBe(200);
+        } finally {
+            activeSql = prevSql;
+            await instance.pg.close();
+        }
+    }, 30000);
 });

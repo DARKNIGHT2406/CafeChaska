@@ -27,7 +27,7 @@ export async function POST(request) {
         const originErr = verifySameOrigin(request);
         if (originErr) return originErr;
 
-        const auth = await requireAuth(request, { allowMustChangePassword: true });
+        const auth = await requireAuth(request, { allowMustChangePassword: true, allowUnverifiedEmail: true });
         if (auth.errorResponse) return auth.errorResponse;
 
         await ensureSchema();

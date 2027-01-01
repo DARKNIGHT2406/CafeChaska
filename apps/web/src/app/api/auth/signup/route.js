@@ -9,14 +9,16 @@ import { hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
 import { validateNewPassword } from '@/lib/passwordPolicy';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
 import { attachAuthCookie, signCafeToken } from '@/lib/serverAuth';
+import { getServerSignupCaptchaConfig, isValidCaptchaVerifyUrl } from '@/lib/signupCaptcha';
 import { captureServerError, logError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
 export async function GET() {
+    const captchaConfig = getServerSignupCaptchaConfig(process.env);
     return NextResponse.json({
         signupEnabled: isSignupEnabled(),
-        captchaEnabled: Boolean(process.env.CAPTCHA_SECRET_KEY?.trim()),
+        ...captchaConfig,
     });
 }
 
@@ -68,19 +70,6 @@ function normalizePhoneForTrial(raw) {
     return digits;
 }
 
-function isValidCaptchaVerifyUrl(rawUrl) {
-    try {
-        const parsed = new URL(rawUrl);
-        if (parsed.protocol === 'https:') return true;
-        if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
-            return true;
-        }
-        return false;
-    } catch {
-        return false;
-    }
-}
-
 async function verifyCaptchaIfConfigured(token, ip) {
     const secret = process.env.CAPTCHA_SECRET_KEY?.trim();
     if (!secret) {
@@ -98,10 +87,16 @@ async function verifyCaptchaIfConfigured(token, ip) {
     }
 
     try {
+        const provider = getServerSignupCaptchaConfig(process.env).captchaProvider;
+        const useFormEncoded = provider === 'hcaptcha' || provider === 'recaptcha';
         const res = await fetch(verifyUrl, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ secret, response: token.trim(), remoteip: ip }),
+            headers: {
+                'Content-Type': useFormEncoded ? 'application/x-www-form-urlencoded' : 'application/json',
+            },
+            body: useFormEncoded
+                ? new URLSearchParams({ secret, response: token.trim(), remoteip: ip }).toString()
+                : JSON.stringify({ secret, response: token.trim(), remoteip: ip }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data?.success) {

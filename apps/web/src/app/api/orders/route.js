@@ -4,7 +4,8 @@ import { ensureSchema, getSql, mapOrder } from '@/lib/db';
 import { calculateInclusiveGstBreakdown } from '@/lib/gst';
 import { verifyDailyOrderCode } from '@/lib/orderCode';
 import {
-    deriveVerifiedOrderTokenForRetry,
+    computeOrderIdempotencyHash,
+    deriveScopedRetryOrderToken,
     generateOrderToken,
     hashOrderToken,
     recordPaymentAudit,
@@ -43,9 +44,16 @@ function roundCurrency(value) {
     return Math.round((Number(value) || 0) * 100) / 100;
 }
 
-async function buildOrderResponseForExisting(row, cafeInfo) {
+async function buildOrderResponseForExisting(row, cafeInfo, { idempotencyKey, payloadHash }) {
+    if (row.idempotency_payload_hash && payloadHash && row.idempotency_payload_hash !== payloadHash) {
+        return { conflict: true };
+    }
     const order = mapOrder(row);
-    const paymentToken = deriveVerifiedOrderTokenForRetry(order.id, row.payment_token_hash);
+    const paymentToken = deriveScopedRetryOrderToken({
+        row,
+        idempotencyKey,
+        payloadHash,
+    });
     let upiPayload = null;
     if (order.paymentMethod === 'upi' && order.paymentStatus === 'pending' && order.status !== 'cancelled' && cafeInfo?.upi_id) {
         upiPayload = await buildUpiPaymentPayload({
@@ -58,10 +66,13 @@ async function buildOrderResponseForExisting(row, cafeInfo) {
         });
     }
     return {
-        ...order,
-        ...(paymentToken ? { paymentToken } : {}),
-        ...(upiPayload ? { upi: upiPayload } : {}),
-        deduplicated: true,
+        conflict: false,
+        payload: {
+            ...order,
+            ...(paymentToken ? { paymentToken } : {}),
+            ...(upiPayload ? { upi: upiPayload } : {}),
+            deduplicated: true,
+        },
     };
 }
 
@@ -145,6 +156,10 @@ export async function POST(request) {
             );
         }
 
+        const incomingPayloadHash = cleanIdempotencyKey
+            ? computeOrderIdempotencyHash({ paymentMethod, customerName, notes, items })
+            : '';
+
         if (cleanIdempotencyKey) {
             const existingOrderRows = await sql`
                 SELECT *
@@ -155,8 +170,17 @@ export async function POST(request) {
                 LIMIT 1
             `;
             if (existingOrderRows.length > 0) {
-                const dedupPayload = await buildOrderResponseForExisting(existingOrderRows[0], cafeInfo);
-                return NextResponse.json(dedupPayload, { status: 200 });
+                const dedup = await buildOrderResponseForExisting(existingOrderRows[0], cafeInfo, {
+                    idempotencyKey: cleanIdempotencyKey,
+                    payloadHash: incomingPayloadHash,
+                });
+                if (dedup.conflict) {
+                    return NextResponse.json(
+                        { message: 'Idempotency key has already been used for a different order payload' },
+                        { status: 409 }
+                    );
+                }
+                return NextResponse.json(dedup.payload, { status: 200 });
             }
         }
 
@@ -200,7 +224,8 @@ export async function POST(request) {
             await clearPersistentRateLimit(sql, request, codeTableOpts);
         }
 
-        const requestedIds = [];
+        const requestedIdSet = new Set();
+        const qtyByItemId = new Map();
         for (const item of items) {
             const quantity = Number(item?.quantity);
             if (!item?.itemId || typeof item.itemId !== 'string' || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ITEM_QUANTITY) {
@@ -209,8 +234,17 @@ export async function POST(request) {
                     { status: 400 }
                 );
             }
-            requestedIds.push(item.itemId);
+            const totalForItem = (qtyByItemId.get(item.itemId) || 0) + quantity;
+            if (totalForItem > MAX_ITEM_QUANTITY) {
+                return NextResponse.json(
+                    { message: `Total quantity per menu item cannot exceed ${MAX_ITEM_QUANTITY}` },
+                    { status: 400 }
+                );
+            }
+            qtyByItemId.set(item.itemId, totalForItem);
+            requestedIdSet.add(item.itemId);
         }
+        const requestedIds = Array.from(requestedIdSet);
 
         const dbItems = await sql`
             SELECT id, name, price, COALESCE(is_available, true) AS is_available
@@ -273,48 +307,101 @@ export async function POST(request) {
             ? new Date(Date.now() + UPI_ORDER_EXPIRY_MINUTES * 60_000).toISOString()
             : null;
 
-        const rows = await sql`
-            INSERT INTO orders (
-                id,
-                cafe_id,
-                table_id,
-                table_number,
-                items,
-                total_amount,
-                gst_breakdown,
-                payment_status,
-                payment_method,
-                payment_utr,
-                payment_reference,
-                payment_token_hash,
-                idempotency_key,
-                expires_at,
-                status,
-                notes,
-                customer_name
-            )
-            VALUES (
-                ${id},
-                ${cafeId},
-                ${tableId},
-                ${tableNumber},
-                ${JSON.stringify(sanitizedItems)}::jsonb,
-                ${computedTotal},
-                ${gstBreakdownJson}::jsonb,
-                'pending',
-                ${paymentMethod},
-                NULL,
-                ${paymentReference},
-                ${paymentTokenHash},
-                ${cleanIdempotencyKey || null},
-                ${expiresAt},
-                'pending',
-                ${notes ? String(notes).trim().slice(0, 500) : ''},
-                ${customerName ? String(customerName).trim().slice(0, 80) : 'Guest'}
-            )
-            ON CONFLICT (cafe_id, table_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-            RETURNING *
-        `;
+        const cleanNotes = notes ? String(notes).trim().slice(0, 500) : '';
+        const cleanCustomerName = customerName ? String(customerName).trim().slice(0, 80) : 'Guest';
+
+        let rows;
+        try {
+            rows = await sql`
+                INSERT INTO orders (
+                    id,
+                    cafe_id,
+                    table_id,
+                    table_number,
+                    items,
+                    total_amount,
+                    gst_breakdown,
+                    payment_status,
+                    payment_method,
+                    payment_utr,
+                    payment_reference,
+                    payment_token_hash,
+                    idempotency_key,
+                    idempotency_payload_hash,
+                    expires_at,
+                    status,
+                    notes,
+                    customer_name
+                )
+                VALUES (
+                    ${id},
+                    ${cafeId},
+                    ${tableId},
+                    ${tableNumber},
+                    ${JSON.stringify(sanitizedItems)}::jsonb,
+                    ${computedTotal},
+                    ${gstBreakdownJson}::jsonb,
+                    'pending',
+                    ${paymentMethod},
+                    NULL,
+                    ${paymentReference},
+                    ${paymentTokenHash},
+                    ${cleanIdempotencyKey || null},
+                    ${cleanIdempotencyKey ? incomingPayloadHash : null},
+                    ${expiresAt},
+                    'pending',
+                    ${cleanNotes},
+                    ${cleanCustomerName}
+                )
+                ON CONFLICT (cafe_id, table_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+                RETURNING *
+            `;
+        } catch (insertErr) {
+            // Backward compatibility when pre-017 schemas run in legacy tests or staggered rollouts
+            if (insertErr?.code !== '42703') throw insertErr;
+            rows = await sql`
+                INSERT INTO orders (
+                    id,
+                    cafe_id,
+                    table_id,
+                    table_number,
+                    items,
+                    total_amount,
+                    gst_breakdown,
+                    payment_status,
+                    payment_method,
+                    payment_utr,
+                    payment_reference,
+                    payment_token_hash,
+                    idempotency_key,
+                    expires_at,
+                    status,
+                    notes,
+                    customer_name
+                )
+                VALUES (
+                    ${id},
+                    ${cafeId},
+                    ${tableId},
+                    ${tableNumber},
+                    ${JSON.stringify(sanitizedItems)}::jsonb,
+                    ${computedTotal},
+                    ${gstBreakdownJson}::jsonb,
+                    'pending',
+                    ${paymentMethod},
+                    NULL,
+                    ${paymentReference},
+                    ${paymentTokenHash},
+                    ${cleanIdempotencyKey || null},
+                    ${expiresAt},
+                    'pending',
+                    ${cleanNotes},
+                    ${cleanCustomerName}
+                )
+                ON CONFLICT (cafe_id, table_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+                RETURNING *
+            `;
+        }
 
         if (rows.length === 0 && cleanIdempotencyKey) {
             const raceRows = await sql`
@@ -326,8 +413,17 @@ export async function POST(request) {
                 LIMIT 1
             `;
             if (raceRows.length > 0) {
-                const dedupPayload = await buildOrderResponseForExisting(raceRows[0], cafeInfo);
-                return NextResponse.json(dedupPayload, { status: 200 });
+                const dedup = await buildOrderResponseForExisting(raceRows[0], cafeInfo, {
+                    idempotencyKey: cleanIdempotencyKey,
+                    payloadHash: incomingPayloadHash,
+                });
+                if (dedup.conflict) {
+                    return NextResponse.json(
+                        { message: 'Idempotency key has already been used for a different order payload' },
+                        { status: 409 }
+                    );
+                }
+                return NextResponse.json(dedup.payload, { status: 200 });
             }
         }
 

@@ -541,9 +541,40 @@ export function createMockSql(state) {
         // Orders: insert
         if (q.startsWith('INSERT INTO orders')) {
             const hasIdempotencyCol = q.includes('idempotency_key');
+            const hasPayloadHashCol = q.includes('idempotency_payload_hash');
             const hasGstCol = q.includes('gst_breakdown');
             let row;
-            if (hasIdempotencyCol && hasGstCol) {
+            if (hasIdempotencyCol && hasPayloadHashCol && hasGstCol) {
+                const [id, cafe_id, table_id, table_number, itemsJson, total_amount, gstBreakdownJson, payment_method, payment_reference, payment_token_hash, idempotency_key, idempotency_payload_hash, expires_at, notes, customer_name] = values;
+                if (idempotency_key && state.orders.some((o) => o.cafe_id === cafe_id && o.table_id === table_id && o.idempotency_key === idempotency_key)) {
+                    return [];
+                }
+                row = {
+                    id,
+                    cafe_id,
+                    table_id,
+                    table_number,
+                    items: JSON.parse(itemsJson),
+                    total_amount: Number(total_amount),
+                    gst_breakdown: gstBreakdownJson ? JSON.parse(gstBreakdownJson) : null,
+                    payment_status: 'pending',
+                    payment_method,
+                    payment_utr: null,
+                    payment_reference,
+                    payment_claimed_at: null,
+                    payment_verified_at: null,
+                    payment_verified_by: '',
+                    payment_token_hash,
+                    idempotency_key,
+                    idempotency_payload_hash: idempotency_payload_hash || null,
+                    expires_at,
+                    status: 'pending',
+                    notes,
+                    customer_name,
+                    created_at: nowIso,
+                    updated_at: nowIso,
+                };
+            } else if (hasIdempotencyCol && hasGstCol) {
                 const [id, cafe_id, table_id, table_number, itemsJson, total_amount, gstBreakdownJson, payment_method, payment_reference, payment_token_hash, idempotency_key, expires_at, notes, customer_name] = values;
                 if (idempotency_key && state.orders.some((o) => o.cafe_id === cafe_id && o.table_id === table_id && o.idempotency_key === idempotency_key)) {
                     return [];

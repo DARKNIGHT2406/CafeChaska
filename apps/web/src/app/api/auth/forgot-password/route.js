@@ -5,6 +5,7 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { recordCafeAudit } from '@/lib/auditLog';
 import { hashSecretToken, isEmailDeliveryConfigured, sendAndLogEmail } from '@/lib/emailProvider';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
+import { resolveTrustedFrontendOrigin } from '@/lib/trustedOrigin';
 import { captureServerError, logWarn } from '@/lib/logger';
 
 export const runtime = 'nodejs';
@@ -15,19 +16,6 @@ const ForgotSchema = z.object({
     cafeId: z.string().trim().min(1).max(60),
     email: z.string().trim().email().max(160),
 });
-
-function resolveResetBaseUrl(request) {
-    if (process.env.FRONTEND_URL) {
-        try {
-            return new URL(process.env.FRONTEND_URL).origin;
-        } catch {
-            return process.env.FRONTEND_URL.replace(/\/+$/, '');
-        }
-    }
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || 'localhost:3000';
-    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || (host.startsWith('localhost') ? 'http' : 'https');
-    return `${proto}://${host}`;
-}
 
 export async function POST(request) {
     try {
@@ -106,7 +94,7 @@ export async function POST(request) {
                 )
             `;
 
-            const resetUrl = `${resolveResetBaseUrl(request)}/reset-password?token=${encodeURIComponent(rawToken)}`;
+            const resetUrl = `${resolveTrustedFrontendOrigin(request)}/reset-password?token=${encodeURIComponent(rawToken)}`;
             const emailResult = await sendAndLogEmail(sql, {
                 to: cleanEmail,
                 cafeSlug: owner.cafe_id,

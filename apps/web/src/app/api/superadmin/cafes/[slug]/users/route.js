@@ -8,6 +8,7 @@ import { validateNewPassword } from '@/lib/passwordPolicy';
 import { requirePlatformAdmin, writePlatformAuditLogTx } from '@/lib/platformAuth';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
+import { resolveTrustedFrontendOrigin } from '@/lib/trustedOrigin';
 import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
@@ -341,8 +342,7 @@ export async function PATCH(request, context) {
             }),
         ]);
 
-        const origin = process.env.FRONTEND_URL?.trim() || new URL(request.url).origin;
-        const cleanOrigin = origin.replace(/\/+$/, '');
+        const cleanOrigin = resolveTrustedFrontendOrigin(request);
         const resetUrl = `${cleanOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
         const mailRes = await sendAndLogEmail(sql, {

@@ -31,37 +31,39 @@ export function formatGstInvoiceNumber(fyCode: string, seq: number): string {
     return `INV-${fyCode}-${padded}`;
 }
 
+const VOID_STATUSES = new Set(['cancelled', 'canceled', 'rejected', 'expired']);
+
 /**
  * Atomically and immutably assigns a sequential per-cafe, per-financial-year GST invoice number
- * the first time a bill is generated for an order belonging to a GST-enabled cafe.
- * If already issued, returns the existing number without incrementing the sequence counter.
- * If GST is disabled for both the cafe and the order snapshot, returns empty string.
+ * the first time a bill is generated for an eligible paid, non-void, GST-enabled order.
+ * Re-reads eligibility inside the `FOR UPDATE OF o` CTE so concurrent cancellations never consume sequence numbers.
  */
 export async function assignGstInvoiceNumberIfEnabled(
     sql: SqlClient,
-    {
-        cafeSlug,
-        orderId,
-        now = new Date(),
-    }: {
-        cafeSlug: string;
-        orderId: string;
-        now?: Date;
-    }
+    { cafeSlug, orderId, now = new Date() }: { cafeSlug: string; orderId: string; now?: Date }
 ): Promise<{
     gstInvoiceNumber: string;
     gstInvoiceIssuedAt: string | null;
     gstEnabled: boolean;
     alreadyIssued: boolean;
+    ineligibleReason?: 'unpaid_order' | 'void_order';
 }> {
+    if (!cafeSlug || !orderId) {
+        return {
+            gstInvoiceNumber: '',
+            gstInvoiceIssuedAt: null,
+            gstEnabled: false,
+            alreadyIssued: false,
+        };
+    }
+
     const existingRows = await sql`
         SELECT
             COALESCE(o.gst_invoice_number, '') AS gst_invoice_number,
             o.gst_invoice_issued_at,
             o.gst_breakdown,
             o.status AS order_status,
-            o.payment_status,
-            COALESCE(c.gst_enabled, false) AS cafe_gst_enabled
+            o.payment_status AS payment_status
         FROM orders o
         JOIN cafes c ON c.slug = o.cafe_id
         WHERE o.id = ${orderId} AND o.cafe_id = ${cafeSlug}
@@ -79,27 +81,41 @@ export async function assignGstInvoiceNumberIfEnabled(
 
     const row = existingRows[0];
     const existingNum = String(row.gst_invoice_number || '').trim();
-    const orderGstOn = Boolean(row.gst_breakdown && typeof row.gst_breakdown === 'object' && row.gst_breakdown.enabled);
-    const gstEnabled = Boolean(row.cafe_gst_enabled) || orderGstOn;
-    const isVoidOrder =
-        String(row.order_status || '').toLowerCase() === 'cancelled' ||
-        ['rejected', 'expired'].includes(String(row.payment_status || '').toLowerCase());
+    const orderGstOn = Boolean(
+        row.gst_breakdown &&
+        typeof row.gst_breakdown === 'object' &&
+        (row.gst_breakdown as { enabled?: boolean }).enabled
+    );
+    const normalizedOrderStatus = String(row.order_status || '').toLowerCase();
+    const normalizedPayStatus = String(row.payment_status || '').toLowerCase();
+    const isVoidOrder = VOID_STATUSES.has(normalizedOrderStatus) || VOID_STATUSES.has(normalizedPayStatus);
+    const isPaid = normalizedPayStatus === 'paid';
 
     if (existingNum) {
         return {
             gstInvoiceNumber: existingNum,
             gstInvoiceIssuedAt: row.gst_invoice_issued_at ? String(row.gst_invoice_issued_at) : null,
-            gstEnabled,
+            gstEnabled: orderGstOn,
             alreadyIssued: true,
         };
     }
 
-    if (!gstEnabled || isVoidOrder) {
+    if (!orderGstOn) {
         return {
             gstInvoiceNumber: '',
             gstInvoiceIssuedAt: null,
-            gstEnabled,
+            gstEnabled: false,
             alreadyIssued: false,
+        };
+    }
+
+    if (isVoidOrder || !isPaid) {
+        return {
+            gstInvoiceNumber: '',
+            gstInvoiceIssuedAt: null,
+            gstEnabled: true,
+            alreadyIssued: false,
+            ineligibleReason: isVoidOrder ? 'void_order' : 'unpaid_order',
         };
     }
 
@@ -114,7 +130,9 @@ export async function assignGstInvoiceNumberIfEnabled(
             WHERE o.id = ${orderId}
               AND o.cafe_id = ${cafeSlug}
               AND COALESCE(o.gst_invoice_number, '') = ''
-              AND (c.gst_enabled = true OR COALESCE((o.gst_breakdown->>'enabled')::boolean, false) = true)
+              AND LOWER(COALESCE(o.payment_status, '')) = 'paid'
+              AND LOWER(COALESCE(o.status, '')) NOT IN ('cancelled', 'canceled', 'rejected', 'expired')
+              AND COALESCE((o.gst_breakdown->>'enabled')::boolean, false) = true
             FOR UPDATE OF o
         ),
         next_counter AS (
@@ -152,18 +170,37 @@ export async function assignGstInvoiceNumberIfEnabled(
         };
     }
 
-    // Re-read in case a concurrent request assigned it while waiting on FOR UPDATE
+    // Re-read in case a concurrent transaction either assigned the number or voided the order while waiting on FOR UPDATE
     const recheckRows = await sql`
-        SELECT COALESCE(gst_invoice_number, '') AS gst_invoice_number, gst_invoice_issued_at
+        SELECT
+            COALESCE(gst_invoice_number, '') AS gst_invoice_number,
+            gst_invoice_issued_at,
+            status AS order_status,
+            payment_status
         FROM orders
         WHERE id = ${orderId} AND cafe_id = ${cafeSlug}
         LIMIT 1
     `;
     const finalRow = recheckRows[0];
+    const finalNum = String(finalRow?.gst_invoice_number || '').trim();
+    if (finalNum) {
+        return {
+            gstInvoiceNumber: finalNum,
+            gstInvoiceIssuedAt: finalRow?.gst_invoice_issued_at ? String(finalRow.gst_invoice_issued_at) : null,
+            gstEnabled: true,
+            alreadyIssued: true,
+        };
+    }
+
+    const finalVoid =
+        VOID_STATUSES.has(String(finalRow?.order_status || '').toLowerCase()) ||
+        VOID_STATUSES.has(String(finalRow?.payment_status || '').toLowerCase());
+    const finalPaid = String(finalRow?.payment_status || '').toLowerCase() === 'paid';
     return {
-        gstInvoiceNumber: String(finalRow?.gst_invoice_number || ''),
-        gstInvoiceIssuedAt: finalRow?.gst_invoice_issued_at ? String(finalRow.gst_invoice_issued_at) : null,
+        gstInvoiceNumber: '',
+        gstInvoiceIssuedAt: null,
         gstEnabled: true,
-        alreadyIssued: Boolean(finalRow?.gst_invoice_number),
+        alreadyIssued: false,
+        ...(finalVoid || !finalPaid ? { ineligibleReason: finalVoid ? 'void_order' : 'unpaid_order' } : {}),
     };
 }

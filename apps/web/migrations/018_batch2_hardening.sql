@@ -3,3 +3,6 @@
 
 ALTER TABLE subscriptions
     ADD COLUMN IF NOT EXISTS suspended_by_admin BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE recipe_sync_failures
+    ADD COLUMN IF NOT EXISTS retry_locked_until TIMESTAMPTZ;

@@ -36,6 +36,13 @@ export async function POST(request, context) {
             return NextResponse.json({ message: 'Failed sync record not found' }, { status: 404 });
         }
 
+        if (result.conflict) {
+            return NextResponse.json(
+                { ok: false, resolved: false, message: 'A retry for this stock sync is already in progress', result },
+                { status: 409 }
+            );
+        }
+
         await recordCafeAudit(sql, {
             cafeSlug: cafeId,
             actorUserId: auth.user.id,

@@ -9,6 +9,7 @@ import PrintableBillModal from '@/components/PrintableBillModal';
 import { API_URL } from '@/config';
 import { useCafe } from '@/context/CafeContext';
 import { getAuthHeaders } from '@/lib/cafeAuth';
+import { upsertOrderFromStream } from '@/lib/sseCursor';
 import {
     STATUS_TABS,
     isUnpaidOnlineUpi,
@@ -147,28 +148,14 @@ export default function OrderManagementPage({ params }) {
                 fetchOrders();
                 return;
             }
-            if (eventType === 'new-order') {
-                setOrders((prev) => {
-                    if (prev.some((o) => o.id === payload.id)) return prev;
-                    return [payload, ...prev];
-                });
+            if (eventType === 'new-order' || eventType === 'order-updated') {
+                setOrders((prev) => upsertOrderFromStream(prev, payload).orders);
                 if (isActionablePending(payload) && !chimedOrderIdsRef.current.has(payload.id)) {
-                    setNewOrderBanner(`New order from Table ${payload.tableNumber || payload.tableId?.slice(0, 4)}!`);
-                    triggerChimeOnce(payload.id);
-                }
-            } else if (eventType === 'order-updated') {
-                setOrders((prev) => {
-                    if (!prev.some((o) => o.id === payload.id)) {
-                        return [payload, ...prev];
-                    }
-                    return prev.map((o) => (o.id === payload.id ? payload : o));
-                });
-                if (
-                    payload.paymentMethod === 'upi' &&
-                    payload.paymentStatus === 'claimed' &&
-                    !chimedOrderIdsRef.current.has(payload.id)
-                ) {
-                    setNewOrderBanner(`UPI payment claimed for Table ${payload.tableNumber || payload.tableId?.slice(0, 4)}!`);
+                    const msg =
+                        payload.paymentMethod === 'upi' && payload.paymentStatus === 'claimed'
+                            ? `UPI payment claimed for Table ${payload.tableNumber || payload.tableId?.slice(0, 4)}!`
+                            : `New order from Table ${payload.tableNumber || payload.tableId?.slice(0, 4)}!`;
+                    setNewOrderBanner(msg);
                     triggerChimeOnce(payload.id);
                 }
             }

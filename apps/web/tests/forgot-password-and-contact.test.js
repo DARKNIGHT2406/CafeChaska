@@ -446,4 +446,74 @@ describe('Phase 2: Owner email verification, forgot-password reset, anti-enumera
             await instance.pg.close();
         }
     }, 30000);
+
+    it('supports verified manager and staff password reset tokens without altering owner cafes.password, and enforces single-use', async () => {
+        const prevCafeRows = await activeSql`SELECT password, COALESCE(token_version, 1) AS token_version FROM cafes WHERE slug = 'CAFE001'`;
+        const ownerCafeHashBefore = prevCafeRows[0].password;
+        const ownerCafeVerBefore = prevCafeRows[0].token_version;
+
+        // Seed a verified manager user + two unused reset tokens (one for manager, one for staff seeded in beforeAll)
+        const mgrHash = bcrypt.hashSync('ManagerInitPass123!', 4);
+        await activeSql`
+            INSERT INTO cafe_users (id, cafe_id, name, username, email, email_verified_at, password_hash, role, must_change_password, token_version)
+            VALUES ('mgr-reset-1', 'CAFE001', 'Manager Reset', 'mgrreset', 'mgr@cafe.test', NOW(), ${mgrHash}, 'manager', true, 1)
+        `;
+
+        const staffTokenRaw1 = 'staff-reset-token-one-xyz';
+        const staffTokenRaw2 = 'staff-reset-token-two-xyz';
+        const mgrTokenRaw = 'mgr-reset-token-one-xyz';
+
+        await activeSql`
+            INSERT INTO password_reset_tokens (id, token_hash, user_id, cafe_id, expires_at)
+            VALUES
+                ('prt-staff-1', ${hashSecretToken(staffTokenRaw1)}, 'staff-1', 'CAFE001', NOW() + INTERVAL '30 minutes'),
+                ('prt-staff-2', ${hashSecretToken(staffTokenRaw2)}, 'staff-1', 'CAFE001', NOW() + INTERVAL '30 minutes'),
+                ('prt-mgr-1', ${hashSecretToken(mgrTokenRaw)}, 'mgr-reset-1', 'CAFE001', NOW() + INTERVAL '30 minutes')
+        `;
+
+        // Staff completes reset
+        const staffResetRes = await resetPasswordRoute(makeReq('http://localhost:3000/api/auth/reset-password', {
+            ip: '198.51.107.1',
+            body: { token: staffTokenRaw1, newPassword: 'StaffUpdatedStrongPass99!' },
+        }));
+        expect(staffResetRes.status).toBe(200);
+
+        // Reuse AND sibling token for staff are rejected (400)
+        const staffReuse = await resetPasswordRoute(makeReq('http://localhost:3000/api/auth/reset-password', {
+            ip: '198.51.107.2',
+            body: { token: staffTokenRaw1, newPassword: 'StaffAnotherPass99!' },
+        }));
+        const staffSibling = await resetPasswordRoute(makeReq('http://localhost:3000/api/auth/reset-password', {
+            ip: '198.51.107.3',
+            body: { token: staffTokenRaw2, newPassword: 'StaffAnotherPass99!' },
+        }));
+        expect(staffReuse.status).toBe(400);
+        expect(staffSibling.status).toBe(400);
+
+        // Staff token_version incremented and can log in with new password
+        const [staffAfter] = await activeSql`SELECT token_version, must_change_password FROM cafe_users WHERE id = 'staff-1'`;
+        expect(staffAfter.token_version).toBe(2);
+        expect(staffAfter.must_change_password).toBe(false);
+
+        const staffLogin = await loginRoute(makeReq('http://localhost:3000/api/auth/login', {
+            ip: '198.51.107.4',
+            body: { cafeId: 'CAFE001', username: 'staff1', password: 'StaffUpdatedStrongPass99!' },
+        }));
+        expect(staffLogin.status).toBe(200);
+
+        // Manager completes reset cleanly as well
+        const mgrResetRes = await resetPasswordRoute(makeReq('http://localhost:3000/api/auth/reset-password', {
+            ip: '198.51.107.5',
+            body: { token: mgrTokenRaw, newPassword: 'ManagerUpdatedStrongPass99!' },
+        }));
+        expect(mgrResetRes.status).toBe(200);
+        const [mgrAfter] = await activeSql`SELECT token_version, must_change_password FROM cafe_users WHERE id = 'mgr-reset-1'`;
+        expect(mgrAfter.token_version).toBe(2);
+        expect(mgrAfter.must_change_password).toBe(false);
+
+        // Owner cafes.password & token_version MUST remain completely untouched
+        const afterCafeRows = await activeSql`SELECT password, COALESCE(token_version, 1) AS token_version FROM cafes WHERE slug = 'CAFE001'`;
+        expect(afterCafeRows[0].password).toBe(ownerCafeHashBefore);
+        expect(afterCafeRows[0].token_version).toBe(ownerCafeVerBefore);
+    }, 30000);
 });

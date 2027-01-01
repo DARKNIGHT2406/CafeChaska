@@ -156,19 +156,19 @@ export function createMockSql(state) {
             return [{ ...u, cafe_row_id: c.id, cafe_name: c.name }];
         }
 
-        if (q.includes('FROM cafe_users WHERE id =') && q.includes('AND cafe_id =')) {
+        if (q.startsWith('SELECT ') && q.includes('FROM cafe_users WHERE id =') && q.includes('AND cafe_id =')) {
             const [userId, cafeId] = values;
             const u = state.cafeUsers.find((r) => r.id === userId && r.cafe_id === cafeId);
             return u ? [{ ...u }] : [];
         }
 
-        if (q.includes('FROM cafe_users WHERE cafe_id =') && q.includes('AND username =')) {
+        if (q.startsWith('SELECT ') && q.includes('FROM cafe_users WHERE cafe_id =') && q.includes('AND username =')) {
             const [cafeId, username] = values;
             const u = state.cafeUsers.find((r) => r.cafe_id === cafeId && r.username === username);
             return u ? [{ ...u }] : [];
         }
 
-        if (q.includes('FROM cafe_users WHERE cafe_id =')) {
+        if (q.startsWith('SELECT ') && q.includes('FROM cafe_users WHERE cafe_id =')) {
             const [cafeId] = values;
             return state.cafeUsers.filter((r) => r.cafe_id === cafeId).map((r) => ({ ...r }));
         }
@@ -225,12 +225,17 @@ export function createMockSql(state) {
         }
 
         if (q.startsWith('UPDATE cafe_users SET password_hash =') && q.includes('WHERE id =')) {
-            const [hash, userId, cafeId, oldHash] = values;
+            const hasExplicitVersion = q.includes('token_version = $');
+            const [hash, nextVerOrUserId, userIdOrCafeId, cafeIdOrOldHash, maybeOldHash] = values;
+            const nextVer = hasExplicitVersion ? Number(nextVerOrUserId) : null;
+            const userId = hasExplicitVersion ? userIdOrCafeId : nextVerOrUserId;
+            const cafeId = hasExplicitVersion ? cafeIdOrOldHash : userIdOrCafeId;
+            const oldHash = hasExplicitVersion ? maybeOldHash : cafeIdOrOldHash;
             const u = state.cafeUsers.find((r) => r.id === userId && r.cafe_id === cafeId && r.password_hash === oldHash);
             if (!u) return [];
             u.password_hash = hash;
             u.must_change_password = false;
-            u.token_version = (u.token_version ?? 1) + 1;
+            u.token_version = nextVer ?? (u.token_version ?? 1) + 1;
             return [{ ...u }];
         }
 
@@ -293,7 +298,17 @@ export function createMockSql(state) {
         }
 
         if (q.startsWith('UPDATE cafes SET password =') && q.includes('WHERE slug =')) {
-            const [hashed, nextVer, slug] = values;
+            const [hashed, nextVer, slug, requiredUserId, requiredCafeSlug, requiredHash] = values;
+            if (q.includes('EXISTS ( SELECT 1 FROM cafe_users')) {
+                const ownerMatched = state.cafeUsers.some(
+                    (u) =>
+                        u.id === requiredUserId &&
+                        u.cafe_id === requiredCafeSlug &&
+                        u.password_hash === requiredHash &&
+                        u.role === 'owner'
+                );
+                if (!ownerMatched) return [];
+            }
             const cafe = state.cafes.find((c) => c.slug === slug);
             if (cafe) {
                 cafe.password = hashed;

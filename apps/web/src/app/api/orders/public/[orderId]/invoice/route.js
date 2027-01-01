@@ -37,6 +37,16 @@ export async function POST(request, context) {
             orderId: orderRow.id,
         });
 
+        if (result.ineligibleReason) {
+            return NextResponse.json(
+                {
+                    message: 'Tax invoice can only be issued after payment is completed on a non-void order',
+                    ...result,
+                },
+                { status: 409 }
+            );
+        }
+
         return NextResponse.json(result);
     } catch (err) {
         captureServerError({ err, route: '/api/orders/public/[orderId]/invoice', message: 'Issue public invoice error' });

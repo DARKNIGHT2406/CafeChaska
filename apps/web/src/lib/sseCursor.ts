@@ -28,6 +28,7 @@ export function selectUnemittedEvents<TRow extends Record<string, unknown>, TOrd
         const rowId = typeof row.id === 'string' ? row.id : '';
         const version = String(row.updated_at_raw || row.updated_at || '');
         if (!rowId || !version) continue;
+        const alreadySeenOrder = emittedVersions.has(rowId);
         if (emittedVersions.get(rowId) === version) {
             continue;
         }
@@ -40,7 +41,7 @@ export function selectUnemittedEvents<TRow extends Record<string, unknown>, TOrd
 
         const order = mapOrderFn(row);
         const deltaMs = Math.abs(Number(row.update_delta_ms) || 0);
-        const eventName: 'new-order' | 'order-updated' = deltaMs < 1500 ? 'new-order' : 'order-updated';
+        const eventName: 'new-order' | 'order-updated' = !alreadySeenOrder && deltaMs < 1500 ? 'new-order' : 'order-updated';
         events.push({
             id: `${version}|${rowId}`,
             eventName,
@@ -49,6 +50,28 @@ export function selectUnemittedEvents<TRow extends Record<string, unknown>, TOrd
         });
     }
     return events;
+}
+
+/**
+ * Upserts an incoming SSE order payload so rapid updates (< 1500ms after creation)
+ * arriving as either 'new-order' or 'order-updated' never get dropped when the order ID
+ * is already in dashboard state.
+ */
+export function upsertOrderFromStream<T extends { id: string }>(
+    prevOrders: T[],
+    incomingOrder: T
+): { orders: T[]; inserted: boolean } {
+    const exists = prevOrders.some((o) => o.id === incomingOrder.id);
+    if (exists) {
+        return {
+            orders: prevOrders.map((o) => (o.id === incomingOrder.id ? incomingOrder : o)),
+            inserted: false,
+        };
+    }
+    return {
+        orders: [incomingOrder, ...prevOrders],
+        inserted: true,
+    };
 }
 
 /**

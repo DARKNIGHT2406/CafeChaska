@@ -40,7 +40,7 @@ export default function VerifyEmailPage({ params }) {
                 );
             }
             await refreshCafe();
-            router.push(`/${cafe_slug}/dashboard`);
+            router.push(user?.mustChangePassword ? `/${cafe_slug}/change-password` : `/${cafe_slug}/dashboard`);
         } catch {
             setError('Failed to verify email');
         } finally {

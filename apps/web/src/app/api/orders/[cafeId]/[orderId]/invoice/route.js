@@ -31,6 +31,16 @@ export async function POST(request, context) {
             orderId,
         });
 
+        if (result.ineligibleReason) {
+            return NextResponse.json(
+                {
+                    message: 'Tax invoice can only be issued for paid, non-void orders',
+                    ...result,
+                },
+                { status: 409 }
+            );
+        }
+
         return NextResponse.json(result);
     } catch (err) {
         captureServerError({ err, route: '/api/orders/[cafeId]/[orderId]/invoice', message: 'Issue cafe invoice error' });

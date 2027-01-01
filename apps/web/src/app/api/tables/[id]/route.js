@@ -6,57 +6,10 @@ import { requireActiveSubscriptionWrite } from '@/lib/billing';
 import { PERMISSIONS } from '@/lib/permissions';
 import { getCafeQrQuota } from '@/lib/qrQuota';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { resolveTrustedFrontendOrigin } from '@/lib/trustedOrigin';
 import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
-
-function isLocalHost(host) {
-    const clean = String(host || '').toLowerCase();
-    return (
-        clean.startsWith('localhost') ||
-        clean.startsWith('127.0.0.1') ||
-        clean.startsWith('[::1]') ||
-        clean.startsWith('192.168.') ||
-        clean.startsWith('10.') ||
-        /^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)
-    );
-}
-
-function isAllowedQrHost(host) {
-    const clean = String(host || '').trim().toLowerCase();
-    if (!clean) return false;
-    if (isLocalHost(clean)) return true;
-    const hostname = clean.split(':')[0];
-    if (hostname.endsWith('.vercel.app')) return true;
-    if (process.env.FRONTEND_URL) {
-        try {
-            const configuredHost = new URL(process.env.FRONTEND_URL).host.toLowerCase();
-            const bareConfigured = configuredHost.replace(/^www\./, '');
-            const bareClean = clean.replace(/^www\./, '');
-            return bareConfigured === bareClean;
-        } catch {
-            return false;
-        }
-    }
-    return false;
-}
-
-function resolveFrontendUrl(request) {
-    const rawHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
-    const host = rawHost ? rawHost.split(',')[0].trim() : '';
-    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || (isLocalHost(host) ? 'http' : 'https');
-    if (host && isAllowedQrHost(host)) {
-        return `${proto}://${host}`.replace(/\/+$/, '');
-    }
-    if (process.env.FRONTEND_URL) {
-        try {
-            return new URL(process.env.FRONTEND_URL).origin;
-        } catch {
-            return process.env.FRONTEND_URL.replace(/\/+$/, '');
-        }
-    }
-    return 'https://cafe-chaska-nine.vercel.app';
-}
 
 // GET /api/tables/:cafeId (Protected)
 export async function GET(request, context) {
@@ -112,7 +65,7 @@ export async function POST(request, context) {
         if (billingErr) return billingErr;
 
         const id = crypto.randomUUID();
-        const frontendUrl = resolveFrontendUrl(request);
+        const frontendUrl = resolveTrustedFrontendOrigin(request);
         const scanUrl = `${frontendUrl}/scan/${targetCafeId}/${id}`;
         const qrCodeData = await QRCode.toDataURL(scanUrl);
 

@@ -1,16 +1,107 @@
 import { NextResponse } from 'next/server';
-import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { ensureSchema, getSql } from '@/lib/db';
 import { recordCafeAudit } from '@/lib/auditLog';
 import { constantTimeHexEqual, hashSecretToken, sendAndLogEmail } from '@/lib/emailProvider';
+import { recordPasswordAudit } from '@/lib/passwordChange';
 import { validateNewPassword } from '@/lib/passwordPolicy';
+import { normalizeRole } from '@/lib/permissions';
 import { enforcePersistentRateLimit, getClientIp } from '@/lib/rateLimit';
 import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 
 const BCRYPT_COST = 12;
+
+async function commitResetPasswordAtomic(sql, { resetId, userId, cafeId, passwordHash }) {
+    const runAtomic = (withTempExpiryCol) => {
+        if (withTempExpiryCol) {
+            return sql`
+                WITH consumed AS (
+                    UPDATE password_reset_tokens
+                    SET used_at = NOW()
+                    WHERE id = ${resetId} AND used_at IS NULL AND expires_at > NOW()
+                    RETURNING id
+                ),
+                updated_user AS (
+                    UPDATE cafe_users u
+                    SET
+                        password_hash = ${passwordHash},
+                        must_change_password = false,
+                        temp_password_expires_at = NULL,
+                        token_version = COALESCE(u.token_version, 1) + 1
+                    FROM consumed
+                    WHERE u.id = ${userId} AND u.cafe_id = ${cafeId} AND u.is_active = true
+                    RETURNING u.role, COALESCE(u.token_version, 1) AS token_version
+                ),
+                updated_cafe AS (
+                    UPDATE cafes c
+                    SET password = ${passwordHash}, token_version = uu.token_version
+                    FROM updated_user uu
+                    WHERE c.slug = ${cafeId} AND uu.role = 'owner'
+                    RETURNING c.slug
+                ),
+                invalidated_siblings AS (
+                    UPDATE password_reset_tokens t
+                    SET used_at = NOW()
+                    FROM consumed
+                    WHERE t.user_id = ${userId}
+                      AND t.id <> ${resetId}
+                      AND t.used_at IS NULL
+                    RETURNING t.id
+                )
+                SELECT uu.role, uu.token_version, (SELECT COUNT(*) FROM updated_cafe) AS cafe_updated
+                FROM updated_user uu
+            `;
+        }
+
+        return sql`
+            WITH consumed AS (
+                UPDATE password_reset_tokens
+                SET used_at = NOW()
+                WHERE id = ${resetId} AND used_at IS NULL AND expires_at > NOW()
+                RETURNING id
+            ),
+            updated_user AS (
+                UPDATE cafe_users u
+                SET
+                    password_hash = ${passwordHash},
+                    must_change_password = false,
+                    token_version = COALESCE(u.token_version, 1) + 1
+                FROM consumed
+                WHERE u.id = ${userId} AND u.cafe_id = ${cafeId} AND u.is_active = true
+                RETURNING u.role, COALESCE(u.token_version, 1) AS token_version
+            ),
+            updated_cafe AS (
+                UPDATE cafes c
+                SET password = ${passwordHash}, token_version = uu.token_version
+                FROM updated_user uu
+                WHERE c.slug = ${cafeId} AND uu.role = 'owner'
+                RETURNING c.slug
+            ),
+            invalidated_siblings AS (
+                UPDATE password_reset_tokens t
+                SET used_at = NOW()
+                FROM consumed
+                WHERE t.user_id = ${userId}
+                  AND t.id <> ${resetId}
+                  AND t.used_at IS NULL
+                RETURNING t.id
+            )
+            SELECT uu.role, uu.token_version, (SELECT COUNT(*) FROM updated_cafe) AS cafe_updated
+            FROM updated_user uu
+        `;
+    };
+
+    try {
+        return await runAtomic(true);
+    } catch (err) {
+        if (err?.code === '42703') {
+            return await runAtomic(false);
+        }
+        throw err;
+    }
+}
 
 export async function POST(request) {
     try {
@@ -61,9 +152,10 @@ export async function POST(request) {
         }
 
         const row = rows[0];
+        const targetRole = normalizeRole(row.role);
         const hashValid = constantTimeHexEqual(tokenHash, row.token_hash);
         const notExpired = new Date(row.expires_at).getTime() > Date.now();
-        if (!hashValid || row.used_at || !notExpired || row.role !== 'owner' || row.is_active === false) {
+        if (!hashValid || row.used_at || !notExpired || !targetRole || row.is_active === false) {
             return NextResponse.json({ message: 'Invalid or expired reset link' }, { status: 400 });
         }
 
@@ -75,57 +167,33 @@ export async function POST(request) {
             return NextResponse.json({ message: policy.error }, { status: 400 });
         }
 
-        const consumed = await sql`
-            UPDATE password_reset_tokens
-            SET used_at = NOW()
-            WHERE id = ${row.reset_id} AND used_at IS NULL AND expires_at > NOW()
-            RETURNING id
-        `;
-        if (consumed.length === 0) {
+        const passwordHash = await bcrypt.hash(newPassword, BCRYPT_COST);
+        const committed = await commitResetPasswordAtomic(sql, {
+            resetId: row.reset_id,
+            userId: row.user_id,
+            cafeId: row.cafe_id,
+            passwordHash,
+        });
+
+        if (committed.length === 0) {
             return NextResponse.json({ message: 'Invalid or expired reset link' }, { status: 400 });
         }
 
-        const passwordHash = await bcrypt.hash(newPassword, BCRYPT_COST);
-
-        const updatedUser = await sql`
-            UPDATE cafe_users
-            SET
-                password_hash = ${passwordHash},
-                must_change_password = false,
-                token_version = COALESCE(token_version, 1) + 1
-            WHERE id = ${row.user_id} AND cafe_id = ${row.cafe_id}
-            RETURNING COALESCE(token_version, 1) AS token_version
-        `;
-        const nextVersion = Number(updatedUser[0]?.token_version || 2);
-        await sql`
-            UPDATE cafe_users
-            SET temp_password_expires_at = NULL
-            WHERE id = ${row.user_id} AND cafe_id = ${row.cafe_id}
-        `.catch(() => {});
-
-        await sql`
-            UPDATE cafes
-            SET password = ${passwordHash}, token_version = ${nextVersion}
-            WHERE slug = ${row.cafe_id}
-        `;
-
-        // Invalidate all other unused reset tokens for this owner
-        await sql`
-            UPDATE password_reset_tokens
-            SET used_at = NOW()
-            WHERE user_id = ${row.user_id} AND used_at IS NULL
-        `;
-
         await Promise.all([
-            sql`
-                INSERT INTO password_audit_logs (id, cafe_slug, actor_user_id, actor_name, ip, success, reason)
-                VALUES (${crypto.randomUUID()}, ${row.cafe_id}, ${row.user_id}, ${row.user_name}, ${ip}, true, 'email_reset')
-            `.catch(() => {}),
+            recordPasswordAudit(sql, {
+                cafeSlug: row.cafe_id,
+                actorUserId: row.user_id,
+                actorName: row.user_name,
+                ip,
+                success: true,
+                reason: 'email_reset',
+                route: '/api/auth/reset-password',
+            }),
             recordCafeAudit(sql, {
                 cafeSlug: row.cafe_id,
                 actorUserId: row.user_id,
                 actorName: row.user_name,
-                actorRole: 'owner',
+                actorRole: targetRole,
                 action: 'password_reset_completed',
                 targetType: 'cafe_user',
                 targetId: row.user_id,
@@ -139,8 +207,8 @@ export async function POST(request) {
                 cafeSlug: row.cafe_id,
                 template: 'password_changed_notice',
                 subject: `Your ${row.cafe_name || row.cafe_id} password was changed`,
-                text: `Your owner password for ${row.cafe_id} was just changed. All prior sessions have been signed out.`,
-                html: `<p>Your owner password for <strong>${row.cafe_name || row.cafe_id}</strong> (${row.cafe_id}) was just changed. All prior sessions have been signed out.</p><p>If you did not perform this change, contact support immediately.</p>`,
+                text: `Your ${targetRole} password for ${row.cafe_id} was just changed. All prior sessions have been signed out.`,
+                html: `<p>Your <strong>${targetRole}</strong> password for <strong>${row.cafe_name || row.cafe_id}</strong> (${row.cafe_id}) was just changed. All prior sessions have been signed out.</p><p>If you did not perform this change, contact support immediately.</p>`,
             });
         }
 

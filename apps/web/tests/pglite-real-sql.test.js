@@ -48,6 +48,7 @@ const { PATCH: patchCafePassword } = await import('@/app/api/cafe/password/route
 const migrationsDir = path.resolve(process.cwd(), 'migrations');
 const sql001 = fs.readFileSync(path.join(migrationsDir, '001_schema_and_indexes.sql'), 'utf8');
 const sql002 = fs.readFileSync(path.join(migrationsDir, '002_foreign_keys.sql'), 'utf8');
+const sql017 = fs.readFileSync(path.join(migrationsDir, '017_batch1_hardening.sql'), 'utf8');
 
 async function applySqlFile(sql, content) {
     for (const stmt of splitSqlStatements(content)) {
@@ -76,6 +77,7 @@ describe('PGlite real PostgreSQL migrations & full API SQL verification', () => 
             await applySqlFile(sql, sql001);
             await applySqlFile(sql, sql001);
             await applySqlFile(sql, sql002);
+            await applySqlFile(sql, sql017);
 
             const tables = await sql`
                 SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
@@ -226,6 +228,7 @@ describe('PGlite real PostgreSQL migrations & full API SQL verification', () => 
         try {
             await applySqlFile(sql, sql001);
             await applySqlFile(sql, sql002);
+            await applySqlFile(sql, sql017);
 
             // 1. Register + Login + Logout
             const regRes = await registerRoute(

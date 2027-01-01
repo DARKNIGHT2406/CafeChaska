@@ -348,6 +348,9 @@ export function useTableScanOrders(cafeSlug, tableId) {
                 refreshSubmissionKey();
             } else {
                 setOrderStatus('idle');
+                if (res.status === 409) {
+                    refreshSubmissionKey();
+                }
                 if (Array.isArray(data.unavailableItemIds) && data.unavailableItemIds.length > 0) {
                     const soldOutSet = new Set(data.unavailableItemIds);
                     const remaining = cart.filter((item) => !soldOutSet.has(item.itemId));

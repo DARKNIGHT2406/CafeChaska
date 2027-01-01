@@ -124,6 +124,7 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             '014_superadmin_2fa_and_audit.sql',
             '015_cafe_qr_quota.sql',
             '016_platform_admin_roles.sql',
+            '017_batch1_hardening.sql',
         ]);
         expect(firstRun.pendingManualOrFk).toContain('002_foreign_keys.sql');
 
@@ -181,11 +182,12 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             '014_superadmin_2fa_and_audit.sql',
             '015_cafe_qr_quota.sql',
             '016_platform_admin_roles.sql',
+            '017_batch1_hardening.sql',
         ]);
         // Only the runner that won the lock applied migrations; the second saw them applied after acquiring the lock
-        expect(runA.applied.length === 16 || runB.applied.length === 16).toBe(true);
+        expect(runA.applied.length === 17 || runB.applied.length === 17).toBe(true);
         expect(runA.applied.length === 0 || runB.applied.length === 0).toBe(true);
-        expect(appliedFiles).toHaveLength(16);
+        expect(appliedFiles).toHaveLength(17);
 
         // Verify exact serialized timeline: conn#1 reads & commits BEFORE conn#2 acquires lock & reads _migrations
         const conn1CommitIdx = pool.events.indexOf('conn#1:COMMIT');
@@ -232,6 +234,7 @@ describe('Phase 3: Migration safety suite, advisory locks & APP_ENV_LABEL guards
             '014_superadmin_2fa_and_audit.sql',
             '015_cafe_qr_quota.sql',
             '016_platform_admin_roles.sql',
+            '017_batch1_hardening.sql',
         ]);
 
         const owners = await pg.query(`SELECT username, role FROM cafe_users WHERE cafe_id = 'LEGACY01'`);

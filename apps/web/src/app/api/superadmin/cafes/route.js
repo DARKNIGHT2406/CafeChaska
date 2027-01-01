@@ -10,6 +10,7 @@ import { isEmailDeliveryConfigured, sendAndLogEmail } from '@/lib/emailProvider'
 import { recordPlatformAudit, requirePlatformAdmin } from '@/lib/platformAuth';
 import { getClientIp } from '@/lib/rateLimit';
 import { verifySameOrigin } from '@/lib/serverAuth';
+import { resolveTrustedFrontendOrigin } from '@/lib/trustedOrigin';
 import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
@@ -291,8 +292,7 @@ export async function POST(request) {
 
         let welcomeEmailSent = false;
         if (isEmailDeliveryConfigured()) {
-            const origin = process.env.FRONTEND_URL?.trim() || new URL(request.url).origin;
-            const loginUrl = `${origin.replace(/\/+$/, '')}/login`;
+            const loginUrl = `${resolveTrustedFrontendOrigin(request)}/login`;
             const mailRes = await sendAndLogEmail(sql, {
                 to: cleanEmail,
                 cafeSlug,

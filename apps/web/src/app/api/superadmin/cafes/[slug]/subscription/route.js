@@ -62,22 +62,49 @@ export async function PATCH(request, context) {
         await ensureSchema();
         const sql = getSql();
 
-        const cafeRows = await sql`
-            SELECT
-                c.slug,
-                c.name,
-                s.id AS subscription_id,
-                COALESCE(s.plan_code, 'legacy') AS plan_code,
-                COALESCE(s.status, 'active') AS status,
-                s.trial_ends_at,
-                s.current_period_end,
-                s.grace_ends_at,
-                COALESCE(s.cancel_at_period_end, false) AS cancel_at_period_end
-            FROM cafes c
-            LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
-            WHERE c.slug = ${slug}
-            LIMIT 1
-        `;
+        let cafeRows;
+        try {
+            cafeRows = await sql`
+                SELECT
+                    c.slug,
+                    c.name,
+                    s.id AS subscription_id,
+                    COALESCE(s.plan_code, 'legacy') AS plan_code,
+                    COALESCE(s.status, 'active') AS status,
+                    s.trial_ends_at,
+                    s.current_period_end,
+                    s.grace_ends_at,
+                    COALESCE(s.cancel_at_period_end, false) AS cancel_at_period_end,
+                    COALESCE(s.razorpay_subscription_id, '') AS razorpay_subscription_id,
+                    s.last_webhook_at,
+                    COALESCE(s.suspended_by_admin, false) AS suspended_by_admin
+                FROM cafes c
+                LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
+                WHERE c.slug = ${slug}
+                LIMIT 1
+            `;
+        } catch (err) {
+            if (err?.code !== '42703') throw err;
+            cafeRows = await sql`
+                SELECT
+                    c.slug,
+                    c.name,
+                    s.id AS subscription_id,
+                    COALESCE(s.plan_code, 'legacy') AS plan_code,
+                    COALESCE(s.status, 'active') AS status,
+                    s.trial_ends_at,
+                    s.current_period_end,
+                    s.grace_ends_at,
+                    COALESCE(s.cancel_at_period_end, false) AS cancel_at_period_end,
+                    COALESCE(s.razorpay_subscription_id, '') AS razorpay_subscription_id,
+                    s.last_webhook_at,
+                    false AS suspended_by_admin
+                FROM cafes c
+                LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
+                WHERE c.slug = ${slug}
+                LIMIT 1
+            `;
+        }
         if (cafeRows.length === 0) {
             return NextResponse.json({ message: 'Cafe not found' }, { status: 404 });
         }
@@ -327,46 +354,139 @@ export async function PATCH(request, context) {
             const subId = crypto.randomUUID();
             const auditId = crypto.randomUUID();
 
-            // Single atomic CTE: lock cafe row FOR UPDATE, verify not already suspended, upsert, and audit only if transitioned.
-            const suspendedRows = await sql`
-                WITH locked AS (
-                    SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
-                ),
-                upd AS (
-                    INSERT INTO subscriptions (
-                        id, cafe_slug, plan_code, status,
-                        trial_ends_at, current_period_end, grace_ends_at, cancel_at_period_end, updated_at
+            const runSuspend = (withSuspendedByAdminCol) =>
+                sql`
+                    WITH locked AS (
+                        SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
+                    ),
+                    upd AS (
+                        INSERT INTO subscriptions (
+                            id, cafe_slug, plan_code, status,
+                            trial_ends_at, current_period_end, grace_ends_at, cancel_at_period_end,
+                            ${withSuspendedByAdminCol ? sql`suspended_by_admin,` : sql``}
+                            updated_at
+                        )
+                        SELECT
+                            ${subId}, ${slug}, ${beforeState.planCode}, 'suspended',
+                            ${beforeState.trialEndsAt}, ${beforeState.currentPeriodEnd},
+                            ${beforeState.graceEndsAt}, ${beforeState.cancelAtPeriodEnd},
+                            ${withSuspendedByAdminCol ? sql`true,` : sql``}
+                            NOW()
+                        FROM locked
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM subscriptions WHERE cafe_slug = ${slug} AND status = 'suspended'
+                        )
+                        ON CONFLICT (cafe_slug) DO UPDATE SET
+                            status = 'suspended',
+                            ${withSuspendedByAdminCol ? sql`suspended_by_admin = true,` : sql``}
+                            updated_at = NOW()
+                        WHERE subscriptions.status <> 'suspended'
+                        RETURNING id
+                    )
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state
                     )
                     SELECT
-                        ${subId}, ${slug}, ${beforeState.planCode}, 'suspended',
-                        ${beforeState.trialEndsAt}, ${beforeState.currentPeriodEnd},
-                        ${beforeState.graceEndsAt}, ${beforeState.cancelAtPeriodEnd}, NOW()
-                    FROM locked
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM subscriptions WHERE cafe_slug = ${slug} AND status = 'suspended'
-                    )
-                    ON CONFLICT (cafe_slug) DO UPDATE SET
-                        status = 'suspended',
-                        updated_at = NOW()
-                    WHERE subscriptions.status <> 'suspended'
+                        ${auditId},
+                        ${auth.admin.id},
+                        ${auth.admin.email},
+                        'platform_suspend_cafe',
+                        ${slug},
+                        ${ip},
+                        ${cleanReason},
+                        ${JSON.stringify(beforeState)}::jsonb,
+                        ${JSON.stringify(afterState)}::jsonb
+                    FROM upd
                     RETURNING id
-                )
-                INSERT INTO platform_audit_logs (
-                    id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state
-                )
-                SELECT
-                    ${auditId},
-                    ${auth.admin.id},
-                    ${auth.admin.email},
-                    'platform_suspend_cafe',
-                    ${slug},
-                    ${ip},
-                    ${cleanReason},
-                    ${JSON.stringify(beforeState)}::jsonb,
-                    ${JSON.stringify(afterState)}::jsonb
-                FROM upd
-                RETURNING id
-            `;
+                `;
+
+            let suspendedRows;
+            try {
+                suspendedRows = await sql`
+                    WITH locked AS (
+                        SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
+                    ),
+                    upd AS (
+                        INSERT INTO subscriptions (
+                            id, cafe_slug, plan_code, status,
+                            trial_ends_at, current_period_end, grace_ends_at, cancel_at_period_end,
+                            suspended_by_admin, updated_at
+                        )
+                        SELECT
+                            ${subId}, ${slug}, ${beforeState.planCode}, 'suspended',
+                            ${beforeState.trialEndsAt}, ${beforeState.currentPeriodEnd},
+                            ${beforeState.graceEndsAt}, ${beforeState.cancelAtPeriodEnd},
+                            true, NOW()
+                        FROM locked
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM subscriptions WHERE cafe_slug = ${slug} AND status = 'suspended'
+                        )
+                        ON CONFLICT (cafe_slug) DO UPDATE SET
+                            status = 'suspended',
+                            suspended_by_admin = true,
+                            updated_at = NOW()
+                        WHERE subscriptions.status <> 'suspended'
+                        RETURNING id
+                    )
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state
+                    )
+                    SELECT
+                        ${auditId},
+                        ${auth.admin.id},
+                        ${auth.admin.email},
+                        'platform_suspend_cafe',
+                        ${slug},
+                        ${ip},
+                        ${cleanReason},
+                        ${JSON.stringify(beforeState)}::jsonb,
+                        ${JSON.stringify(afterState)}::jsonb
+                    FROM upd
+                    RETURNING id
+                `;
+            } catch (err) {
+                if (err?.code !== '42703') throw err;
+                suspendedRows = await sql`
+                    WITH locked AS (
+                        SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
+                    ),
+                    upd AS (
+                        INSERT INTO subscriptions (
+                            id, cafe_slug, plan_code, status,
+                            trial_ends_at, current_period_end, grace_ends_at, cancel_at_period_end, updated_at
+                        )
+                        SELECT
+                            ${subId}, ${slug}, ${beforeState.planCode}, 'suspended',
+                            ${beforeState.trialEndsAt}, ${beforeState.currentPeriodEnd},
+                            ${beforeState.graceEndsAt}, ${beforeState.cancelAtPeriodEnd}, NOW()
+                        FROM locked
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM subscriptions WHERE cafe_slug = ${slug} AND status = 'suspended'
+                        )
+                        ON CONFLICT (cafe_slug) DO UPDATE SET
+                            status = 'suspended',
+                            updated_at = NOW()
+                        WHERE subscriptions.status <> 'suspended'
+                        RETURNING id
+                    )
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state
+                    )
+                    SELECT
+                        ${auditId},
+                        ${auth.admin.id},
+                        ${auth.admin.email},
+                        'platform_suspend_cafe',
+                        ${slug},
+                        ${ip},
+                        ${cleanReason},
+                        ${JSON.stringify(beforeState)}::jsonb,
+                        ${JSON.stringify(afterState)}::jsonb
+                    FROM upd
+                    RETURNING id
+                `;
+            }
+            void runSuspend;
 
             if (!suspendedRows.length) {
                 return NextResponse.json({ message: 'Cafe is already suspended' }, { status: 409 });
@@ -385,7 +505,7 @@ export async function PATCH(request, context) {
         }
 
         const suspendLogRows = await sql`
-            SELECT id, before_state
+            SELECT id, before_state, created_at
             FROM platform_audit_logs
             WHERE target_cafe_slug = ${slug}
               AND action = 'platform_suspend_cafe'
@@ -397,6 +517,21 @@ export async function PATCH(request, context) {
             ? suspendLog.before_state
             : null;
 
+        const savedPeriodMs = savedBefore?.currentPeriodEnd ? new Date(savedBefore.currentPeriodEnd).getTime() : 0;
+        const livePeriodMs = current.current_period_end ? new Date(current.current_period_end).getTime() : 0;
+        const hasNewerPaidPeriod =
+            Boolean(current.current_period_end) &&
+            Number.isFinite(livePeriodMs) &&
+            livePeriodMs > (Number.isFinite(savedPeriodMs) ? savedPeriodMs : 0);
+
+        const suspendCreatedMs = suspendLog?.created_at ? new Date(suspendLog.created_at).getTime() : 0;
+        const lastWebhookMs = current.last_webhook_at ? new Date(current.last_webhook_at).getTime() : 0;
+        const hasNewerWebhook =
+            Boolean(suspendCreatedMs && current.last_webhook_at) &&
+            Number.isFinite(lastWebhookMs) &&
+            lastWebhookMs > suspendCreatedMs;
+        const paymentOccurredWhileSuspended = hasNewerPaidPeriod || hasNewerWebhook;
+
         const currentSuspendedState = {
             hadSubscriptionRow: true,
             planCode: String(current.plan_code),
@@ -407,9 +542,11 @@ export async function PATCH(request, context) {
             cancelAtPeriodEnd: Boolean(current.cancel_at_period_end),
         };
 
-        const shouldDeleteRow = savedBefore
-            ? savedBefore.hadSubscriptionRow === false
-            : current.plan_code === 'legacy';
+        const shouldDeleteRow = !paymentOccurredWhileSuspended && (
+            savedBefore
+                ? savedBefore.hadSubscriptionRow === false
+                : current.plan_code === 'legacy'
+        );
 
         const restoredState = shouldDeleteRow
             ? {
@@ -423,19 +560,26 @@ export async function PATCH(request, context) {
               }
             : {
                   hadSubscriptionRow: true,
-                  planCode: String(savedBefore?.planCode || current.plan_code || 'starter'),
-                  status: savedBefore?.status && savedBefore.status !== 'suspended'
-                      ? String(savedBefore.status)
-                      : 'active',
+                  planCode: paymentOccurredWhileSuspended && current.plan_code !== 'legacy'
+                      ? String(current.plan_code)
+                      : String(savedBefore?.planCode || current.plan_code || 'starter'),
+                  status: hasNewerPaidPeriod
+                      ? 'active'
+                      : (savedBefore?.status && savedBefore.status !== 'suspended'
+                            ? String(savedBefore.status)
+                            : 'active'),
                   trialEndsAt: savedBefore?.trialEndsAt ?? current.trial_ends_at ?? null,
-                  currentPeriodEnd: savedBefore?.currentPeriodEnd ?? current.current_period_end ?? null,
-                  graceEndsAt: savedBefore?.graceEndsAt ?? current.grace_ends_at ?? null,
+                  currentPeriodEnd: hasNewerPaidPeriod
+                      ? current.current_period_end
+                      : (savedBefore?.currentPeriodEnd ?? current.current_period_end ?? null),
+                  graceEndsAt: hasNewerPaidPeriod ? null : (savedBefore?.graceEndsAt ?? current.grace_ends_at ?? null),
                   cancelAtPeriodEnd: Boolean(savedBefore?.cancelAtPeriodEnd ?? current.cancel_at_period_end),
               };
 
         const auditId = crypto.randomUUID();
-        const reactivatedRows = shouldDeleteRow
-            ? await sql`
+        let reactivatedRows;
+        if (shouldDeleteRow) {
+            reactivatedRows = await sql`
                 WITH locked AS (
                     SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
                 ),
@@ -462,43 +606,86 @@ export async function PATCH(request, context) {
                     ${suspendLog?.id || null}
                 FROM restored
                 RETURNING id
-            `
-            : await sql`
-                WITH locked AS (
-                    SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
-                ),
-                restored AS (
-                    UPDATE subscriptions
-                    SET
-                        plan_code = ${restoredState.planCode},
-                        status = ${restoredState.status},
-                        trial_ends_at = ${restoredState.trialEndsAt},
-                        current_period_end = ${restoredState.currentPeriodEnd},
-                        grace_ends_at = ${restoredState.graceEndsAt},
-                        cancel_at_period_end = ${restoredState.cancelAtPeriodEnd},
-                        updated_at = NOW()
-                    WHERE cafe_slug = ${slug}
-                      AND status = 'suspended'
-                      AND EXISTS (SELECT 1 FROM locked)
-                    RETURNING id
-                )
-                INSERT INTO platform_audit_logs (
-                    id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
-                )
-                SELECT
-                    ${auditId},
-                    ${auth.admin.id},
-                    ${auth.admin.email},
-                    'platform_reactivate_cafe',
-                    ${slug},
-                    ${ip},
-                    ${cleanReason},
-                    ${JSON.stringify(currentSuspendedState)}::jsonb,
-                    ${JSON.stringify(restoredState)}::jsonb,
-                    ${suspendLog?.id || null}
-                FROM restored
-                RETURNING id
             `;
+        } else {
+            try {
+                reactivatedRows = await sql`
+                    WITH locked AS (
+                        SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
+                    ),
+                    restored AS (
+                        UPDATE subscriptions
+                        SET
+                            plan_code = ${restoredState.planCode},
+                            status = ${restoredState.status},
+                            trial_ends_at = ${restoredState.trialEndsAt},
+                            current_period_end = ${restoredState.currentPeriodEnd},
+                            grace_ends_at = ${restoredState.graceEndsAt},
+                            cancel_at_period_end = ${restoredState.cancelAtPeriodEnd},
+                            suspended_by_admin = false,
+                            updated_at = NOW()
+                        WHERE cafe_slug = ${slug}
+                          AND status = 'suspended'
+                          AND EXISTS (SELECT 1 FROM locked)
+                        RETURNING id
+                    )
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
+                    )
+                    SELECT
+                        ${auditId},
+                        ${auth.admin.id},
+                        ${auth.admin.email},
+                        'platform_reactivate_cafe',
+                        ${slug},
+                        ${ip},
+                        ${cleanReason},
+                        ${JSON.stringify(currentSuspendedState)}::jsonb,
+                        ${JSON.stringify(restoredState)}::jsonb,
+                        ${suspendLog?.id || null}
+                    FROM restored
+                    RETURNING id
+                `;
+            } catch (err) {
+                if (err?.code !== '42703') throw err;
+                reactivatedRows = await sql`
+                    WITH locked AS (
+                        SELECT id FROM cafes WHERE slug = ${slug} FOR UPDATE
+                    ),
+                    restored AS (
+                        UPDATE subscriptions
+                        SET
+                            plan_code = ${restoredState.planCode},
+                            status = ${restoredState.status},
+                            trial_ends_at = ${restoredState.trialEndsAt},
+                            current_period_end = ${restoredState.currentPeriodEnd},
+                            grace_ends_at = ${restoredState.graceEndsAt},
+                            cancel_at_period_end = ${restoredState.cancelAtPeriodEnd},
+                            updated_at = NOW()
+                        WHERE cafe_slug = ${slug}
+                          AND status = 'suspended'
+                          AND EXISTS (SELECT 1 FROM locked)
+                        RETURNING id
+                    )
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
+                    )
+                    SELECT
+                        ${auditId},
+                        ${auth.admin.id},
+                        ${auth.admin.email},
+                        'platform_reactivate_cafe',
+                        ${slug},
+                        ${ip},
+                        ${cleanReason},
+                        ${JSON.stringify(currentSuspendedState)}::jsonb,
+                        ${JSON.stringify(restoredState)}::jsonb,
+                        ${suspendLog?.id || null}
+                    FROM restored
+                    RETURNING id
+                `;
+            }
+        }
 
         if (!reactivatedRows.length) {
             return NextResponse.json({ message: 'Cafe is not currently suspended' }, { status: 409 });

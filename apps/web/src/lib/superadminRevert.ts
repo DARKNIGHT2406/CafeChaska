@@ -274,7 +274,7 @@ export async function executeAtomicAuditRevert(
         const afterOwnerEmail = String(afterState.ownerEmail ?? '');
         const afterVerifiedAtIso = toNullableIso(afterState.ownerEmailVerifiedAt);
         const afterOwnerPhone = String(afterState.ownerPhone ?? '');
-        const beforeNormalizedPhone = beforeOwnerPhone ? normalizePhoneDigits(beforeOwnerPhone) || null : null;
+        const beforeNormalizedPhone = beforeOwnerPhone ? normalizePhoneDigits(beforeOwnerPhone) : '';
 
         if (!beforeName.trim() || !afterName.trim()) {
             return { ok: false, status: 400, message: 'Corrupt cafe metadata snapshot; cannot revert' };

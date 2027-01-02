@@ -299,7 +299,7 @@ export async function PATCH(request, context) {
         const nextOwnerEmail = updates.ownerEmail !== undefined ? updates.ownerEmail : beforeState.ownerEmail;
         const ownerEmailChanged = updates.ownerEmail !== undefined && nextOwnerEmail !== beforeState.ownerEmail;
         const nextOwnerPhone = updates.ownerPhone !== undefined ? updates.ownerPhone : beforeState.ownerPhone;
-        const nextNormalizedOwnerPhone = nextOwnerPhone ? normalizePhoneDigits(nextOwnerPhone) || null : null;
+        const nextNormalizedOwnerPhone = nextOwnerPhone ? normalizePhoneDigits(nextOwnerPhone) : '';
 
         const afterState = {
             name: nextName,

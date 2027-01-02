@@ -94,10 +94,13 @@ export async function GET(request) {
             }
         }
 
-        return NextResponse.json({
-            users: rows.map(mapPlatformAdminRow),
-            roleSchemaReady,
-        });
+        return NextResponse.json(
+            {
+                users: rows.map(mapPlatformAdminRow),
+                roleSchemaReady,
+            },
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/users', message: 'List platform admins error' });
         return NextResponse.json({ message: 'Failed to load platform admin accounts' }, { status: 500 });

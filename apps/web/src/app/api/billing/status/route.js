@@ -51,7 +51,7 @@ export async function GET(request) {
                 : null,
             entitlement,
             plans,
-        });
+        }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/billing/status', message: 'Get billing status error' });
         return NextResponse.json({ message: 'Failed to load billing status' }, { status: 500 });

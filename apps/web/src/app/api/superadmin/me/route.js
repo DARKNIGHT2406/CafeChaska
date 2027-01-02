@@ -26,11 +26,14 @@ export async function GET(request) {
         }
     }
 
-    return NextResponse.json({
-        admin: {
-            ...auth.admin,
-            totpEncryptionConfigured: isTotpEncryptionConfigured(),
-            unusedBackupCodes,
+    return NextResponse.json(
+        {
+            admin: {
+                ...auth.admin,
+                totpEncryptionConfigured: isTotpEncryptionConfigured(),
+                unusedBackupCodes,
+            },
         },
-    });
+        { headers: { 'Cache-Control': 'private, no-store' } }
+    );
 }

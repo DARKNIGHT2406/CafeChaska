@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { normalizePhoneDigits } from './cafeProvisioning';
 
 export const REVERSIBLE_AUDIT_ACTIONS = new Set([
     'platform_update_qr_quota',
@@ -273,6 +274,7 @@ export async function executeAtomicAuditRevert(
         const afterOwnerEmail = String(afterState.ownerEmail ?? '');
         const afterVerifiedAtIso = toNullableIso(afterState.ownerEmailVerifiedAt);
         const afterOwnerPhone = String(afterState.ownerPhone ?? '');
+        const beforeNormalizedPhone = beforeOwnerPhone ? normalizePhoneDigits(beforeOwnerPhone) || null : null;
 
         if (!beforeName.trim() || !afterName.trim()) {
             return { ok: false, status: 400, message: 'Corrupt cafe metadata snapshot; cannot revert' };
@@ -318,6 +320,18 @@ export async function executeAtomicAuditRevert(
                     FROM eligible
                     WHERE c.slug = eligible.slug
                     RETURNING c.slug
+                ),
+                synced_owner AS (
+                    UPDATE cafe_users cu
+                    SET
+                        email = ${beforeOwnerEmail || null},
+                        email_verified_at = ${beforeVerifiedAtIso}::timestamptz,
+                        phone = ${beforeOwnerPhone || null},
+                        phone_normalized = ${beforeNormalizedPhone}
+                    FROM restored
+                    WHERE cu.cafe_id = restored.slug
+                      AND cu.role = 'owner'
+                    RETURNING cu.id
                 )
                 INSERT INTO platform_audit_logs (
                     id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id

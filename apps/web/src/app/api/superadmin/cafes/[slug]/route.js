@@ -197,7 +197,7 @@ export async function GET(request, context) {
                 details: a.details,
                 createdAt: a.created_at,
             })),
-        });
+        }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/cafes/[slug]', message: 'Platform get cafe detail error' });
         return NextResponse.json({ message: 'Failed to load cafe details' }, { status: 500 });
@@ -299,6 +299,7 @@ export async function PATCH(request, context) {
         const nextOwnerEmail = updates.ownerEmail !== undefined ? updates.ownerEmail : beforeState.ownerEmail;
         const ownerEmailChanged = updates.ownerEmail !== undefined && nextOwnerEmail !== beforeState.ownerEmail;
         const nextOwnerPhone = updates.ownerPhone !== undefined ? updates.ownerPhone : beforeState.ownerPhone;
+        const nextNormalizedOwnerPhone = nextOwnerPhone ? normalizePhoneDigits(nextOwnerPhone) || null : null;
 
         const afterState = {
             name: nextName,
@@ -321,6 +322,16 @@ export async function PATCH(request, context) {
                     owner_phone = ${nextOwnerPhone || null}
                 WHERE slug = ${slug}
             `,
+            tx`
+                UPDATE cafe_users
+                SET
+                    email = ${nextOwnerEmail || null},
+                    email_verified_at = CASE WHEN ${ownerEmailChanged} THEN NULL ELSE email_verified_at END,
+                    phone = ${nextOwnerPhone || null},
+                    phone_normalized = ${nextNormalizedOwnerPhone}
+                WHERE cafe_id = ${slug}
+                  AND role = 'owner'
+            `,
             writePlatformAuditLogTx(tx, {
                 adminId: auth.admin.id,
                 adminEmail: auth.admin.email,
@@ -333,11 +344,14 @@ export async function PATCH(request, context) {
             }),
         ]);
 
-        return NextResponse.json({
-            ok: true,
-            message: 'Cafe profile updated',
-            cafe: { slug, ...afterState },
-        });
+        return NextResponse.json(
+            {
+                ok: true,
+                message: 'Cafe profile updated',
+                cafe: { slug, ...afterState },
+            },
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
     } catch (err) {
         if (err?.code === '23505') {
             return NextResponse.json({ message: 'Email or phone already conflicts with another cafe' }, { status: 409 });

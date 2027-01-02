@@ -17,6 +17,7 @@ vi.mock('@/lib/db', async () => {
 });
 
 const { resolveTrustedFrontendOrigin } = await import('@/lib/trustedOrigin');
+const { verifySameOrigin } = await import('@/lib/serverAuth');
 const { setEmailProviderForTests } = await import('@/lib/emailProvider');
 const { POST: forgotPasswordRoute } = await import('@/app/api/auth/forgot-password/route.js');
 
@@ -137,4 +138,43 @@ describe('P1-10: Trusted frontend origin resolution (Host/X-Forwarded-Host poiso
             await pg.close();
         }
     }, 30000);
+
+    it('verifySameOrigin ignores spoofed Host headers in production when FRONTEND_URL is unset', () => {
+        const prevEnv = {
+            NODE_ENV: process.env.NODE_ENV,
+            FRONTEND_URL: process.env.FRONTEND_URL,
+            VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_PROJECT_PRODUCTION_URL,
+            VERCEL_URL: process.env.VERCEL_URL,
+        };
+        try {
+            process.env.NODE_ENV = 'production';
+            delete process.env.FRONTEND_URL;
+            process.env.VERCEL_PROJECT_PRODUCTION_URL = 'cafe-chaska-nine.vercel.app';
+            delete process.env.VERCEL_URL;
+
+            const spoofedReq = new Request('https://evil.example.com/api/cafe/settings', {
+                method: 'PATCH',
+                headers: {
+                    origin: 'https://evil.example.com',
+                    host: 'evil.example.com',
+                    'x-forwarded-host': 'evil.example.com',
+                },
+            });
+            expect(verifySameOrigin(spoofedReq)?.status).toBe(403);
+
+            const validReq = new Request('https://cafe-chaska-nine.vercel.app/api/cafe/settings', {
+                method: 'PATCH',
+                headers: {
+                    origin: 'https://cafe-chaska-nine.vercel.app',
+                    host: 'cafe-chaska-nine.vercel.app',
+                },
+            });
+            expect(verifySameOrigin(validReq)).toBeNull();
+        } finally {
+            for (const [k, v] of Object.entries(prevEnv)) {
+                if (v === undefined) delete process.env[k];
+                else process.env[k] = v;
+            }
+        }
+    });
 });

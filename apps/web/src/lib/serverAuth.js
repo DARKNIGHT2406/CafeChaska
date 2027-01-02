@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import { NextResponse } from 'next/server';
 import { ensureSchema, getSql } from '@/lib/db';
 import { hasPermission, normalizeRole } from '@/lib/permissions';
+import { resolveTrustedFrontendOrigin } from '@/lib/trustedOrigin';
 
 export function getJwtSecret() {
     const secret = process.env.JWT_SECRET;
@@ -96,16 +97,10 @@ function addWwwVariantOrigins(set, originStr) {
 
 function getExpectedOrigins(request) {
     const allowed = new Set();
-    if (process.env.FRONTEND_URL) {
-        addWwwVariantOrigins(allowed, process.env.FRONTEND_URL);
-        if (allowed.size > 0) return allowed;
+    const trustedOrigin = resolveTrustedFrontendOrigin(request);
+    if (trustedOrigin) {
+        addWwwVariantOrigins(allowed, trustedOrigin);
     }
-    const rawHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
-    const host = rawHost ? rawHost.split(',')[0].trim() : '';
-    if (!host) return allowed;
-    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim()
-        || (isHttpsRequest(request) ? 'https' : 'http');
-    addWwwVariantOrigins(allowed, `${proto}://${host}`);
     return allowed;
 }
 

@@ -18,6 +18,7 @@ vi.mock('@/lib/db', async () => {
 
 const { buildUpiAppUris, detectClientDevicePlatform } = await import('@/lib/upi');
 const {
+    getRazorpayTransport,
     isRazorpayConfigured,
     RazorpayGatewayError,
     resolveRazorpayPlanId,
@@ -260,10 +261,10 @@ describe('Launch Fixes Phase 1: UPI cross-platform helpers, staff-only paid guar
         // Successful subscribe via env fallback plan ID
         process.env.RAZORPAY_KEY_ID = 'rzp_test_123';
         process.env.RAZORPAY_KEY_SECRET = 'rzp_secret_123';
-        let capturedPlanId = '';
+        let capturedSubParams = null;
         setRazorpayTransportForTests({
-            async createSubscription({ planId }) {
-                capturedPlanId = planId;
+            async createSubscription(params) {
+                capturedSubParams = params;
                 return {
                     id: 'sub_test_999',
                     shortUrl: 'https://rzp.io/i/sub_test_999',
@@ -283,7 +284,35 @@ describe('Launch Fixes Phase 1: UPI cross-platform helpers, staff-only paid guar
         );
         expect(okRes.status).toBe(200);
         const okBody = await okRes.json();
-        expect(capturedPlanId).toBe('plan_env_starter_123');
+        expect(capturedSubParams?.planId).toBe('plan_env_starter_123');
+        expect(capturedSubParams?.cafeId).toBe('cafe-p1');
+        expect(capturedSubParams?.cafeSlug).toBe('CAFE_P1');
         expect(okBody.checkoutUrl).toBe('https://rzp.io/i/sub_test_999');
+
+        // Default transport emits both notes.cafe_id and notes.cafe_slug to Razorpay API
+        setRazorpayTransportForTests(null);
+        const origFetch = globalThis.fetch;
+        let sentRzpBody = null;
+        globalThis.fetch = vi.fn(async (_url, init) => {
+            sentRzpBody = JSON.parse(String(init?.body || '{}'));
+            return new Response(
+                JSON.stringify({ id: 'sub_live_fmt', short_url: 'https://rzp.io/i/sub_live_fmt', customer_id: 'cust_2', status: 'created' }),
+                { status: 200 }
+            );
+        });
+        try {
+            const subRes = await getRazorpayTransport().createSubscription({
+                planId: 'plan_env_starter_123',
+                totalCount: 120,
+                cafeId: 'cafe-p1',
+                cafeSlug: 'CAFE_P1',
+                planCode: 'starter',
+            });
+            expect(subRes.id).toBe('sub_live_fmt');
+            expect(sentRzpBody?.notes?.cafe_id).toBe('cafe-p1');
+            expect(sentRzpBody?.notes?.cafe_slug).toBe('CAFE_P1');
+        } finally {
+            globalThis.fetch = origFetch;
+        }
     });
 });

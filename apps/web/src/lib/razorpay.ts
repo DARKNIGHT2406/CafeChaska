@@ -11,6 +11,7 @@ export interface RazorpayTransport {
     createSubscription(params: {
         planId: string;
         totalCount: number;
+        cafeId?: string;
         cafeSlug: string;
         planCode: string;
         ownerEmail?: string;
@@ -83,7 +84,7 @@ function getRazorpayAuthHeader(): string {
 }
 
 const defaultRazorpayTransport: RazorpayTransport = {
-    async createSubscription({ planId, totalCount, cafeSlug, planCode, ownerEmail }) {
+    async createSubscription({ planId, totalCount, cafeId, cafeSlug, planCode, ownerEmail }) {
         const res = await fetch('https://api.razorpay.com/v1/subscriptions', {
             method: 'POST',
             headers: {
@@ -95,6 +96,7 @@ const defaultRazorpayTransport: RazorpayTransport = {
                 total_count: totalCount,
                 customer_notify: 1,
                 notes: {
+                    ...(cafeId ? { cafe_id: cafeId } : {}),
                     cafe_slug: cafeSlug,
                     plan_code: planCode,
                     ...(ownerEmail ? { owner_email: ownerEmail } : {}),

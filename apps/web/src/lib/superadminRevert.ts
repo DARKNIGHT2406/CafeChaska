@@ -361,6 +361,8 @@ export async function executeAtomicAuditRevert(
         const afterGraceEndIso = toNullableIso(afterState.graceEndsAt);
         const hasAfterCancelAtEnd = Object.prototype.hasOwnProperty.call(afterState, 'cancelAtPeriodEnd');
         const afterCancelAtEnd = Boolean(afterState.cancelAtPeriodEnd);
+        const hasAfterSuspendedByAdmin = Object.prototype.hasOwnProperty.call(afterState, 'suspendedByAdmin');
+        const afterSuspendedByAdmin = Boolean(afterState.suspendedByAdmin);
 
         const beforeHadSub = beforeState.hadSubscriptionRow !== false;
         const beforePlanCode = String(beforeState.planCode ?? 'starter');
@@ -373,6 +375,15 @@ export async function executeAtomicAuditRevert(
         const beforeGraceEndIso = toNullableIso(beforeState.graceEndsAt);
         const hasBeforeCancelAtEnd = Object.prototype.hasOwnProperty.call(beforeState, 'cancelAtPeriodEnd');
         const beforeCancelAtEnd = Boolean(beforeState.cancelAtPeriodEnd);
+        const hasBeforeSuspendedByAdmin = Object.prototype.hasOwnProperty.call(beforeState, 'suspendedByAdmin');
+        const shouldUpdateSuspendedByAdmin =
+            targetAction === 'platform_suspend_cafe' || targetAction === 'platform_reactivate_cafe';
+        const targetSuspendedByAdmin =
+            targetAction === 'platform_suspend_cafe'
+                ? (hasBeforeSuspendedByAdmin ? Boolean(beforeState.suspendedByAdmin) : false)
+                : targetAction === 'platform_reactivate_cafe'
+                  ? (hasBeforeSuspendedByAdmin ? Boolean(beforeState.suspendedByAdmin) : beforeStatus === 'suspended')
+                  : false;
 
         if (!afterPlanCode || !afterStatus || !beforePlanCode || !beforeStatus) {
             return { ok: false, status: 400, message: 'Corrupt subscription snapshot; cannot revert' };
@@ -380,134 +391,275 @@ export async function executeAtomicAuditRevert(
 
         if (!beforeHadSub) {
             // Restore legacy state (no row in subscriptions)
-            appliedRows = await sql`
-                WITH locked AS (
-                    SELECT
-                        c.slug,
-                        s.id AS sub_id,
-                        COALESCE(s.plan_code, 'legacy') AS cur_plan_code,
-                        COALESCE(s.status, 'active') AS cur_status,
-                        s.trial_ends_at AS cur_trial_ends_at,
-                        s.current_period_end AS cur_current_period_end,
-                        s.grace_ends_at AS cur_grace_ends_at,
-                        COALESCE(s.cancel_at_period_end, false) AS cur_cancel_at_period_end
-                    FROM cafes c
-                    LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
-                    WHERE c.slug = ${slug}
-                    FOR UPDATE OF c
-                ),
-                eligible AS (
-                    SELECT locked.slug
-                    FROM locked
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM platform_audit_logs r WHERE r.reverts_log_id = ${params.logId}
+            try {
+                appliedRows = await sql`
+                    WITH locked AS (
+                        SELECT
+                            c.slug,
+                            s.id AS sub_id,
+                            COALESCE(s.plan_code, 'legacy') AS cur_plan_code,
+                            COALESCE(s.status, 'active') AS cur_status,
+                            s.trial_ends_at AS cur_trial_ends_at,
+                            s.current_period_end AS cur_current_period_end,
+                            s.grace_ends_at AS cur_grace_ends_at,
+                            COALESCE(s.cancel_at_period_end, false) AS cur_cancel_at_period_end,
+                            COALESCE(s.suspended_by_admin, false) AS cur_suspended_by_admin
+                        FROM cafes c
+                        LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
+                        WHERE c.slug = ${slug}
+                        FOR UPDATE OF c
+                    ),
+                    eligible AS (
+                        SELECT locked.slug
+                        FROM locked
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM platform_audit_logs r WHERE r.reverts_log_id = ${params.logId}
+                        )
+                          AND (${hasAfterHadSub} = false OR (locked.sub_id IS NOT NULL) = ${afterHadSub})
+                          AND locked.cur_plan_code = ${afterPlanCode}
+                          AND locked.cur_status = ${afterStatus}
+                          AND (${hasAfterTrial} = false OR locked.cur_trial_ends_at IS NOT DISTINCT FROM ${afterTrialIso}::timestamptz)
+                          AND (${hasAfterPeriodEnd} = false OR locked.cur_current_period_end IS NOT DISTINCT FROM ${afterPeriodEndIso}::timestamptz)
+                          AND (${hasAfterGraceEnd} = false OR locked.cur_grace_ends_at IS NOT DISTINCT FROM ${afterGraceEndIso}::timestamptz)
+                          AND (${hasAfterCancelAtEnd} = false OR locked.cur_cancel_at_period_end = ${afterCancelAtEnd})
+                          AND (${hasAfterSuspendedByAdmin} = false OR locked.cur_suspended_by_admin = ${afterSuspendedByAdmin})
+                    ),
+                    restored AS (
+                        DELETE FROM subscriptions s
+                        WHERE s.cafe_slug = ${slug}
+                          AND EXISTS (SELECT 1 FROM eligible)
+                        RETURNING s.cafe_slug
                     )
-                      AND (${hasAfterHadSub} = false OR (locked.sub_id IS NOT NULL) = ${afterHadSub})
-                      AND locked.cur_plan_code = ${afterPlanCode}
-                      AND locked.cur_status = ${afterStatus}
-                      AND (${hasAfterTrial} = false OR locked.cur_trial_ends_at IS NOT DISTINCT FROM ${afterTrialIso}::timestamptz)
-                      AND (${hasAfterPeriodEnd} = false OR locked.cur_current_period_end IS NOT DISTINCT FROM ${afterPeriodEndIso}::timestamptz)
-                      AND (${hasAfterGraceEnd} = false OR locked.cur_grace_ends_at IS NOT DISTINCT FROM ${afterGraceEndIso}::timestamptz)
-                      AND (${hasAfterCancelAtEnd} = false OR locked.cur_cancel_at_period_end = ${afterCancelAtEnd})
-                ),
-                restored AS (
-                    DELETE FROM subscriptions s
-                    WHERE s.cafe_slug = ${slug}
-                      AND EXISTS (SELECT 1 FROM eligible)
-                    RETURNING s.cafe_slug
-                )
-                INSERT INTO platform_audit_logs (
-                    id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
-                )
-                SELECT
-                    ${revertAuditId},
-                    ${params.admin.id},
-                    ${params.admin.email},
-                    'revert',
-                    ${slug},
-                    ${params.ip},
-                    ${cleanReason},
-                    ${beforeJson}::jsonb,
-                    ${afterJson}::jsonb,
-                    ${params.logId}
-                FROM restored
-                RETURNING id
-            `;
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
+                    )
+                    SELECT
+                        ${revertAuditId},
+                        ${params.admin.id},
+                        ${params.admin.email},
+                        'revert',
+                        ${slug},
+                        ${params.ip},
+                        ${cleanReason},
+                        ${beforeJson}::jsonb,
+                        ${afterJson}::jsonb,
+                        ${params.logId}
+                    FROM restored
+                    RETURNING id
+                `;
+            } catch (err: unknown) {
+                if ((err as { code?: string })?.code !== '42703') throw err;
+                appliedRows = await sql`
+                    WITH locked AS (
+                        SELECT
+                            c.slug,
+                            s.id AS sub_id,
+                            COALESCE(s.plan_code, 'legacy') AS cur_plan_code,
+                            COALESCE(s.status, 'active') AS cur_status,
+                            s.trial_ends_at AS cur_trial_ends_at,
+                            s.current_period_end AS cur_current_period_end,
+                            s.grace_ends_at AS cur_grace_ends_at,
+                            COALESCE(s.cancel_at_period_end, false) AS cur_cancel_at_period_end
+                        FROM cafes c
+                        LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
+                        WHERE c.slug = ${slug}
+                        FOR UPDATE OF c
+                    ),
+                    eligible AS (
+                        SELECT locked.slug
+                        FROM locked
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM platform_audit_logs r WHERE r.reverts_log_id = ${params.logId}
+                        )
+                          AND (${hasAfterHadSub} = false OR (locked.sub_id IS NOT NULL) = ${afterHadSub})
+                          AND locked.cur_plan_code = ${afterPlanCode}
+                          AND locked.cur_status = ${afterStatus}
+                          AND (${hasAfterTrial} = false OR locked.cur_trial_ends_at IS NOT DISTINCT FROM ${afterTrialIso}::timestamptz)
+                          AND (${hasAfterPeriodEnd} = false OR locked.cur_current_period_end IS NOT DISTINCT FROM ${afterPeriodEndIso}::timestamptz)
+                          AND (${hasAfterGraceEnd} = false OR locked.cur_grace_ends_at IS NOT DISTINCT FROM ${afterGraceEndIso}::timestamptz)
+                          AND (${hasAfterCancelAtEnd} = false OR locked.cur_cancel_at_period_end = ${afterCancelAtEnd})
+                    ),
+                    restored AS (
+                        DELETE FROM subscriptions s
+                        WHERE s.cafe_slug = ${slug}
+                          AND EXISTS (SELECT 1 FROM eligible)
+                        RETURNING s.cafe_slug
+                    )
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
+                    )
+                    SELECT
+                        ${revertAuditId},
+                        ${params.admin.id},
+                        ${params.admin.email},
+                        'revert',
+                        ${slug},
+                        ${params.ip},
+                        ${cleanReason},
+                        ${beforeJson}::jsonb,
+                        ${afterJson}::jsonb,
+                        ${params.logId}
+                    FROM restored
+                    RETURNING id
+                `;
+            }
         } else {
             const newSubId = crypto.randomUUID();
-            appliedRows = await sql`
-                WITH locked AS (
-                    SELECT
-                        c.slug,
-                        s.id AS sub_id,
-                        COALESCE(s.plan_code, 'legacy') AS cur_plan_code,
-                        COALESCE(s.status, 'active') AS cur_status,
-                        s.trial_ends_at AS cur_trial_ends_at,
-                        s.current_period_end AS cur_current_period_end,
-                        s.grace_ends_at AS cur_grace_ends_at,
-                        COALESCE(s.cancel_at_period_end, false) AS cur_cancel_at_period_end
-                    FROM cafes c
-                    LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
-                    WHERE c.slug = ${slug}
-                    FOR UPDATE OF c
-                ),
-                eligible AS (
-                    SELECT locked.slug
-                    FROM locked
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM platform_audit_logs r WHERE r.reverts_log_id = ${params.logId}
+            try {
+                appliedRows = await sql`
+                    WITH locked AS (
+                        SELECT
+                            c.slug,
+                            s.id AS sub_id,
+                            COALESCE(s.plan_code, 'legacy') AS cur_plan_code,
+                            COALESCE(s.status, 'active') AS cur_status,
+                            s.trial_ends_at AS cur_trial_ends_at,
+                            s.current_period_end AS cur_current_period_end,
+                            s.grace_ends_at AS cur_grace_ends_at,
+                            COALESCE(s.cancel_at_period_end, false) AS cur_cancel_at_period_end,
+                            COALESCE(s.suspended_by_admin, false) AS cur_suspended_by_admin
+                        FROM cafes c
+                        LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
+                        WHERE c.slug = ${slug}
+                        FOR UPDATE OF c
+                    ),
+                    eligible AS (
+                        SELECT locked.slug
+                        FROM locked
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM platform_audit_logs r WHERE r.reverts_log_id = ${params.logId}
+                        )
+                          AND (${hasAfterHadSub} = false OR (locked.sub_id IS NOT NULL) = ${afterHadSub})
+                          AND locked.cur_plan_code = ${afterPlanCode}
+                          AND locked.cur_status = ${afterStatus}
+                          AND (${hasAfterTrial} = false OR locked.cur_trial_ends_at IS NOT DISTINCT FROM ${afterTrialIso}::timestamptz)
+                          AND (${hasAfterPeriodEnd} = false OR locked.cur_current_period_end IS NOT DISTINCT FROM ${afterPeriodEndIso}::timestamptz)
+                          AND (${hasAfterGraceEnd} = false OR locked.cur_grace_ends_at IS NOT DISTINCT FROM ${afterGraceEndIso}::timestamptz)
+                          AND (${hasAfterCancelAtEnd} = false OR locked.cur_cancel_at_period_end = ${afterCancelAtEnd})
+                          AND (${hasAfterSuspendedByAdmin} = false OR locked.cur_suspended_by_admin = ${afterSuspendedByAdmin})
+                    ),
+                    restored AS (
+                        INSERT INTO subscriptions (
+                            id, cafe_slug, plan_code, status,
+                            trial_ends_at, current_period_end, grace_ends_at, cancel_at_period_end,
+                            suspended_by_admin, updated_at
+                        )
+                        SELECT
+                            ${newSubId},
+                            eligible.slug,
+                            ${beforePlanCode},
+                            ${beforeStatus},
+                            ${hasBeforeTrial ? beforeTrialIso : null}::timestamptz,
+                            ${hasBeforePeriodEnd ? beforePeriodEndIso : null}::timestamptz,
+                            ${hasBeforeGraceEnd ? beforeGraceEndIso : null}::timestamptz,
+                            ${hasBeforeCancelAtEnd ? beforeCancelAtEnd : false},
+                            ${shouldUpdateSuspendedByAdmin ? targetSuspendedByAdmin : false},
+                            NOW()
+                        FROM eligible
+                        ON CONFLICT (cafe_slug) DO UPDATE SET
+                            plan_code = ${beforePlanCode},
+                            status = ${beforeStatus},
+                            trial_ends_at = CASE WHEN ${hasBeforeTrial} THEN ${beforeTrialIso}::timestamptz ELSE subscriptions.trial_ends_at END,
+                            current_period_end = CASE WHEN ${hasBeforePeriodEnd} THEN ${beforePeriodEndIso}::timestamptz ELSE subscriptions.current_period_end END,
+                            grace_ends_at = CASE WHEN ${hasBeforeGraceEnd} THEN ${beforeGraceEndIso}::timestamptz ELSE subscriptions.grace_ends_at END,
+                            cancel_at_period_end = CASE WHEN ${hasBeforeCancelAtEnd} THEN ${beforeCancelAtEnd} ELSE subscriptions.cancel_at_period_end END,
+                            suspended_by_admin = CASE WHEN ${shouldUpdateSuspendedByAdmin} THEN ${targetSuspendedByAdmin} ELSE subscriptions.suspended_by_admin END,
+                            updated_at = NOW()
+                        RETURNING cafe_slug
                     )
-                      AND (${hasAfterHadSub} = false OR (locked.sub_id IS NOT NULL) = ${afterHadSub})
-                      AND locked.cur_plan_code = ${afterPlanCode}
-                      AND locked.cur_status = ${afterStatus}
-                      AND (${hasAfterTrial} = false OR locked.cur_trial_ends_at IS NOT DISTINCT FROM ${afterTrialIso}::timestamptz)
-                      AND (${hasAfterPeriodEnd} = false OR locked.cur_current_period_end IS NOT DISTINCT FROM ${afterPeriodEndIso}::timestamptz)
-                      AND (${hasAfterGraceEnd} = false OR locked.cur_grace_ends_at IS NOT DISTINCT FROM ${afterGraceEndIso}::timestamptz)
-                      AND (${hasAfterCancelAtEnd} = false OR locked.cur_cancel_at_period_end = ${afterCancelAtEnd})
-                ),
-                restored AS (
-                    INSERT INTO subscriptions (
-                        id, cafe_slug, plan_code, status,
-                        trial_ends_at, current_period_end, grace_ends_at, cancel_at_period_end, updated_at
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
                     )
                     SELECT
-                        ${newSubId},
-                        eligible.slug,
-                        ${beforePlanCode},
-                        ${beforeStatus},
-                        ${hasBeforeTrial ? beforeTrialIso : null}::timestamptz,
-                        ${hasBeforePeriodEnd ? beforePeriodEndIso : null}::timestamptz,
-                        ${hasBeforeGraceEnd ? beforeGraceEndIso : null}::timestamptz,
-                        ${hasBeforeCancelAtEnd ? beforeCancelAtEnd : false},
-                        NOW()
-                    FROM eligible
-                    ON CONFLICT (cafe_slug) DO UPDATE SET
-                        plan_code = ${beforePlanCode},
-                        status = ${beforeStatus},
-                        trial_ends_at = CASE WHEN ${hasBeforeTrial} THEN ${beforeTrialIso}::timestamptz ELSE subscriptions.trial_ends_at END,
-                        current_period_end = CASE WHEN ${hasBeforePeriodEnd} THEN ${beforePeriodEndIso}::timestamptz ELSE subscriptions.current_period_end END,
-                        grace_ends_at = CASE WHEN ${hasBeforeGraceEnd} THEN ${beforeGraceEndIso}::timestamptz ELSE subscriptions.grace_ends_at END,
-                        cancel_at_period_end = CASE WHEN ${hasBeforeCancelAtEnd} THEN ${beforeCancelAtEnd} ELSE subscriptions.cancel_at_period_end END,
-                        updated_at = NOW()
-                    RETURNING cafe_slug
-                )
-                INSERT INTO platform_audit_logs (
-                    id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
-                )
-                SELECT
-                    ${revertAuditId},
-                    ${params.admin.id},
-                    ${params.admin.email},
-                    'revert',
-                    ${slug},
-                    ${params.ip},
-                    ${cleanReason},
-                    ${beforeJson}::jsonb,
-                    ${afterJson}::jsonb,
-                    ${params.logId}
-                FROM restored
-                RETURNING id
-            `;
+                        ${revertAuditId},
+                        ${params.admin.id},
+                        ${params.admin.email},
+                        'revert',
+                        ${slug},
+                        ${params.ip},
+                        ${cleanReason},
+                        ${beforeJson}::jsonb,
+                        ${afterJson}::jsonb,
+                        ${params.logId}
+                    FROM restored
+                    RETURNING id
+                `;
+            } catch (err: unknown) {
+                if ((err as { code?: string })?.code !== '42703') throw err;
+                appliedRows = await sql`
+                    WITH locked AS (
+                        SELECT
+                            c.slug,
+                            s.id AS sub_id,
+                            COALESCE(s.plan_code, 'legacy') AS cur_plan_code,
+                            COALESCE(s.status, 'active') AS cur_status,
+                            s.trial_ends_at AS cur_trial_ends_at,
+                            s.current_period_end AS cur_current_period_end,
+                            s.grace_ends_at AS cur_grace_ends_at,
+                            COALESCE(s.cancel_at_period_end, false) AS cur_cancel_at_period_end
+                        FROM cafes c
+                        LEFT JOIN subscriptions s ON s.cafe_slug = c.slug
+                        WHERE c.slug = ${slug}
+                        FOR UPDATE OF c
+                    ),
+                    eligible AS (
+                        SELECT locked.slug
+                        FROM locked
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM platform_audit_logs r WHERE r.reverts_log_id = ${params.logId}
+                        )
+                          AND (${hasAfterHadSub} = false OR (locked.sub_id IS NOT NULL) = ${afterHadSub})
+                          AND locked.cur_plan_code = ${afterPlanCode}
+                          AND locked.cur_status = ${afterStatus}
+                          AND (${hasAfterTrial} = false OR locked.cur_trial_ends_at IS NOT DISTINCT FROM ${afterTrialIso}::timestamptz)
+                          AND (${hasAfterPeriodEnd} = false OR locked.cur_current_period_end IS NOT DISTINCT FROM ${afterPeriodEndIso}::timestamptz)
+                          AND (${hasAfterGraceEnd} = false OR locked.cur_grace_ends_at IS NOT DISTINCT FROM ${afterGraceEndIso}::timestamptz)
+                          AND (${hasAfterCancelAtEnd} = false OR locked.cur_cancel_at_period_end = ${afterCancelAtEnd})
+                    ),
+                    restored AS (
+                        INSERT INTO subscriptions (
+                            id, cafe_slug, plan_code, status,
+                            trial_ends_at, current_period_end, grace_ends_at, cancel_at_period_end, updated_at
+                        )
+                        SELECT
+                            ${newSubId},
+                            eligible.slug,
+                            ${beforePlanCode},
+                            ${beforeStatus},
+                            ${hasBeforeTrial ? beforeTrialIso : null}::timestamptz,
+                            ${hasBeforePeriodEnd ? beforePeriodEndIso : null}::timestamptz,
+                            ${hasBeforeGraceEnd ? beforeGraceEndIso : null}::timestamptz,
+                            ${hasBeforeCancelAtEnd ? beforeCancelAtEnd : false},
+                            NOW()
+                        FROM eligible
+                        ON CONFLICT (cafe_slug) DO UPDATE SET
+                            plan_code = ${beforePlanCode},
+                            status = ${beforeStatus},
+                            trial_ends_at = CASE WHEN ${hasBeforeTrial} THEN ${beforeTrialIso}::timestamptz ELSE subscriptions.trial_ends_at END,
+                            current_period_end = CASE WHEN ${hasBeforePeriodEnd} THEN ${beforePeriodEndIso}::timestamptz ELSE subscriptions.current_period_end END,
+                            grace_ends_at = CASE WHEN ${hasBeforeGraceEnd} THEN ${beforeGraceEndIso}::timestamptz ELSE subscriptions.grace_ends_at END,
+                            cancel_at_period_end = CASE WHEN ${hasBeforeCancelAtEnd} THEN ${beforeCancelAtEnd} ELSE subscriptions.cancel_at_period_end END,
+                            updated_at = NOW()
+                        RETURNING cafe_slug
+                    )
+                    INSERT INTO platform_audit_logs (
+                        id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state, reverts_log_id
+                    )
+                    SELECT
+                        ${revertAuditId},
+                        ${params.admin.id},
+                        ${params.admin.email},
+                        'revert',
+                        ${slug},
+                        ${params.ip},
+                        ${cleanReason},
+                        ${beforeJson}::jsonb,
+                        ${afterJson}::jsonb,
+                        ${params.logId}
+                    FROM restored
+                    RETURNING id
+                `;
+            }
         }
     }
 

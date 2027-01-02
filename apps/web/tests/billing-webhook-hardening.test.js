@@ -19,6 +19,7 @@ vi.mock('@/lib/db', async () => {
 
 const { POST: webhookRoute } = await import('@/app/api/billing/webhook/route.js');
 const { PATCH: subscriptionPatch } = await import('@/app/api/superadmin/cafes/[slug]/subscription/route.js');
+const { POST: revertLogPost } = await import('@/app/api/superadmin/logs/[id]/revert/route.js');
 const { POST: platformLogin } = await import('@/app/api/superadmin/login/route.js');
 const { hashOrderToken } = await import('@/lib/paymentAudit');
 
@@ -237,5 +238,196 @@ describe('P1-3: Razorpay webhook hijack, replay timestamp fail-closed, manual su
         expect(afterReactivate.plan_code).toBe('starter');
         expect(afterReactivate.razorpay_subscription_id).toBe('sub_new_active');
         expect(new Date(afterReactivate.current_period_end).getTime()).toBe(newerEndSec * 1000);
+    });
+
+    it('syncs suspended_by_admin when reverting platform_suspend_cafe, platform_reactivate_cafe, and legacy snapshots', async () => {
+        const cafeSlug = 'BILLCAFE_REV';
+        const ownerHash = bcrypt.hashSync('CafeOwnerPass123!', 4);
+        await activeSql`
+            INSERT INTO cafes (id, slug, name, password, token_version)
+            VALUES ('c-bill-rev', ${cafeSlug}, 'Revert Sync Cafe', ${ownerHash}, 1)
+        `;
+        await activeSql`
+            INSERT INTO subscriptions (id, cafe_slug, plan_code, status, razorpay_subscription_id, current_period_end, suspended_by_admin)
+            VALUES ('sub-rev-1', ${cafeSlug}, 'starter', 'active', 'sub_rev_rzp', NOW() + INTERVAL '10 days', false)
+        `;
+
+        const adminHeaders = {
+            origin: 'http://localhost:3000',
+            cookie: `platform_token=${adminCookie}`,
+            'content-type': 'application/json',
+            'x-forwarded-for': '203.0.113.15',
+        };
+
+        // 1) Admin suspends cafe -> revert clear suspended_by_admin back to false
+        const suspRes = await subscriptionPatch(
+            new Request(`http://localhost:3000/api/superadmin/cafes/${cafeSlug}/subscription`, {
+                method: 'PATCH',
+                headers: adminHeaders,
+                body: JSON.stringify({ action: 'suspend', reason: 'Hold test one' }),
+            }),
+            { params: Promise.resolve({ slug: cafeSlug }) }
+        );
+        expect(suspRes.status).toBe(200);
+
+        const [suspendAudit] = await activeSql`
+            SELECT id, before_state, after_state
+            FROM platform_audit_logs
+            WHERE target_cafe_slug = ${cafeSlug} AND action = 'platform_suspend_cafe'
+            ORDER BY created_at DESC LIMIT 1
+        `;
+        expect(suspendAudit.before_state.suspendedByAdmin).toBe(false);
+        expect(suspendAudit.after_state.suspendedByAdmin).toBe(true);
+
+        const revertSuspRes = await revertLogPost(
+            new Request(`http://localhost:3000/api/superadmin/logs/${suspendAudit.id}/revert`, {
+                method: 'POST',
+                headers: adminHeaders,
+                body: JSON.stringify({ reason: 'Revert mistaken suspension' }),
+            }),
+            { params: Promise.resolve({ id: suspendAudit.id }) }
+        );
+        expect(revertSuspRes.status).toBe(200);
+
+        const [afterRevertSusp] = await activeSql`
+            SELECT status, suspended_by_admin FROM subscriptions WHERE cafe_slug = ${cafeSlug}
+        `;
+        expect(afterRevertSusp.status).toBe('active');
+        expect(afterRevertSusp.suspended_by_admin).toBe(false);
+
+        // 2) Re-suspend, reactivate, then revert reactivation -> must restore suspended_by_admin = true
+        //    so subscription.charged cannot auto-unsuspend!
+        const susp2Res = await subscriptionPatch(
+            new Request(`http://localhost:3000/api/superadmin/cafes/${cafeSlug}/subscription`, {
+                method: 'PATCH',
+                headers: adminHeaders,
+                body: JSON.stringify({ action: 'suspend', reason: 'Compliance lock two' }),
+            }),
+            { params: Promise.resolve({ slug: cafeSlug }) }
+        );
+        expect(susp2Res.status).toBe(200);
+
+        const reactRes = await subscriptionPatch(
+            new Request(`http://localhost:3000/api/superadmin/cafes/${cafeSlug}/subscription`, {
+                method: 'PATCH',
+                headers: adminHeaders,
+                body: JSON.stringify({ action: 'reactivate', reason: 'Premature reactivate' }),
+            }),
+            { params: Promise.resolve({ slug: cafeSlug }) }
+        );
+        expect(reactRes.status).toBe(200);
+
+        const [reactAudit] = await activeSql`
+            SELECT id, before_state, after_state
+            FROM platform_audit_logs
+            WHERE target_cafe_slug = ${cafeSlug} AND action = 'platform_reactivate_cafe'
+            ORDER BY created_at DESC LIMIT 1
+        `;
+        expect(reactAudit.before_state.suspendedByAdmin).toBe(true);
+        expect(reactAudit.after_state.suspendedByAdmin).toBe(false);
+
+        const revertReactRes = await revertLogPost(
+            new Request(`http://localhost:3000/api/superadmin/logs/${reactAudit.id}/revert`, {
+                method: 'POST',
+                headers: adminHeaders,
+                body: JSON.stringify({ reason: 'Restore admin suspension' }),
+            }),
+            { params: Promise.resolve({ id: reactAudit.id }) }
+        );
+        expect(revertReactRes.status).toBe(200);
+
+        const [afterRevertReact] = await activeSql`
+            SELECT status, suspended_by_admin FROM subscriptions WHERE cafe_slug = ${cafeSlug}
+        `;
+        expect(afterRevertReact.status).toBe('suspended');
+        expect(afterRevertReact.suspended_by_admin).toBe(true);
+
+        const chargeAfterRevertRes = await webhookRoute(
+            makeWebhookReq(
+                {
+                    event: 'subscription.charged',
+                    payload: {
+                        subscription: {
+                            entity: {
+                                id: 'sub_rev_rzp',
+                                current_end: Math.floor(Date.now() / 1000) + 20 * 86400,
+                                notes: { cafe_slug: cafeSlug },
+                            },
+                        },
+                    },
+                },
+                { eventId: 'evt_charge_after_revert_react', timestampOffsetSec: 15 }
+            )
+        );
+        expect(chargeAfterRevertRes.status).toBe(200);
+        const chargeAfterRevertBody = await chargeAfterRevertRes.json();
+        expect(chargeAfterRevertBody.status).toBe('suspended');
+        expect(chargeAfterRevertBody.suspendedByAdmin).toBe(true);
+
+        // 3) Legacy pre-PR #19 audit log snapshots missing suspendedByAdmin still revert cleanly
+        const legacySuspendLogId = 'legacy-susp-log-1';
+        await activeSql`
+            UPDATE subscriptions SET status = 'suspended', suspended_by_admin = true WHERE cafe_slug = ${cafeSlug}
+        `;
+        await activeSql`
+            INSERT INTO platform_audit_logs (
+                id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state
+            ) VALUES (
+                ${legacySuspendLogId},
+                'pa-1',
+                'admin@cafechaska.test',
+                'platform_suspend_cafe',
+                ${cafeSlug},
+                '203.0.113.15',
+                'Legacy suspend snapshot',
+                ${JSON.stringify({ hadSubscriptionRow: true, planCode: 'starter', status: 'active' })}::jsonb,
+                ${JSON.stringify({ hadSubscriptionRow: true, planCode: 'starter', status: 'suspended' })}::jsonb
+            )
+        `;
+        const legacySuspRevertRes = await revertLogPost(
+            new Request(`http://localhost:3000/api/superadmin/logs/${legacySuspendLogId}/revert`, {
+                method: 'POST',
+                headers: adminHeaders,
+                body: JSON.stringify({ reason: 'Revert legacy suspend' }),
+            }),
+            { params: Promise.resolve({ id: legacySuspendLogId }) }
+        );
+        expect(legacySuspRevertRes.status).toBe(200);
+        const [afterLegacySuspRevert] = await activeSql`
+            SELECT status, suspended_by_admin FROM subscriptions WHERE cafe_slug = ${cafeSlug}
+        `;
+        expect(afterLegacySuspRevert.status).toBe('active');
+        expect(afterLegacySuspRevert.suspended_by_admin).toBe(false);
+
+        const legacyReactLogId = 'legacy-react-log-1';
+        await activeSql`
+            INSERT INTO platform_audit_logs (
+                id, admin_id, admin_email, action, target_cafe_slug, ip, details, before_state, after_state
+            ) VALUES (
+                ${legacyReactLogId},
+                'pa-1',
+                'admin@cafechaska.test',
+                'platform_reactivate_cafe',
+                ${cafeSlug},
+                '203.0.113.15',
+                'Legacy reactivate snapshot',
+                ${JSON.stringify({ hadSubscriptionRow: true, planCode: 'starter', status: 'suspended' })}::jsonb,
+                ${JSON.stringify({ hadSubscriptionRow: true, planCode: 'starter', status: 'active' })}::jsonb
+            )
+        `;
+        const legacyReactRevertRes = await revertLogPost(
+            new Request(`http://localhost:3000/api/superadmin/logs/${legacyReactLogId}/revert`, {
+                method: 'POST',
+                headers: adminHeaders,
+                body: JSON.stringify({ reason: 'Revert legacy reactivate' }),
+            }),
+            { params: Promise.resolve({ id: legacyReactLogId }) }
+        );
+        expect(legacyReactRevertRes.status).toBe(200);
+        const [afterLegacyReactRevert] = await activeSql`
+            SELECT status, suspended_by_admin FROM subscriptions WHERE cafe_slug = ${cafeSlug}
+        `;
+        expect(afterLegacyReactRevert.status).toBe('suspended');
+        expect(afterLegacyReactRevert.suspended_by_admin).toBe(true);
     });
 });

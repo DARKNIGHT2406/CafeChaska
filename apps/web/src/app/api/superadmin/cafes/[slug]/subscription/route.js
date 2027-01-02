@@ -344,11 +344,13 @@ export async function PATCH(request, context) {
                 currentPeriodEnd: current.current_period_end || null,
                 graceEndsAt: current.grace_ends_at || null,
                 cancelAtPeriodEnd: Boolean(current.cancel_at_period_end),
+                suspendedByAdmin: Boolean(current.suspended_by_admin),
             };
             const afterState = {
                 ...beforeState,
                 hadSubscriptionRow: true,
                 status: 'suspended',
+                suspendedByAdmin: true,
             };
 
             const subId = crypto.randomUUID();
@@ -540,6 +542,7 @@ export async function PATCH(request, context) {
             currentPeriodEnd: current.current_period_end || null,
             graceEndsAt: current.grace_ends_at || null,
             cancelAtPeriodEnd: Boolean(current.cancel_at_period_end),
+            suspendedByAdmin: Boolean(current.suspended_by_admin),
         };
 
         const shouldDeleteRow = !paymentOccurredWhileSuspended && (
@@ -557,6 +560,7 @@ export async function PATCH(request, context) {
                   currentPeriodEnd: null,
                   graceEndsAt: null,
                   cancelAtPeriodEnd: false,
+                  suspendedByAdmin: false,
               }
             : {
                   hadSubscriptionRow: true,
@@ -574,6 +578,7 @@ export async function PATCH(request, context) {
                       : (savedBefore?.currentPeriodEnd ?? current.current_period_end ?? null),
                   graceEndsAt: hasNewerPaidPeriod ? null : (savedBefore?.graceEndsAt ?? current.grace_ends_at ?? null),
                   cancelAtPeriodEnd: Boolean(savedBefore?.cancelAtPeriodEnd ?? current.cancel_at_period_end),
+                  suspendedByAdmin: false,
               };
 
         const auditId = crypto.randomUUID();

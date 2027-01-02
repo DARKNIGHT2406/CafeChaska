@@ -80,16 +80,29 @@ export async function GET(request, context) {
         }
         const cafe = cafeRows[0];
         const safeSlug = String(cafe.slug).replace(/[^a-zA-Z0-9_-]/g, '');
-        const range = { slug, fromIso, toIso };
+        const rawLimit = searchParams.get('limit');
+        const rawOffset = searchParams.get('offset');
+        const parsedLimit = rawLimit !== null && rawLimit !== '' ? Number(rawLimit) : undefined;
+        const parsedOffset = rawOffset !== null && rawOffset !== '' ? Number(rawOffset) : 0;
+        const cleanOffset = Number.isInteger(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
+        const range = {
+            slug,
+            fromIso,
+            toIso,
+            ...(parsedLimit !== undefined ? { limit: parsedLimit } : {}),
+            offset: cleanOffset,
+        };
 
         let summary = {};
         let rows = [];
+        let pagination = { limit: 1000, offset: cleanOffset, returned: 0, hasMore: false, truncated: false, nextOffset: null };
         let csvText = '';
 
         if (reportType === 'orders') {
             const result = await queryOrdersReport(sql, range);
             rows = result.rows;
             summary = result.summary;
+            pagination = result.pagination;
             if (format === 'csv') csvText = buildOrdersReportCsv(rows);
         } else if (reportType === 'gst') {
             const result = await queryGstReport(
@@ -104,19 +117,23 @@ export async function GET(request, context) {
             );
             rows = result.rows;
             summary = result.summary;
+            pagination = result.pagination;
             if (format === 'csv') csvText = buildGstReportCsv(rows);
         } else if (reportType === 'day_wise') {
             const result = await queryDayWiseReport(sql, range);
             rows = result.rows;
             summary = result.summary;
+            pagination = result.pagination;
             if (format === 'csv') csvText = buildDayWiseReportCsv(rows);
         } else if (reportType === 'item_wise') {
             const result = await queryItemWiseReport(sql, range);
             rows = result.rows;
             summary = result.summary;
+            pagination = result.pagination;
             if (format === 'csv') csvText = buildItemWiseReportCsv(rows);
         } else {
-            const [quota, utilRows] = await Promise.all([
+            const utilLimit = Number.isInteger(parsedLimit) && parsedLimit >= 1 ? Math.min(parsedLimit, 1000) : 1000;
+            const [quota, rawUtilRows] = await Promise.all([
                 getCafeQrQuota(sql, slug),
                 sql`
                     SELECT
@@ -148,9 +165,12 @@ export async function GET(request, context) {
                     WHERE t.cafe_id = ${slug}
                     GROUP BY t.id, t.table_number
                     ORDER BY t.table_number ASC
-                    LIMIT 1000
+                    LIMIT ${utilLimit + 1} OFFSET ${cleanOffset}
                 `,
             ]);
+
+            const utilTruncated = rawUtilRows.length > utilLimit;
+            const utilRows = utilTruncated ? rawUtilRows.slice(0, utilLimit) : rawUtilRows;
 
             rows = utilRows.map((r) => ({
                 tableId: String(r.table_id),
@@ -170,6 +190,14 @@ export async function GET(request, context) {
                 totalOrdersInRange: rows.reduce((acc, r) => acc + r.totalOrders, 0),
                 totalPaidRevenuePaise: rows.reduce((acc, r) => acc + r.paidRevenuePaise, 0),
             };
+            pagination = {
+                limit: utilLimit,
+                offset: cleanOffset,
+                returned: rows.length,
+                hasMore: utilTruncated,
+                truncated: utilTruncated,
+                nextOffset: utilTruncated ? cleanOffset + utilLimit : null,
+            };
 
             if (format === 'csv') {
                 csvText = buildQrUtilizationReportCsv(rows);
@@ -178,6 +206,14 @@ export async function GET(request, context) {
 
         const dateTag = [rawFrom, rawTo].filter(Boolean).join('_').replace(/[^a-zA-Z0-9_-]/g, '');
         const baseName = `cafechaska-${safeSlug}-${reportType}${dateTag ? `-${dateTag}` : ''}`;
+        const paginationHeaders = {
+            'Cache-Control': 'private, no-store',
+            'X-Report-Truncated': pagination.truncated ? 'true' : 'false',
+            'X-Report-Limit': String(pagination.limit),
+            'X-Report-Offset': String(pagination.offset),
+            'X-Report-Returned': String(pagination.returned),
+            ...(pagination.nextOffset !== null ? { 'X-Report-Next-Offset': String(pagination.nextOffset) } : {}),
+        };
 
         if (format === 'csv') {
             return new NextResponse(csvText, {
@@ -185,7 +221,7 @@ export async function GET(request, context) {
                 headers: {
                     'Content-Type': 'text/csv; charset=utf-8',
                     'Content-Disposition': `attachment; filename="${baseName}.csv"`,
-                    'Cache-Control': 'no-store',
+                    ...paginationHeaders,
                 },
             });
         }
@@ -202,6 +238,7 @@ export async function GET(request, context) {
                 to: rawTo || null,
             },
             summary,
+            pagination,
             rows,
         };
 
@@ -211,12 +248,12 @@ export async function GET(request, context) {
                 headers: {
                     'Content-Type': 'application/json; charset=utf-8',
                     'Content-Disposition': `attachment; filename="${baseName}.json"`,
-                    'Cache-Control': 'no-store',
+                    ...paginationHeaders,
                 },
             });
         }
 
-        return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
+        return NextResponse.json(payload, { headers: paginationHeaders });
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/cafes/[slug]/reports', message: 'Platform cafe report error' });
         return NextResponse.json({ message: 'Failed to generate cafe report' }, { status: 500 });

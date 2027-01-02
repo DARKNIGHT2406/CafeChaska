@@ -158,6 +158,13 @@ export default function CafeReportsTab({ slug, onNotify }) {
                 </div>
             </form>
 
+            {report?.pagination?.truncated && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                    Showing the first {report.pagination.returned} rows (report limit reached). Narrow the From/To dates or request{' '}
+                    <code>offset={report.pagination.nextOffset}</code> to retrieve remaining records.
+                </div>
+            )}
+
             {report && activeType === 'orders' && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="bg-white rounded-2xl border border-wood/15 p-4 shadow-sm">

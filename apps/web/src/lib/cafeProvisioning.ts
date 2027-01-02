@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isReservedCafeSlug } from '@/lib/cafeValidation';
 import { validateNewPassword } from '@/lib/passwordPolicy';
 
 export function toCafeSlugBase(cafeName: string): string {
@@ -7,7 +8,10 @@ export function toCafeSlugBase(cafeName: string): string {
         .replace(/[^A-Z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 28);
-    return clean.length >= 3 ? clean : `CAFE-${clean || 'NEW'}`.slice(0, 28);
+    if (clean.length >= 3 && !isReservedCafeSlug(clean)) {
+        return clean;
+    }
+    return `CAFE-${clean || 'NEW'}`.slice(0, 28);
 }
 
 export async function generateUniqueCafeSlug(

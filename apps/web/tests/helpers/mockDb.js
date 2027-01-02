@@ -257,6 +257,19 @@ export function createMockSql(state) {
             return cafe ? [{ token_version: cafe.token_version ?? 1 }] : [];
         }
 
+        // Schema capability probe
+        if (q.includes("to_regclass('public.cafe_users')")) {
+            return [{ has_cafe_users: true, has_subscriptions: true, has_audit_logs: true }];
+        }
+
+        // Plans & Subscriptions (Phase 3 / Register)
+        if (q.startsWith('SELECT code FROM plans')) {
+            return [{ code: 'starter' }];
+        }
+        if (q.startsWith('INSERT INTO subscriptions')) {
+            return [{ id: values[0] }];
+        }
+
         // Cafes select
         if (q.includes('FROM cafes WHERE slug =')) {
             const cafe = state.cafes.find((c) => c.slug === values[0]);

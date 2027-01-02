@@ -1,15 +1,25 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import LegalFooter from '@/components/LegalFooter';
 import { API_URL } from '@/config';
+import { CAPTCHA_PROVIDERS, evaluateClientCaptchaSubmission } from '@/lib/signupCaptcha';
 
 export default function SignupPage() {
     const router = useRouter();
     const [checkingStatus, setCheckingStatus] = useState(true);
     const [signupEnabled, setSignupEnabled] = useState(false);
+    const [captchaRequired, setCaptchaRequired] = useState(false);
+    const [captchaSiteKey, setCaptchaSiteKey] = useState(process.env.NEXT_PUBLIC_CAPTCHA_SITE_KEY || '');
+    const [captchaProvider, setCaptchaProvider] = useState(process.env.NEXT_PUBLIC_CAPTCHA_PROVIDER || 'turnstile');
+    const [captchaMisconfigured, setCaptchaMisconfigured] = useState(false);
+    const [captchaConfigError, setCaptchaConfigError] = useState('');
+    const [captchaLoadError, setCaptchaLoadError] = useState('');
+    const [captchaToken, setCaptchaToken] = useState('');
+    const captchaContainerRef = useRef(null);
+    const captchaWidgetIdRef = useRef(null);
     const [step, setStep] = useState('form'); // 'form' | 'verify'
     const [createdSlug, setCreatedSlug] = useState('');
     const [cafeName, setCafeName] = useState('');
@@ -33,7 +43,20 @@ export default function SignupPage() {
                 const res = await fetch(`${API_URL}/api/auth/signup`);
                 const data = await res.json().catch(() => ({}));
                 if (active) {
+                    const required = Boolean(data?.captchaRequired ?? data?.captchaEnabled);
+                    const serverSiteKey = typeof data?.captchaSiteKey === 'string' ? data.captchaSiteKey.trim() : '';
+                    const resolvedSiteKey = serverSiteKey || (process.env.NEXT_PUBLIC_CAPTCHA_SITE_KEY || '').trim();
                     setSignupEnabled(Boolean(data?.signupEnabled));
+                    setCaptchaRequired(required);
+                    setCaptchaSiteKey(resolvedSiteKey);
+                    setCaptchaProvider(data?.captchaProvider || process.env.NEXT_PUBLIC_CAPTCHA_PROVIDER || 'turnstile');
+                    setCaptchaMisconfigured(Boolean(data?.captchaMisconfigured || (required && !resolvedSiteKey)));
+                    setCaptchaConfigError(
+                        data?.captchaConfigError ||
+                            (required && !resolvedSiteKey
+                                ? 'CAPTCHA verification is enabled on the server, but NEXT_PUBLIC_CAPTCHA_SITE_KEY is missing.'
+                                : '')
+                    );
                 }
             } catch {
                 if (active) setSignupEnabled(false);
@@ -45,11 +68,119 @@ export default function SignupPage() {
         return () => { active = false; };
     }, []);
 
+    useEffect(() => {
+        if (!signupEnabled || step !== 'form' || !captchaRequired || !captchaSiteKey || captchaMisconfigured) {
+            return;
+        }
+        const providerCfg = CAPTCHA_PROVIDERS[captchaProvider] || CAPTCHA_PROVIDERS.turnstile;
+        let cancelled = false;
+        let scriptEl = null;
+
+        const resetContainer = () => {
+            setCaptchaToken('');
+            try {
+                const api = typeof window !== 'undefined' ? window[providerCfg.globalKey] : null;
+                if (api && typeof api.reset === 'function' && captchaWidgetIdRef.current !== null) {
+                    api.reset(captchaWidgetIdRef.current);
+                }
+            } catch {
+                // Ignore provider widget reset error
+            }
+        };
+
+        const renderWidget = () => {
+            if (cancelled || !captchaContainerRef.current) return;
+            const api = typeof window !== 'undefined' ? window[providerCfg.globalKey] : null;
+            if (!api || typeof api.render !== 'function') return;
+            captchaContainerRef.current.innerHTML = '';
+            try {
+                if (providerCfg.id === 'recaptcha' && typeof api.ready === 'function') {
+                    api.ready(() => {
+                        if (cancelled || !captchaContainerRef.current) return;
+                        captchaWidgetIdRef.current = api.render(captchaContainerRef.current, {
+                            sitekey: captchaSiteKey,
+                            callback: (token) => { if (!cancelled) setCaptchaToken(String(token || '')); },
+                            'expired-callback': () => { if (!cancelled) setCaptchaToken(''); },
+                            'error-callback': () => {
+                                if (!cancelled) {
+                                    setCaptchaToken('');
+                                    setCaptchaLoadError('Verification widget encountered an error. Please reload.');
+                                }
+                            },
+                        });
+                    });
+                } else {
+                    captchaWidgetIdRef.current = api.render(captchaContainerRef.current, {
+                        sitekey: captchaSiteKey,
+                        callback: (token) => { if (!cancelled) setCaptchaToken(String(token || '')); },
+                        'expired-callback': () => { if (!cancelled) setCaptchaToken(''); },
+                        'error-callback': () => {
+                            if (!cancelled) {
+                                setCaptchaToken('');
+                                setCaptchaLoadError('Verification widget encountered an error. Please reload.');
+                            }
+                        },
+                    });
+                }
+                setCaptchaLoadError('');
+            } catch {
+                setCaptchaLoadError('Could not initialize security verification widget.');
+            }
+        };
+
+        if (typeof window !== 'undefined' && window[providerCfg.globalKey]) {
+            renderWidget();
+            return () => {
+                cancelled = true;
+                resetContainer();
+            };
+        }
+
+        const existing = typeof document !== 'undefined'
+            ? document.querySelector(`script[src="${providerCfg.scriptSrc}"]`)
+            : null;
+        if (existing) {
+            existing.addEventListener('load', renderWidget);
+        } else if (typeof document !== 'undefined') {
+            scriptEl = document.createElement('script');
+            scriptEl.src = providerCfg.scriptSrc;
+            scriptEl.async = true;
+            scriptEl.defer = true;
+            scriptEl.addEventListener('load', renderWidget);
+            scriptEl.addEventListener('error', () => {
+                if (!cancelled) {
+                    setCaptchaLoadError(
+                        `Could not load ${providerCfg.label} widget. If CSP is strict, verify script-src & frame-src configuration.`
+                    );
+                }
+            });
+            document.head.appendChild(scriptEl);
+        }
+
+        return () => {
+            cancelled = true;
+            if (existing) existing.removeEventListener('load', renderWidget);
+            resetContainer();
+        };
+    }, [signupEnabled, step, captchaRequired, captchaSiteKey, captchaProvider, captchaMisconfigured]);
+
     const handleSignup = async (e) => {
         e.preventDefault();
-        setSubmitting(true);
         setError('');
         setMessage('');
+
+        const captchaCheck = evaluateClientCaptchaSubmission({
+            captchaRequired,
+            captchaSiteKey,
+            captchaMisconfigured,
+            captchaToken,
+        });
+        if (!captchaCheck.ok) {
+            setError(captchaCheck.message);
+            return;
+        }
+
+        setSubmitting(true);
         try {
             const res = await fetch(`${API_URL}/api/auth/signup`, {
                 method: 'POST',
@@ -62,11 +193,20 @@ export default function SignupPage() {
                     phone,
                     password,
                     acceptTerms,
+                    ...(captchaRequired ? { captchaToken: captchaCheck.token } : {}),
                 }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
                 setError(data.message || 'Unable to create cafe account');
+                if (captchaRequired) {
+                    setCaptchaToken('');
+                    const providerCfg = CAPTCHA_PROVIDERS[captchaProvider] || CAPTCHA_PROVIDERS.turnstile;
+                    const api = typeof window !== 'undefined' ? window[providerCfg.globalKey] : null;
+                    if (api && typeof api.reset === 'function' && captchaWidgetIdRef.current !== null) {
+                        try { api.reset(captchaWidgetIdRef.current); } catch {}
+                    }
+                }
                 return;
             }
             const slug = data?.cafe?.slug || '';
@@ -321,13 +461,32 @@ export default function SignupPage() {
                             </span>
                         </label>
 
+                        {captchaRequired && (
+                            <div className="space-y-2">
+                                {captchaMisconfigured || !captchaSiteKey ? (
+                                    <div role="alert" className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                                        {captchaConfigError || 'CAPTCHA is enabled on the server, but client site key configuration is missing.'}
+                                    </div>
+                                ) : (
+                                    <div>
+                                        <div ref={captchaContainerRef} className="min-h-[65px] flex items-center justify-center" />
+                                        {captchaLoadError && (
+                                            <p role="alert" className="text-xs text-red-600 mt-1 text-center">
+                                                {captchaLoadError}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
                         {error && (
                             <div className="text-red-600 text-sm text-center bg-red-50 p-2 rounded">{error}</div>
                         )}
 
                         <button
                             type="submit"
-                            disabled={submitting}
+                            disabled={submitting || (captchaRequired && (captchaMisconfigured || !captchaSiteKey || !captchaToken))}
                             className="w-full bg-wood text-cream py-3 rounded-lg font-medium hover:opacity-90 disabled:opacity-60"
                         >
                             {submitting ? 'Creating Cafe...' : 'Create Cafe Account'}

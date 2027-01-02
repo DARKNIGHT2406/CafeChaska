@@ -97,7 +97,11 @@ export async function POST(request, context) {
             }
             deltaQty = -conv.baseQuantity;
             ledgerReason = 'wastage';
-        } else if (action === 'physical_count') {
+        }
+
+        let ledgerId = crypto.randomUUID();
+        let updatedRows;
+        if (action === 'physical_count') {
             const conv = convertToBaseUnit({
                 quantity: body.actualStock,
                 inputUnit: body.inputUnit || baseUnit,
@@ -107,38 +111,55 @@ export async function POST(request, context) {
             if (!conv.valid) {
                 return NextResponse.json({ message: conv.error }, { status: 400 });
             }
+            const actualStock = conv.baseQuantity;
+            ledgerReason = 'physical_adjustment';
+
+            // Lock the ingredient row inside one atomic CTE so concurrent purchases/deductions cannot skew variance.
+            updatedRows = await sql`
+                WITH locked AS (
+                    SELECT id, ROUND(current_stock::numeric, 3) AS prev_stock
+                    FROM ingredients
+                    WHERE id = ${ingredientId} AND cafe_id = ${cafeId}
+                    FOR UPDATE
+                ),
+                upd AS (
+                    UPDATE ingredients i
+                    SET current_stock = ROUND(${actualStock}::numeric, 3), updated_at = NOW()
+                    FROM locked
+                    WHERE i.id = locked.id AND i.cafe_id = ${cafeId}
+                    RETURNING
+                        i.id, i.cafe_id, i.name, i.base_unit, i.current_stock, i.low_stock_threshold, i.updated_at,
+                        locked.prev_stock,
+                        ROUND((${actualStock}::numeric - locked.prev_stock)::numeric, 3) AS variance_qty
+                ),
+                ledger AS (
+                    INSERT INTO stock_ledger (
+                        id, cafe_id, ingredient_id, change_qty, balance_after, reason, ref_id, notes, created_by
+                    )
+                    SELECT
+                        ${ledgerId}, ${cafeId}, upd.id, upd.variance_qty, upd.current_stock,
+                        'physical_adjustment', ${refId},
+                        COALESCE(
+                            NULLIF(${notes}, ''),
+                            'Physical count (' || CASE WHEN upd.variance_qty = 0 THEN 'matched' WHEN upd.variance_qty < 0 THEN 'shortage' ELSE 'excess' END || ')'
+                        ),
+                        ${actorLabel}
+                    FROM upd
+                    RETURNING id
+                )
+                SELECT * FROM upd
+            `;
+
+            if (updatedRows.length === 0) {
+                return NextResponse.json({ message: 'Ingredient not found' }, { status: 404 });
+            }
             varianceReport = computeStockVariance({
-                theoreticalStock: Number(ing.current_stock),
-                actualStock: conv.baseQuantity,
+                theoreticalStock: Number(updatedRows[0].prev_stock),
+                actualStock,
             });
             deltaQty = varianceReport.variance;
-            ledgerReason = 'physical_adjustment';
-        }
-
-        const ledgerId = crypto.randomUUID();
-        let updatedRows;
-        await sql.transaction((tx) => {
-            if (action === 'physical_count') {
-                return [
-                    tx`
-                        UPDATE ingredients
-                        SET current_stock = ${varianceReport.actualStock}, updated_at = NOW()
-                        WHERE id = ${ingredientId} AND cafe_id = ${cafeId}
-                        RETURNING id, cafe_id, name, base_unit, current_stock, low_stock_threshold, updated_at
-                    `,
-                    tx`
-                        INSERT INTO stock_ledger (
-                            id, cafe_id, ingredient_id, change_qty, balance_after, reason, ref_id, notes, created_by
-                        )
-                        VALUES (
-                            ${ledgerId}, ${cafeId}, ${ingredientId}, ${deltaQty}, ${varianceReport.actualStock},
-                            'physical_adjustment', ${refId}, ${notes || `Physical count (${varianceReport.status})`}, ${actorLabel}
-                        )
-                    `,
-                ];
-            }
-
-            return [
+        } else {
+            await sql.transaction((tx) => [
                 tx`
                     UPDATE ingredients
                     SET current_stock = ROUND((current_stock + ${deltaQty})::numeric, 3), updated_at = NOW()
@@ -155,10 +176,10 @@ export async function POST(request, context) {
                     FROM ingredients
                     WHERE id = ${ingredientId} AND cafe_id = ${cafeId}
                 `,
-            ];
-        }).then((res) => {
-            updatedRows = res[0] || [];
-        });
+            ]).then((res) => {
+                updatedRows = res[0] || [];
+            });
+        }
 
         await recordCafeAudit(sql, {
             cafeSlug: cafeId,

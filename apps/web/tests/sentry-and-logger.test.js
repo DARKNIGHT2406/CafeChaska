@@ -183,6 +183,32 @@ describe('Phase 1: Sentry scrubber and structured logger privacy guards', () => 
             const forwarded = captureExceptionMock.mock.calls[0][0];
             expect(forwarded.message).not.toContain('eyJhbGciOiJIUzI1NiJ9');
             expect(setContextMock).not.toHaveBeenCalled();
+
+            // 4) Scrubs TOTP/backup/PIN/key/compound code secrets while keeping benign exact codes intact
+            const scrubbed = scrubSentryEvent({
+                extra: {
+                    totpSecret: 'JBSWY3DPEHPK3PXP',
+                    backupCode: 'ABCD-1234',
+                    backupCodes: ['1111-2222'],
+                    pinCode: '9988',
+                    manualEntryKey: 'SECRETKEY123',
+                    verifyCode: '654321',
+                    statusCode: 401,
+                    planCode: 'starter',
+                    code: 'ECONNREFUSED',
+                },
+            });
+            expect(scrubbed.extra).toEqual({
+                totpSecret: '[REDACTED]',
+                backupCode: '[REDACTED]',
+                backupCodes: '[REDACTED]',
+                pinCode: '[REDACTED]',
+                manualEntryKey: '[REDACTED]',
+                verifyCode: '[REDACTED]',
+                statusCode: 401,
+                planCode: 'starter',
+                code: 'ECONNREFUSED',
+            });
         } finally {
             warnSpy.mockRestore();
             errSpy.mockRestore();

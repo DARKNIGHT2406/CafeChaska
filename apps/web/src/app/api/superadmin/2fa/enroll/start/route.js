@@ -132,11 +132,14 @@ export async function POST(request) {
 
         await clearPersistentRateLimit(sql, request, pwLimit);
 
-        return NextResponse.json({
-            qrDataUrl,
-            manualEntryKey: secret,
-            otpauthUri,
-        });
+        return NextResponse.json(
+            {
+                qrDataUrl,
+                manualEntryKey: secret,
+                otpauthUri,
+            },
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/2fa/enroll/start', message: 'Platform 2FA enroll start error' });
         return NextResponse.json({ message: 'Failed to start two-factor setup' }, { status: 500 });

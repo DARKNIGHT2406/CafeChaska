@@ -20,7 +20,7 @@ export async function GET(request, context) {
         if (!cafe) {
             return NextResponse.json({ message: 'Cafe not found' }, { status: 404 });
         }
-        return NextResponse.json({ cafe });
+        return NextResponse.json({ cafe }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/cafe/[cafeId]', message: 'Get cafe by id error' });
         return NextResponse.json({ message: 'Failed to load cafe settings' }, { status: 500 });
@@ -53,7 +53,7 @@ export async function PATCH(request, context) {
         if (result.error) {
             return NextResponse.json({ message: result.error }, { status: result.status });
         }
-        return NextResponse.json({ cafe: result.cafe });
+        return NextResponse.json({ cafe: result.cafe }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/cafe/[cafeId]', message: 'Update cafe by id error' });
         return NextResponse.json({ message: 'Failed to update cafe settings' }, { status: 500 });

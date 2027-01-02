@@ -59,6 +59,7 @@ export async function POST(request) {
         const rzpSub = await getRazorpayTransport().createSubscription({
             planId: razorpayPlanId,
             totalCount: 120,
+            cafeId: auth.cafe.id,
             cafeSlug: auth.cafe.slug,
             planCode: plan.code,
             ownerEmail: auth.user.email || undefined,
@@ -88,7 +89,7 @@ export async function POST(request) {
             targetType: 'subscription',
             targetId: rzpSub.id,
             ip: getClientIp(request),
-            details: `plan=${plan.code}`,
+            details: `plan=${plan.code};cafeId=${auth.cafe.id}`,
         });
 
         return NextResponse.json({

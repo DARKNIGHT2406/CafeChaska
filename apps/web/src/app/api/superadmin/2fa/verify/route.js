@@ -247,16 +247,19 @@ export async function POST(request) {
             tokenVersion: admin.tokenVersion,
         });
 
-        const response = NextResponse.json({
-            ok: true,
-            admin: {
-                id: admin.id,
-                email: admin.email,
-                name: admin.name,
-                role: admin.role,
-                totpEnabled: true,
+        const response = NextResponse.json(
+            {
+                ok: true,
+                admin: {
+                    id: admin.id,
+                    email: admin.email,
+                    name: admin.name,
+                    role: admin.role,
+                    totpEnabled: true,
+                },
             },
-        });
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
         return attachPlatformCookie(response, sessionToken, request);
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/2fa/verify', message: 'Platform 2FA verify error' });

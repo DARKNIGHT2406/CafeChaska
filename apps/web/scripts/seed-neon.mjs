@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import { pathToFileURL } from 'node:url';
 import { neon } from '@neondatabase/serverless';
-import { assertAppEnvLabel, confirmDatabaseWrite } from './dbSafetyPrompt.mjs';
+import { assertAppEnvLabel, confirmDatabaseWrite, getCliFlagValue } from './dbSafetyPrompt.mjs';
+import { resolveRepoRoot, validateOutFilePath } from './reset-default-passwords.mjs';
 
 function loadEnvLocal() {
     const envPath = path.join(process.cwd(), '.env.local');
@@ -25,19 +27,53 @@ function loadEnvLocal() {
     }
 }
 
-loadEnvLocal();
-
-const seedEnvLabel = assertAppEnvLabel({ operationType: 'seed' });
-
-const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-if (!dbUrl) {
-    console.error('DATABASE_URL missing in environment or .env.local');
-    process.exit(1);
+export function parseSeedCliArgs(argv = process.argv, repoRoot = resolveRepoRoot()) {
+    const printPasswords = argv.includes('--print-passwords');
+    const rawOutFile = getCliFlagValue(argv, '--out-file');
+    const outFile = rawOutFile ? validateOutFilePath(rawOutFile, repoRoot) : '';
+    return { printPasswords, outFile };
 }
 
-const sql = neon(dbUrl);
+export function formatSeedOutputSummary(generatedCredentials, { outFile = '', printPasswords = false } = {}) {
+    if (outFile) {
+        fs.mkdirSync(path.dirname(outFile), { recursive: true, mode: 0o700 });
+        const payload = generatedCredentials.map((cred) => JSON.stringify(cred)).join('\n') + '\n';
+        fs.writeFileSync(outFile, payload, { encoding: 'utf8', mode: 0o600 });
+        try {
+            fs.chmodSync(outFile, 0o600);
+        } catch {
+            // Best-effort POSIX permissions enforcement
+        }
+    }
 
-async function run() {
+    if (printPasswords) {
+        return {
+            header: 'Generated credentials (--print-passwords opted in; store securely):',
+            lines: generatedCredentials.map((cred) => `${cred.slug}: ${cred.password}`),
+        };
+    }
+
+    return {
+        header: outFile
+            ? `Generated credentials written with mode 0600 to ${outFile} (redacted from stdout):`
+            : 'Generated credentials redacted from stdout (re-run with --out-file=<external-path> or --print-passwords to inspect):',
+        lines: generatedCredentials.map((cred) => `${cred.slug}: [REDACTED]`),
+    };
+}
+
+async function run(argv = process.argv) {
+    loadEnvLocal();
+    const seedEnvLabel = assertAppEnvLabel({ operationType: 'seed' });
+    const { printPasswords, outFile } = parseSeedCliArgs(argv);
+
+    const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+    if (!dbUrl) {
+        console.error('DATABASE_URL missing in environment or .env.local');
+        process.exit(1);
+    }
+
+    const sql = neon(dbUrl);
+
     await confirmDatabaseWrite({
         dbUrl,
         actionLabel: `seed demo data (${seedEnvLabel})`,
@@ -185,13 +221,17 @@ async function run() {
     }
 
     console.log('Successfully seeded 50 cafes (CAFE001..CAFE050) into Neon Postgres!');
-    console.log('Generated credentials (store securely, not saved in repo):');
-    for (const cred of generatedCredentials) {
-        console.log(`${cred.slug}: ${cred.password}`);
+    const summary = formatSeedOutputSummary(generatedCredentials, { outFile, printPasswords });
+    console.log(summary.header);
+    for (const line of summary.lines) {
+        console.log(line);
     }
 }
 
-run().catch((err) => {
-    console.error('Seed failed:', err);
-    process.exit(1);
-});
+const isEntrypoint = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isEntrypoint) {
+    run().catch((err) => {
+        console.error('Seed failed:', err);
+        process.exit(1);
+    });
+}

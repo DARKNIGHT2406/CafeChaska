@@ -92,7 +92,10 @@ export async function GET(request) {
             WHERE cafe_id = ${auth.cafe.slug}
             ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END, created_at ASC
         `;
-        return NextResponse.json({ users: rows.map(sanitizeTeamMember) });
+        return NextResponse.json(
+            { users: rows.map(sanitizeTeamMember) },
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
     } catch (err) {
         if (isMissingTeamTableError(err)) {
             return NextResponse.json(
@@ -187,7 +190,7 @@ export async function POST(request) {
                 user: sanitizeTeamMember(inserted[0]),
                 temporaryPassword: parsed.data.temporaryPassword,
             },
-            { status: 201 }
+            { status: 201, headers: { 'Cache-Control': 'private, no-store' } }
         );
     } catch (err) {
         if (isMissingTeamTableError(err)) {

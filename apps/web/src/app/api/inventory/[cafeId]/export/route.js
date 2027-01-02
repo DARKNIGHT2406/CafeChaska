@@ -37,10 +37,15 @@ export async function GET(request, context) {
             }
         }
 
+        const rawLimit = Number(searchParams.get('limit') || 5000);
+        const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 5000) : 5000;
+        const rawOffset = Number(searchParams.get('offset') || 0);
+        const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+
         await ensureSchema();
         const sql = getSql();
 
-        const rows = await sql`
+        const rawRows = await sql`
             SELECT entry_date::text AS entry_date, item_name, unit,
                    opening_stock, purchased_stock, closing_stock, used_stock,
                    closing_over_available, updated_by
@@ -49,8 +54,12 @@ export async function GET(request, context) {
               AND (${fromDate}::date IS NULL OR entry_date >= ${fromDate}::date)
               AND (${toDate}::date IS NULL OR entry_date <= ${toDate}::date)
             ORDER BY entry_date DESC, item_name ASC
-            LIMIT 5000
+            LIMIT ${limit + 1} OFFSET ${offset}
         `;
+
+        const truncated = rawRows.length > limit;
+        const rows = truncated ? rawRows.slice(0, limit) : rawRows;
+        const nextOffset = truncated ? offset + limit : null;
 
         const csv = buildInventoryCsv(
             rows.map((r) => ({
@@ -72,7 +81,12 @@ export async function GET(request, context) {
             headers: {
                 'Content-Type': 'text/csv; charset=utf-8',
                 'Content-Disposition': `attachment; filename="inventory-${safeSlug}.csv"`,
-                'Cache-Control': 'no-store',
+                'Cache-Control': 'private, no-store',
+                'X-Export-Truncated': truncated ? 'true' : 'false',
+                'X-Export-Limit': String(limit),
+                'X-Export-Offset': String(offset),
+                'X-Export-Returned': String(rows.length),
+                ...(nextOffset !== null ? { 'X-Export-Next-Offset': String(nextOffset) } : {}),
             },
         });
     } catch (err) {

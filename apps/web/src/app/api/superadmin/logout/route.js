@@ -15,6 +15,11 @@ export async function POST(request) {
         try {
             await ensureSchema();
             const sql = getSql();
+            await sql`
+                UPDATE platform_admins
+                SET token_version = COALESCE(token_version, 1) + 1
+                WHERE id = ${auth.admin.id}
+            `;
             await recordPlatformAudit(sql, {
                 adminId: auth.admin.id,
                 adminEmail: auth.admin.email,
@@ -22,10 +27,10 @@ export async function POST(request) {
                 ip: getClientIp(request),
             });
         } catch {
-            // Non-blocking audit failure on logout
+            // Non-blocking audit/revocation failure on logout
         }
     }
 
-    const response = NextResponse.json({ ok: true });
+    const response = NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'private, no-store' } });
     return clearPlatformCookie(response, request);
 }

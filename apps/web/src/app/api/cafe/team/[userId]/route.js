@@ -122,10 +122,13 @@ export async function PATCH(request, context) {
             details: `username=${target.username};${actions.join(';')}`,
         });
 
-        return NextResponse.json({
-            user: sanitizeTeamMember(updatedRows[0]),
-            ...(temporaryPassword ? { temporaryPassword } : {}),
-        });
+        return NextResponse.json(
+            {
+                user: sanitizeTeamMember(updatedRows[0]),
+                ...(temporaryPassword ? { temporaryPassword } : {}),
+            },
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
     } catch (err) {
         captureServerError({ err, route: '/api/cafe/team/[userId]', message: 'Update team user error' });
         return NextResponse.json({ message: 'Failed to update team member' }, { status: 500 });

@@ -19,6 +19,7 @@ vi.mock('@/lib/db', async () => {
 
 const { setEmailProviderForTests } = await import('@/lib/emailProvider');
 const { POST: superLogin } = await import('@/app/api/superadmin/login/route.js');
+const { POST: superLogout } = await import('@/app/api/superadmin/logout/route.js');
 const { GET: superMe } = await import('@/app/api/superadmin/me/route.js');
 const { GET: superDashboard } = await import('@/app/api/superadmin/dashboard/route.js');
 const { GET: superListCafes, POST: superCreateCafe } = await import('@/app/api/superadmin/cafes/route.js');
@@ -867,6 +868,95 @@ describe('Phase 2: Platform Multi-Admin RBAC, Cafe Payments & CSV/JSON Reports (
                     )
                 ).status
             ).toBe(400);
+        });
+
+        it('syncs cafe_users owner email/phone/verification on metadata PATCH & revert, sets no-store headers, and revokes superadmin tokens on logout', async () => {
+            // 1. Metadata PATCH updates both cafes and cafe_users (role='owner'), clears verification, and sets no-store
+            const updateRes = await superUpdateCafe(
+                makeReq('http://localhost:3000/api/superadmin/cafes/aroma-cafe', {
+                    method: 'PATCH',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${superToken}`,
+                    body: {
+                        ownerEmail: 'newowner@aroma.in',
+                        ownerPhone: '+91 98111 22334',
+                        reason: 'Sync owner contact details',
+                    },
+                }),
+                { params: Promise.resolve({ slug: 'aroma-cafe' }) }
+            );
+            expect(updateRes.status).toBe(200);
+            expect(updateRes.headers.get('cache-control')).toBe('private, no-store');
+
+            const afterUpdateUser = await pg.query(
+                `SELECT email, phone, phone_normalized, email_verified_at FROM cafe_users WHERE cafe_id = 'aroma-cafe' AND role = 'owner'`
+            );
+            expect(afterUpdateUser.rows[0].email).toBe('newowner@aroma.in');
+            expect(afterUpdateUser.rows[0].phone).toBe('+91 98111 22334');
+            expect(afterUpdateUser.rows[0].phone_normalized).toBe('9811122334');
+            expect(afterUpdateUser.rows[0].email_verified_at).toBeNull();
+
+            // 2. Reverting platform_update_cafe_metadata restores both cafes and cafe_users (role='owner')
+            const logsRes = await superGlobalLogs(
+                makeReq('http://localhost:3000/api/superadmin/logs?cafe_slug=aroma-cafe&action=platform_update_cafe_metadata', {
+                    method: 'GET',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${superToken}`,
+                })
+            );
+            const targetLogId = (await logsRes.json()).logs[0].id;
+
+            const revertRes = await superRevertLog(
+                makeReq(`http://localhost:3000/api/superadmin/logs/${targetLogId}/revert`, {
+                    method: 'POST',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${superToken}`,
+                    body: { reason: 'Restore original owner contact' },
+                }),
+                { params: Promise.resolve({ id: targetLogId }) }
+            );
+            expect(revertRes.status).toBe(200);
+
+            const afterRevertUser = await pg.query(
+                `SELECT email, phone, email_verified_at FROM cafe_users WHERE cafe_id = 'aroma-cafe' AND role = 'owner'`
+            );
+            expect(afterRevertUser.rows[0].email).toBe('owner@aroma.in');
+            expect(afterRevertUser.rows[0].phone).toBe('9876543210');
+            expect(afterRevertUser.rows[0].email_verified_at).not.toBeNull();
+
+            // 3. Superadmin sensitive endpoints set private, no-store and logout bumps token_version
+            const meBefore = await superMe(
+                makeReq('http://localhost:3000/api/superadmin/me', {
+                    method: 'GET',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${superToken}`,
+                })
+            );
+            expect(meBefore.status).toBe(200);
+            expect(meBefore.headers.get('cache-control')).toBe('private, no-store');
+
+            const cafesListRes = await superListCafes(
+                makeReq('http://localhost:3000/api/superadmin/cafes', {
+                    method: 'GET',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${superToken}`,
+                })
+            );
+            expect(cafesListRes.status).toBe(200);
+            expect(cafesListRes.headers.get('cache-control')).toBe('private, no-store');
+
+            const logoutRes = await superLogout(
+                makeReq('http://localhost:3000/api/superadmin/logout', {
+                    method: 'POST',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${superToken}`,
+                })
+            );
+            expect(logoutRes.status).toBe(200);
+            expect(logoutRes.headers.get('cache-control')).toBe('private, no-store');
+
+            // Reusing the captured pre-logout superToken must now fail with 401 due to bumped token_version
+            const meAfter = await superMe(
+                makeReq('http://localhost:3000/api/superadmin/me', {
+                    method: 'GET',
+                    cookie: `${PLATFORM_COOKIE_NAME}=${superToken}`,
+                })
+            );
+            expect(meAfter.status).toBe(401);
         });
     });
 });

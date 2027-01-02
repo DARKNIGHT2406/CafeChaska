@@ -8,6 +8,29 @@ export interface ReportRangeParams {
     slug: string;
     fromIso: string | null;
     toIso: string | null;
+    limit?: number;
+    offset?: number;
+}
+
+export interface ReportPagination {
+    limit: number;
+    offset: number;
+    returned: number;
+    hasMore: boolean;
+    truncated: boolean;
+    nextOffset: number | null;
+}
+
+function clampReportWindow(
+    { limit, offset }: { limit?: number; offset?: number },
+    defaultLimit: number,
+    maxLimit: number
+): { limit: number; offset: number } {
+    const rawLim = Number(limit ?? defaultLimit);
+    const cleanLimit = Number.isInteger(rawLim) && rawLim >= 1 ? Math.min(rawLim, maxLimit) : defaultLimit;
+    const rawOff = Number(offset ?? 0);
+    const cleanOffset = Number.isInteger(rawOff) && rawOff >= 0 ? rawOff : 0;
+    return { limit: cleanLimit, offset: cleanOffset };
 }
 
 const EXCLUDED_CANCELLED_STATUSES = new Set(['cancelled', 'canceled', 'rejected']);
@@ -50,11 +73,12 @@ function csvRow(cells: unknown[]): string {
  * Financial totals strictly aggregate orders where `payment_status = 'paid'`
  * and `status` is not cancelled/rejected.
  */
-export async function queryOrdersReport(sql: SqlTag, { slug, fromIso, toIso }: ReportRangeParams) {
+export async function queryOrdersReport(sql: SqlTag, { slug, fromIso, toIso, limit, offset }: ReportRangeParams) {
     const hasFrom = fromIso !== null;
     const hasTo = toIso !== null;
+    const window = clampReportWindow({ limit, offset }, 5000, 5000);
 
-    const orderRows = await sql`
+    const rawOrderRows = await sql`
         SELECT
             id,
             COALESCE(NULLIF(table_number, ''), NULLIF(table_id, ''), '') AS table_ref,
@@ -70,8 +94,11 @@ export async function queryOrdersReport(sql: SqlTag, { slug, fromIso, toIso }: R
           AND (${hasFrom} = false OR created_at >= ${fromIso}::timestamptz)
           AND (${hasTo} = false OR created_at <= ${toIso}::timestamptz)
         ORDER BY created_at DESC, id DESC
-        LIMIT 5000
+        LIMIT ${window.limit + 1} OFFSET ${window.offset}
     `;
+
+    const hasMore = rawOrderRows.length > window.limit;
+    const orderRows = hasMore ? rawOrderRows.slice(0, window.limit) : rawOrderRows;
 
     const rows = orderRows.map((r) => ({
         id: String(r.id),
@@ -104,8 +131,18 @@ export async function queryOrdersReport(sql: SqlTag, { slug, fromIso, toIso }: R
         }
     }
 
+    const pagination: ReportPagination = {
+        limit: window.limit,
+        offset: window.offset,
+        returned: rows.length,
+        hasMore,
+        truncated: hasMore,
+        nextOffset: hasMore ? window.offset + window.limit : null,
+    };
+
     return {
         rows,
+        pagination,
         summary: {
             totalOrders: rows.length,
             paidOrders,
@@ -123,12 +160,13 @@ export async function queryOrdersReport(sql: SqlTag, { slug, fromIso, toIso }: R
 export async function queryGstReport(
     sql: SqlTag,
     cafe: { slug: string; gstEnabled: boolean; gstin: string; gstRate: number },
-    { slug, fromIso, toIso }: ReportRangeParams
+    { slug, fromIso, toIso, limit, offset }: ReportRangeParams
 ) {
     const hasFrom = fromIso !== null;
     const hasTo = toIso !== null;
+    const window = clampReportWindow({ limit, offset }, 1000, 1000);
 
-    const gstRows = await sql`
+    const rawGstRows = await sql`
         SELECT
             ((created_at AT TIME ZONE 'Asia/Kolkata')::date)::text AS ist_date,
             COUNT(*)::int AS paid_orders,
@@ -145,8 +183,11 @@ export async function queryGstReport(
           AND (${hasTo} = false OR created_at <= ${toIso}::timestamptz)
         GROUP BY (created_at AT TIME ZONE 'Asia/Kolkata')::date
         ORDER BY (created_at AT TIME ZONE 'Asia/Kolkata')::date DESC
-        LIMIT 1000
+        LIMIT ${window.limit + 1} OFFSET ${window.offset}
     `;
+
+    const hasMore = rawGstRows.length > window.limit;
+    const gstRows = hasMore ? rawGstRows.slice(0, window.limit) : rawGstRows;
 
     const rows = gstRows.map((r) => {
         const grossTotalPaise = Number(r.gross_total_paise || 0);
@@ -174,17 +215,27 @@ export async function queryGstReport(
         totalGrossPaise: rows.reduce((acc, r) => acc + r.grossTotalPaise, 0),
     };
 
-    return { rows, summary };
+    const pagination: ReportPagination = {
+        limit: window.limit,
+        offset: window.offset,
+        returned: rows.length,
+        hasMore,
+        truncated: hasMore,
+        nextOffset: hasMore ? window.offset + window.limit : null,
+    };
+
+    return { rows, summary, pagination };
 }
 
 /**
  * Day-wise IST revenue & GST split strictly scoped to paid, non-cancelled orders.
  */
-export async function queryDayWiseReport(sql: SqlTag, { slug, fromIso, toIso }: ReportRangeParams) {
+export async function queryDayWiseReport(sql: SqlTag, { slug, fromIso, toIso, limit, offset }: ReportRangeParams) {
     const hasFrom = fromIso !== null;
     const hasTo = toIso !== null;
+    const window = clampReportWindow({ limit, offset }, 1000, 1000);
 
-    const dayRows = await sql`
+    const rawDayRows = await sql`
         SELECT
             ((created_at AT TIME ZONE 'Asia/Kolkata')::date)::text AS ist_date,
             COUNT(*)::int AS order_count,
@@ -212,8 +263,11 @@ export async function queryDayWiseReport(sql: SqlTag, { slug, fromIso, toIso }: 
           AND (${hasTo} = false OR created_at <= ${toIso}::timestamptz)
         GROUP BY (created_at AT TIME ZONE 'Asia/Kolkata')::date
         ORDER BY (created_at AT TIME ZONE 'Asia/Kolkata')::date DESC
-        LIMIT 1000
+        LIMIT ${window.limit + 1} OFFSET ${window.offset}
     `;
+
+    const hasMore = rawDayRows.length > window.limit;
+    const dayRows = hasMore ? rawDayRows.slice(0, window.limit) : rawDayRows;
 
     const rows = dayRows.map((r) => {
         const paidRevenuePaise = Number(r.paid_revenue_paise || 0);
@@ -242,17 +296,27 @@ export async function queryDayWiseReport(sql: SqlTag, { slug, fromIso, toIso }: 
         totalSgstPaise: rows.reduce((acc, r) => acc + r.sgstPaise, 0),
     };
 
-    return { rows, summary };
+    const pagination: ReportPagination = {
+        limit: window.limit,
+        offset: window.offset,
+        returned: rows.length,
+        hasMore,
+        truncated: hasMore,
+        nextOffset: hasMore ? window.offset + window.limit : null,
+    };
+
+    return { rows, summary, pagination };
 }
 
 /**
  * Item-wise sales & gross revenue strictly scoped to paid, non-cancelled orders in IST bounds.
  */
-export async function queryItemWiseReport(sql: SqlTag, { slug, fromIso, toIso }: ReportRangeParams) {
+export async function queryItemWiseReport(sql: SqlTag, { slug, fromIso, toIso, limit, offset }: ReportRangeParams) {
     const hasFrom = fromIso !== null;
     const hasTo = toIso !== null;
+    const window = clampReportWindow({ limit, offset }, 1000, 1000);
 
-    const itemRows = await sql`
+    const rawItemRows = await sql`
         SELECT
             COALESCE(NULLIF(TRIM(item->>'name'), ''), 'Unnamed Item') AS item_name,
             COALESCE(NULLIF(TRIM(item->>'variant'), ''), '') AS variant,
@@ -283,8 +347,11 @@ export async function queryItemWiseReport(sql: SqlTag, { slug, fromIso, toIso }:
             COALESCE(NULLIF(TRIM(item->>'name'), ''), 'Unnamed Item'),
             COALESCE(NULLIF(TRIM(item->>'variant'), ''), '')
         ORDER BY qty_sold DESC, gross_revenue_paise DESC, item_name ASC
-        LIMIT 1000
+        LIMIT ${window.limit + 1} OFFSET ${window.offset}
     `;
+
+    const hasMore = rawItemRows.length > window.limit;
+    const itemRows = hasMore ? rawItemRows.slice(0, window.limit) : rawItemRows;
 
     const rows = itemRows.map((r) => ({
         itemName: String(r.item_name),
@@ -300,7 +367,16 @@ export async function queryItemWiseReport(sql: SqlTag, { slug, fromIso, toIso }:
         totalGrossRevenuePaise: rows.reduce((acc, r) => acc + r.grossRevenuePaise, 0),
     };
 
-    return { rows, summary };
+    const pagination: ReportPagination = {
+        limit: window.limit,
+        offset: window.offset,
+        returned: rows.length,
+        hasMore,
+        truncated: hasMore,
+        nextOffset: hasMore ? window.offset + window.limit : null,
+    };
+
+    return { rows, summary, pagination };
 }
 
 export function buildOrdersReportCsv(

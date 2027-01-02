@@ -210,12 +210,15 @@ export async function POST(request) {
             tokenVersion: Number(updatedAdmin.token_version),
         });
 
-        const response = NextResponse.json({
-            ok: true,
-            totpEnabled: true,
-            tokenVersion: Number(updatedAdmin.token_version),
-            backupCodes: plaintextCodes,
-        });
+        const response = NextResponse.json(
+            {
+                ok: true,
+                totpEnabled: true,
+                tokenVersion: Number(updatedAdmin.token_version),
+                backupCodes: plaintextCodes,
+            },
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
         return attachPlatformCookie(response, freshToken, request);
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/2fa/enroll/confirm', message: 'Platform 2FA enroll confirm error' });

@@ -59,7 +59,7 @@ export async function GET(request) {
                 role: auth.user.role,
                 mustChangePassword: auth.user.mustChangePassword,
             },
-        });
+        }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/auth/me', message: 'Get current auth user error' });
         return NextResponse.json({ message: 'Failed to load profile' }, { status: 500 });

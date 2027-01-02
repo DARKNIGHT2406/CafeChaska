@@ -131,13 +131,16 @@ export async function GET(request) {
             orderCount: Number(r.order_count || 0),
         }));
 
-        return NextResponse.json({
-            cafes,
-            totalCount,
-            page,
-            pageSize,
-            totalPages,
-        });
+        return NextResponse.json(
+            {
+                cafes,
+                totalCount,
+                page,
+                pageSize,
+                totalPages,
+            },
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/cafes', message: 'Platform list cafes error' });
         return NextResponse.json({ message: 'Failed to load cafes' }, { status: 500 });
@@ -322,7 +325,7 @@ export async function POST(request) {
                 welcomeEmailSent,
                 message: `Cafe "${cleanCafeName}" created (${cafeSlug}). Copy the one-time temporary password now — it will not be shown again.`,
             },
-            { status: 201, headers: { 'Cache-Control': 'no-store' } }
+            { status: 201, headers: { 'Cache-Control': 'private, no-store' } }
         );
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/cafes', message: 'Platform create cafe error' });

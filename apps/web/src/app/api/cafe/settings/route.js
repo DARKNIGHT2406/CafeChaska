@@ -57,7 +57,7 @@ export async function GET(request) {
                 role: auth.user.role,
                 mustChangePassword: Boolean(auth.user.mustChangePassword),
             },
-        });
+        }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/cafe/settings', message: 'Get cafe settings error' });
         return NextResponse.json({ message: 'Failed to load cafe settings' }, { status: 500 });
@@ -108,7 +108,7 @@ export async function PATCH(request) {
         }
 
         const dailyOrderCode = result.cafe.orderCodeEnabled ? deriveDailyOrderCode(result.cafe.slug) : null;
-        return NextResponse.json({ cafe: result.cafe, dailyOrderCode });
+        return NextResponse.json({ cafe: result.cafe, dailyOrderCode }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/cafe/settings', message: 'Update cafe settings error' });
         return NextResponse.json({ message: 'Failed to update cafe settings' }, { status: 500 });

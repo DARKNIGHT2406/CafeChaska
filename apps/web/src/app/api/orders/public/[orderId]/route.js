@@ -96,7 +96,7 @@ export async function GET(request, context) {
                 },
             } : {}),
             ...(upiPayload ? { upi: upiPayload } : {}),
-        });
+        }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/orders/public/[orderId]', message: 'Public order status error' });
         return NextResponse.json({ message: 'Failed to load order status' }, { status: 500 });

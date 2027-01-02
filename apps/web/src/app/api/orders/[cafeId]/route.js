@@ -27,7 +27,10 @@ export async function GET(request, context) {
                       OR (status = 'pending' AND (payment_method <> 'upi' OR payment_status IN ('paid', 'claimed')))
                   )
             `;
-            return NextResponse.json({ pendingCount: countRows[0]?.count || 0 });
+            return NextResponse.json(
+                { pendingCount: countRows[0]?.count || 0 },
+                { headers: { 'Cache-Control': 'private, no-store' } }
+            );
         }
 
         const rawLimit = Number(searchParams.get('limit') || 200);
@@ -47,7 +50,7 @@ export async function GET(request, context) {
             return mapped;
         });
 
-        return NextResponse.json(result);
+        return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (err) {
         captureServerError({ err, route: '/api/orders/[cafeId]', message: 'List orders error' });
         return NextResponse.json({ message: 'Failed to load orders' }, { status: 500 });

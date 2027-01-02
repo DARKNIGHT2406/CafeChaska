@@ -176,10 +176,13 @@ export async function POST(request) {
                 tokenVersion: Number(admin.token_version),
             });
 
-            const response = NextResponse.json({
-                requires2fa: true,
-                email: admin.email,
-            });
+            const response = NextResponse.json(
+                {
+                    requires2fa: true,
+                    email: admin.email,
+                },
+                { headers: { 'Cache-Control': 'private, no-store' } }
+            );
             return attachPlatformPending2faCookie(response, pendingToken, request);
         }
 
@@ -204,17 +207,20 @@ export async function POST(request) {
             tokenVersion: Number(admin.token_version),
         });
 
-        const response = NextResponse.json({
-            requires2fa: false,
-            admin: {
-                id: admin.id,
-                email: admin.email,
-                name: admin.name,
-                role: adminRole,
-                totpEnabled: false,
-                totpSchemaReady,
+        const response = NextResponse.json(
+            {
+                requires2fa: false,
+                admin: {
+                    id: admin.id,
+                    email: admin.email,
+                    name: admin.name,
+                    role: adminRole,
+                    totpEnabled: false,
+                    totpSchemaReady,
+                },
             },
-        });
+            { headers: { 'Cache-Control': 'private, no-store' } }
+        );
         return attachPlatformCookie(response, token, request);
     } catch (err) {
         captureServerError({ err, route: '/api/superadmin/login', message: 'Platform login error' });

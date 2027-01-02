@@ -21,8 +21,15 @@ describe('Phase 4: Region pinning, maxDuration limits, security headers & securi
         expect(byKey['Strict-Transport-Security']).toBe('max-age=15552000');
         expect(byKey['X-Content-Type-Options']).toBe('nosniff');
         expect(byKey['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
-        // CSP untouched for OCR/PDF compatibility
+        // CSP untouched for OCR/PDF compatibility and scoped CAPTCHA widget hosts
         expect(byKey['Content-Security-Policy']).toContain("'wasm-unsafe-eval'");
+        expect(byKey['Content-Security-Policy']).toContain('https://challenges.cloudflare.com');
+        expect(byKey['Content-Security-Policy']).toContain('https://js.hcaptcha.com');
+        expect(byKey['Content-Security-Policy']).toContain('https://newassets.hcaptcha.com');
+        expect(byKey['Content-Security-Policy']).toContain('https://www.google.com/recaptcha/');
+        expect(byKey['Content-Security-Policy']).toContain('https://www.gstatic.com/recaptcha/');
+        expect(byKey['Content-Security-Policy']).toContain('frame-src');
+        expect(byKey['Content-Security-Policy']).not.toMatch(/script-src[^;]*\*/);
     });
 
     it('sets explicit maxDuration on long-running API routes without changing runtime behavior', async () => {

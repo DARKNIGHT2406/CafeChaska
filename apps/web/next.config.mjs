@@ -1,4 +1,21 @@
 import { withSentryConfig } from '@sentry/nextjs/config';
+import { CAPTCHA_PROVIDERS } from './src/lib/signupCaptcha.js';
+
+const CAPTCHA_SCRIPT_ORIGINS = Array.from(
+    new Set(
+        Object.values(CAPTCHA_PROVIDERS)
+            .flatMap((p) => p.cspHints.scriptSrc.split(/\s+/))
+            .filter(Boolean)
+    )
+).join(' ');
+
+const CAPTCHA_FRAME_ORIGINS = Array.from(
+    new Set(
+        Object.values(CAPTCHA_PROVIDERS)
+            .flatMap((p) => p.cspHints.frameSrc.split(/\s+/))
+            .filter(Boolean)
+    )
+).join(' ');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -29,7 +46,7 @@ const nextConfig = {
                     { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
                     {
                         key: 'Content-Security-Policy',
-                        value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'self' https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+                        value: `default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: ${CAPTCHA_SCRIPT_ORIGINS}; frame-src 'self' ${CAPTCHA_FRAME_ORIGINS}; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'self' https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`,
                     },
                 ],
             },

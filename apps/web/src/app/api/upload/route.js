@@ -52,12 +52,21 @@ export async function POST(request) {
             const sql = getSql();
             const billingErr = await requireActiveSubscriptionWrite(sql, auth.cafe.slug);
             if (billingErr) return billingErr;
-            const limited = await enforcePersistentRateLimit(sql, request, {
-                keyPrefix: 'upload',
-                identifier: auth.cafe.slug,
-                maxRequests: 30,
-                windowMs: 10 * 60_000,
-            });
+            const limited =
+                (await enforcePersistentRateLimit(sql, request, {
+                    keyPrefix: 'upload-user',
+                    identifier: `${auth.cafe.slug}:${auth.user.id}`,
+                    includeIp: false,
+                    maxRequests: 40,
+                    windowMs: 10 * 60_000,
+                })) ||
+                (await enforcePersistentRateLimit(sql, request, {
+                    keyPrefix: 'upload-ip',
+                    identifier: '',
+                    includeIp: true,
+                    maxRequests: 200,
+                    windowMs: 10 * 60_000,
+                }));
             if (limited) return limited;
         }
 
@@ -129,8 +138,24 @@ export async function POST(request) {
                     }),
                 };
             },
-            onUploadCompleted: async ({ blob }) => {
-                await verifyUploadedBlobMagicBytes(blob, del);
+            onUploadCompleted: async ({ blob, tokenPayload }) => {
+                let parsedToken = null;
+                try {
+                    parsedToken = tokenPayload ? JSON.parse(tokenPayload) : null;
+                } catch {
+                    parsedToken = null;
+                }
+                try {
+                    await verifyUploadedBlobMagicBytes(blob, del, fetch, {
+                        expectedCafeSlug: parsedToken?.cafeSlug || '',
+                        expectedKind: parsedToken?.kind || '',
+                    });
+                } catch (validationErr) {
+                    if (blob?.url) {
+                        await del(blob.url).catch(() => {});
+                    }
+                    throw new UploadValidationError(validationErr?.message || 'Uploaded file validation failed');
+                }
             },
         });
 

@@ -10,6 +10,7 @@ import {
 } from '@/lib/menuCache';
 import { PERMISSIONS } from '@/lib/permissions';
 import { requireAuth, verifySameOrigin } from '@/lib/serverAuth';
+import { deleteOwnedCafeBlobsBestEffort, isOwnedCafeBlobUrl } from '@/lib/uploadMagicBytes';
 import { captureServerError } from '@/lib/logger';
 
 export const runtime = 'nodejs';
@@ -174,6 +175,34 @@ export async function PUT(request, context) {
             WHERE id = ${id} AND cafe_id = ${cafeId}
             RETURNING *
         `;
+
+        const candidateCleanup = [
+            prevImageUrl,
+            prevVideoUrl,
+            ...(Array.isArray(cur.images) ? cur.images : []),
+        ].filter((u) => isOwnedCafeBlobUrl(u, cafeId));
+
+        if (candidateCleanup.length > 0) {
+            const activeSet = new Set([nextImageUrl, nextVideoUrl, ...nextImages].filter(Boolean));
+            const stillOtherRows = await sql`
+                SELECT image_url, video_url, images
+                FROM menu_items
+                WHERE cafe_id = ${cafeId} AND id <> ${id}
+            `.catch(() => []);
+            for (const other of stillOtherRows) {
+                if (other.image_url) activeSet.add(String(other.image_url).trim());
+                if (other.video_url) activeSet.add(String(other.video_url).trim());
+                if (Array.isArray(other.images)) {
+                    for (const u of other.images) activeSet.add(String(u).trim());
+                }
+            }
+            await deleteOwnedCafeBlobsBestEffort({
+                urls: candidateCleanup,
+                cafeSlug: cafeId,
+                excludeUrls: Array.from(activeSet),
+            });
+        }
+
         return NextResponse.json(mapMenuItem(rows[0]));
     } catch (err) {
         captureServerError({ err, route: '/api/menu-items/[id]', message: 'Update menu item error' });
@@ -200,10 +229,35 @@ export async function DELETE(request, context) {
         const rows = await sql`
             DELETE FROM menu_items
             WHERE id = ${id} AND cafe_id = ${cafeId}
-            RETURNING id
+            RETURNING *
         `;
         if (rows.length === 0) {
             return NextResponse.json({ message: 'Item not found' }, { status: 404 });
+        }
+
+        const deleted = rows[0];
+        const candidateCleanup = [
+            deleted.image_url,
+            deleted.video_url,
+            ...(Array.isArray(deleted.images) ? deleted.images : []),
+        ].filter((u) => isOwnedCafeBlobUrl(u, cafeId));
+        if (candidateCleanup.length > 0) {
+            const otherRows = await sql`
+                SELECT image_url, video_url, images FROM menu_items WHERE cafe_id = ${cafeId}
+            `.catch(() => []);
+            const activeSet = new Set();
+            for (const other of otherRows) {
+                if (other.image_url) activeSet.add(String(other.image_url).trim());
+                if (other.video_url) activeSet.add(String(other.video_url).trim());
+                if (Array.isArray(other.images)) {
+                    for (const u of other.images) activeSet.add(String(u).trim());
+                }
+            }
+            await deleteOwnedCafeBlobsBestEffort({
+                urls: candidateCleanup,
+                cafeSlug: cafeId,
+                excludeUrls: Array.from(activeSet),
+            });
         }
 
         return NextResponse.json({ message: 'Item deleted' });

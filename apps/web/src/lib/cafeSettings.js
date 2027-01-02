@@ -1,6 +1,7 @@
 import { ensureSchema, getSql } from '@/lib/db';
 import { validateCafeAddress, validateCafeLogoUrl, validateCafeName } from '@/lib/cafeValidation';
 import { validateGstConfig } from '@/lib/gst';
+import { deleteOwnedCafeBlobsBestEffort, isOwnedCafeBlobUrl } from '@/lib/uploadMagicBytes';
 
 export function mapCafeProfile(row) {
     if (!row) return null;
@@ -113,12 +114,17 @@ export async function updateCafeProfile(slug, { name, address, logoUrl, orderCod
 
     const hasLogoUpdate = logoUrl !== undefined;
     let nextLogoUrl = null;
+    let previousLogoUrl = null;
     if (hasLogoUpdate) {
         const logoCheck = validateCafeLogoUrl(logoUrl);
         if (!logoCheck.valid) {
             return { error: logoCheck.error, status: 400 };
         }
         nextLogoUrl = logoCheck.logoUrl;
+        const curLogo = await getCafeBySlug(slug);
+        if (curLogo?.logoUrl && isOwnedCafeBlobUrl(curLogo.logoUrl, slug) && curLogo.logoUrl !== nextLogoUrl) {
+            previousLogoUrl = curLogo.logoUrl;
+        }
     }
 
     const hasOrderCodeUpdate = orderCodeEnabled !== undefined;
@@ -201,6 +207,13 @@ export async function updateCafeProfile(slug, { name, address, logoUrl, orderCod
             }
         }
         const refreshed = await getCafeBySlug(slug);
+        if (refreshed && previousLogoUrl) {
+            await deleteOwnedCafeBlobsBestEffort({
+                urls: [previousLogoUrl],
+                cafeSlug: slug,
+                excludeUrls: refreshed.logoUrl ? [refreshed.logoUrl] : [],
+            });
+        }
         return refreshed ? { cafe: refreshed } : { error: 'Cafe not found', status: 404 };
     } else if (hasAddressUpdate) {
         try {
@@ -273,7 +286,15 @@ export async function updateCafeProfile(slug, { name, address, logoUrl, orderCod
         return { error: 'Cafe not found', status: 404 };
     }
 
-    return { cafe: mapCafeProfile(rows[0]) };
+    const updatedCafe = mapCafeProfile(rows[0]);
+    if (previousLogoUrl) {
+        await deleteOwnedCafeBlobsBestEffort({
+            urls: [previousLogoUrl],
+            cafeSlug: slug,
+            excludeUrls: updatedCafe?.logoUrl ? [updatedCafe.logoUrl] : [],
+        });
+    }
+    return { cafe: updatedCafe };
 }
 
 export async function updateCafeProfileName(slug, rawName) {

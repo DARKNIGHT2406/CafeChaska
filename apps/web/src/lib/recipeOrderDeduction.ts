@@ -470,7 +470,7 @@ export async function retryFailedRecipeSync({
         return { found: true, resolved: false, conflict: true, operation, reason: 'retry_in_progress', affectedIngredients: 0 };
     }
 
-    const releaseOrResolve = async ({ resolved, errMessage }) => {
+    const releaseOrResolve = async ({ resolved, errMessage }: { resolved: boolean; errMessage?: string }) => {
         if (resolved) {
             await resolveRecipeSyncFailure({ sql, cafeSlug, orderId: row.order_id, operation, actor: cleanActor });
             return;

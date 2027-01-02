@@ -17,10 +17,16 @@ export function normalizePlatformRole(raw: unknown): PlatformRole {
     return raw === 'support' ? 'support' : 'super_admin';
 }
 
+let warnedShortPlatformJwtSecret = false;
+
 export function getPlatformJwtSecret(): string {
     const secret = process.env.PLATFORM_JWT_SECRET;
     if (!secret || secret.trim().length < 16) {
         throw new Error('PLATFORM_JWT_SECRET is missing or too short (minimum 16 characters required)');
+    }
+    if (secret.trim().length < 32 && !warnedShortPlatformJwtSecret) {
+        warnedShortPlatformJwtSecret = true;
+        console.warn('SECURITY WARNING: PLATFORM_JWT_SECRET is shorter than 32 characters; rotate to a 32+ character secret.');
     }
     return secret;
 }

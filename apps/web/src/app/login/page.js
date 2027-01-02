@@ -37,7 +37,6 @@ export default function LoginPage() {
         setError('');
 
         try {
-            console.log('Attempting login to:', `${API_URL}/api/auth/login`);
             const res = await fetch(`${API_URL}/api/auth/login`, {
                 method: 'POST',
                 headers: {
@@ -57,7 +56,6 @@ export default function LoginPage() {
                 data = await res.json();
             } else {
                 const text = await res.text();
-                console.error('Non-JSON response:', text);
                 throw new Error(`Server returned ${res.status} (${res.statusText}). Body: ${text.substring(0, 100)}...`);
             }
 
@@ -74,7 +72,6 @@ export default function LoginPage() {
                     router.push(getDefaultRouteForRole(data.cafe.slug, data.user?.role));
                 }
             } else {
-                console.error('Login successful but no slug found:', data);
                 setError('Login successful, but Cafe data is missing. Please contact support.');
             }
 

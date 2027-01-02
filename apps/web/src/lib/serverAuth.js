@@ -4,11 +4,17 @@ import { ensureSchema, getSql } from '@/lib/db';
 import { hasPermission, normalizeRole } from '@/lib/permissions';
 import { resolveTrustedFrontendOrigin } from '@/lib/trustedOrigin';
 
+let warnedShortJwtSecret = false;
+
 export function getJwtSecret() {
     const secret = process.env.JWT_SECRET;
     if (!secret || secret.trim().length < 16) {
         console.error('CRITICAL: JWT_SECRET environment variable is missing or too short (min 16 chars)');
         throw new Error('Server authentication is not configured');
+    }
+    if (secret.trim().length < 32 && !warnedShortJwtSecret) {
+        warnedShortJwtSecret = true;
+        console.warn('SECURITY WARNING: JWT_SECRET is shorter than 32 characters; rotate to a 32+ character secret.');
     }
     return secret;
 }
